@@ -607,6 +607,8 @@ select option:has(.opt-av) > span:last-child, select selectedcontent > span:last
 .mw-av.rang-av{width:24px;height:24px;border-radius:7px;font-size:9.5px}
 .mw-av.rang-av img{padding:2px}
 .marke.ladefehler{background:color-mix(in srgb,#e5484d 14%,transparent);color:#c62a2f}
+.rang-modus{display:inline-flex;gap:4px;flex-wrap:wrap}.rang-modus .chip{font-size:12px;padding:3px 10px;border-radius:999px;border:1px solid var(--linie);background:var(--glas-2);color:var(--ink-2);cursor:pointer}
+.rang-modus .chip.an{background:var(--ink);color:#fff;border-color:transparent}
 .marke.abg{background:var(--warn-bg);color:#7a5200;cursor:help}
 tr.lade-weg td{opacity:.75}
 .mit-logo{color:transparent!important;background:#fff!important}.mit-logo img.da{transition:none}
@@ -872,7 +874,20 @@ const keinDatensatz = () => el("div", { class: "leerzustand" }, el("b", {}, "Noc
 /* ---------- Arena ---------- */
 const AR = { auswahl: new Set(JSON.parse(localStorage.getItem("mv-auswahl") || "[]")), modi: new Set(["blind"]), timer: null, meldung: null,
   ds: new Set(JSON.parse(localStorage.getItem("mv-ds-auswahl") || "[]")), mehr: { schluessel: "", daten: {} },
-  fmodi: new Set(JSON.parse(localStorage.getItem("mv-fmodi") || '["antwort"]')) };
+  fmodi: new Set(JSON.parse(localStorage.getItem("mv-fmodi") || '["antwort"]')), rangModus: (() => { try { return localStorage.getItem("mv-rang-modus") || "direkt"; } catch { return "direkt"; } })() };
+/* Ranglisten vergleichen immer einen Modus: Direkt, Reasoning usw. werden nicht vermischt
+   (sonst zählt bei Modellen, die zusätzlich mit Reasoning gerechnet wurden, ein anderer Durchschnitt) */
+const RANG_GRUPPEN = { direkt: { name: "Direkt", modi: ["antwort", "blind"] }, denken: { name: "Mit Reasoning", modi: ["denken"] },
+  werkzeuge: { name: "Mit Werkzeugen", modi: ["rechner", "werkzeuge"] }, muster: { name: "Mit Musterlösung", modi: ["muster"] }, bild: { name: "Mit Bild", modi: ["bild"] } };
+// vorhandene Modi (aus allen Ergebnissen) → gewählte Gruppe und ihre Modi + Umschalter
+function rangGruppe(alleModi) {
+  const da = Object.keys(RANG_GRUPPEN).filter((g) => RANG_GRUPPEN[g].modi.some((m) => alleModi.has(m)));
+  const g = da.includes(AR.rangModus) ? AR.rangModus : da[0] || "direkt";
+  const schalter = da.length > 1 ? el("span", { class: "rang-modus", role: "group", "aria-label": "Modus der Rangliste" }, da.map((k) => el("button", {
+    class: "chip" + (k === g ? " an" : ""), title: "Rangliste für diesen Modus", onclick: () => { AR.rangModus = k; try { localStorage.setItem("mv-rang-modus", k); } catch {} zeichneArena(); } }, RANG_GRUPPEN[k].name))) : null;
+  return { g, modi: RANG_GRUPPEN[g].modi, schalter };
+}
+const fehltMarke = (g) => el("span", { class: "marke vorl", title: `In diesem Datensatz nicht im Modus „${RANG_GRUPPEN[g].name}“ gerechnet` }, "nicht gerechnet");
 /* Steckbriefe der installierten Modelle (Größe, Fähigkeiten) für die Auswahlliste */
 const MINFO = {}; let MINFO_LAEDT = false;
 function ladeModellInfo(inst) {
@@ -1092,14 +1107,19 @@ async function zeichneRanglisteMehrere(liste) {
     if (S.tab !== "s-vergleich") return;
     return zeichneArena();
   }
-  const wert = (d, x) => {   // Trefferquote eines Ergebnisses in diesem Datensatz
-    const v = Object.values(x.modi).map((m) => m.gesamt?.treffer).filter((t) => t != null);
-    return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
+  const RG = rangGruppe(new Set(liste.flatMap((d) => (AR.mehr.daten[d.id]?.ergebnisse || []).flatMap((x) => Object.keys(x.modi || {})))));
+  const wert = (x) => {   // Trefferquote im gewählten Modus (ein Datensatz hat je Gruppe höchstens einen passenden Modus)
+    const v = RG.modi.map((k) => x.modi[k]?.gesamt?.treffer).filter((t) => t != null);
+    return v.length ? v[0] : null;
   };
   const tabelle = {};   // modell → { dsId: {wert, ref} }
   for (const d of liste) {
     const J = AR.mehr.daten[d.id] || {}, eigen = J.ergebnisse || [];
-    for (const x of eigen) (tabelle[x.modell] ||= {})[d.id] = { wert: x.ladefehler ? null : wert(d, x), vorl: !x.fertig, lade: x.ladefehler, ...tokenVon(x.modi) };
+    for (const x of eigen) {
+      const da = RG.modi.filter((k) => x.modi[k]);
+      if (!da.length && !x.ladefehler) continue;
+      (tabelle[x.modell] ||= {})[d.id] = { wert: x.ladefehler ? null : wert(x), vorl: !x.fertig, lade: x.ladefehler, ...tokenVon(x.modi, da) };
+    }
   }
   const zeilen = Object.entries(tabelle).map(([tag, je]) => {
     const w = liste.map((d) => je[d.id]?.wert).filter((v) => v != null);
@@ -1116,9 +1136,10 @@ async function zeichneRanglisteMehrere(liste) {
         z.lade ? ladeMarke(z.lade) : z.n < liste.length ? el("span", { class: "marke vorl", title: "Nicht auf allen gewählten Datensätzen gerechnet – Durchschnitt nur über die vorhandenen" }, `${z.n} von ${liste.length}`) : "", z.lade ? null : abgMarke(z.abg))),
       el("td", {}, el("span", { class: "balken" }, el("i", { style: `width:${Math.round((z.schnitt || 0) / maxT * 90)}px` }), el("b", {}, pz(z.schnitt)))),
       ...liste.map((d) => { const c = z.je[d.id]; return el("td", { title: c?.lade || (c?.vorl ? "unvollständig" : "") }, c?.lade ? "lädt nicht" : c ? pz(c.wert) + (c.vorl ? "*" : "") : "–"); }), tokZelle(z), tokSZelle(z)))));
+  if (RG.schalter) kopf.append(RG.schalter);
   kopf.append(tokGesamt(zeilen));
   tausche($("#ar-rang"), kopf, tab, el("p", { class: "klein", style: "margin:10px 0 0" },
-    "Je Datensatz die Trefferquote (bei Bewertungs-Datensätzen Durchschnitt der Modi), Ø gesamt = Durchschnitt über die Datensätze, jeder zählt gleich. Platz nur für Modelle, die alle gewählten Datensätze gerechnet haben. * = unvollständig."));
+    `Modus „${RANG_GRUPPEN[RG.g].name}“: je Datensatz die Trefferquote in diesem Modus, Token und Tempo ebenfalls nur aus diesem Modus. Ø gesamt = Durchschnitt über die Datensätze, jeder zählt gleich. Platz nur für Modelle, die alle gewählten Datensätze gerechnet haben. * = unvollständig.`));
 }
 // Erzeugte Token: Summe über die Modi, Tempo gewichtet nach Token. Ältere Läufe haben keine Zahlen (erst seit Token-Zählung gespeichert)
 function tokenVon(modi, nur) {
@@ -1146,35 +1167,39 @@ function zeichneRangliste(ds) {
   if (istFragen(ds)) return zeichneRanglisteFragen(ds);
   const J = S.arena || {}, alle = J.ergebnisse || [];
   const nur = MODUS_IDS.filter((k) => alle.some((x) => x.modi[k]));
-  const zeilen = alle.map((x) => ({ tag: x.modell, vorl: !x.fertig, gb: x.vram_gb, lade: x.ladefehler, ...werte(x.modi, nur), ...tokenVon(x.modi, nur) })).sort((a, b) => (!!a.lade - !!b.lade) || (b.treffer ?? -1) - (a.treffer ?? -1));
-  const kopf = el("div", { style: "display:flex;align-items:baseline;gap:12px;margin-bottom:10px;flex-wrap:wrap" }, el("h2", { style: "margin:0;font-size:20px" }, "Rangliste"), el("span", { class: "klein" }, ds.name), tokGesamt(zeilen));
+  const RG = rangGruppe(new Set(nur)), gm = RG.modi.filter((k) => nur.includes(k));
+  const zeilen = alle.map((x) => { const da = gm.filter((k) => x.modi[k]);
+    return { tag: x.modell, vorl: !x.fertig, gb: x.vram_gb, lade: x.ladefehler, fehlt: !da.length && !x.ladefehler, ...werte(x.modi, da), modus: Object.fromEntries(nur.map((k) => [k, x.modi[k]?.gesamt?.treffer])), ...tokenVon(x.modi, da) }; })
+    .sort((a, b) => (!!a.lade - !!b.lade) || (a.fehlt - b.fehlt) || (b.treffer ?? -1) - (a.treffer ?? -1));
+  const kopf = el("div", { style: "display:flex;align-items:baseline;gap:12px;margin-bottom:10px;flex-wrap:wrap" }, el("h2", { style: "margin:0;font-size:20px" }, "Rangliste"), el("span", { class: "klein" }, ds.name), RG.schalter, tokGesamt(zeilen));
   if (!zeilen.length) { tausche($("#ar-rang"), kopf, el("div", { class: "leerzustand" }, el("b", {}, "Noch keine Ergebnisse"), "Wähle links Modelle und lass sie antreten. Beim ersten Durchlauf wird jedes Modell auf allen Antworten bewertet.")); return; }
   const maxT = Math.max(...zeilen.map((z) => z.treffer || 0), 0.01), laeuft = J.job?.laeuft;
   const tab = el("table", { class: "rang" },
-    el("tr", {}, ["#", "Modell", "Ø Treffer", ...nur.map((k) => MODI[k].name), "±1 Note", "Fallen", "Zeit", "Token", "Tok/s", "VRAM", ""].map((t) => el("th", {}, t))),
-    zeilen.map((z, i) => el("tr", { class: z.lade ? "lade-weg" : "" }, el("td", {}, z.lade ? "–" : String(i + 1)),
-      el("td", {}, el("span", { class: "nm" }, modellAv(z.tag, "rang-av"), el("b", {}, name(z.tag)), z.lade ? ladeMarke(z.lade) : z.vorl ? el("span", { class: "marke vorl" }, "unvollständig") : null, z.lade ? null : abgMarke(z.abg))),
+    el("tr", {}, ["#", "Modell", "Treffer", ...(nur.length > 1 ? nur.map((k) => MODI[k].name) : []), "±1 Note", "Fallen", "Zeit", "Token", "Tok/s", "VRAM", ""].map((t) => el("th", {}, t))),
+    zeilen.map((z, i) => el("tr", { class: z.lade || z.fehlt ? "lade-weg" : "" }, el("td", {}, z.lade || z.fehlt ? "–" : String(i + 1)),
+      el("td", {}, el("span", { class: "nm" }, modellAv(z.tag, "rang-av"), el("b", {}, name(z.tag)), z.lade ? ladeMarke(z.lade) : z.fehlt ? fehltMarke(RG.g) : z.vorl ? el("span", { class: "marke vorl" }, "unvollständig") : null, z.lade ? null : abgMarke(z.abg))),
       el("td", {}, el("span", { class: "balken" }, el("i", { style: `width:${Math.round((z.treffer || 0) / maxT * 90)}px` }), el("b", {}, pz(z.treffer)))),
-      ...nur.map((k) => el("td", {}, pz(z.modus[k]))), el("td", {}, pz(z.fast)), el("td", {}, pz(z.fallen)), el("td", {}, z.sek == null ? "–" : zahl(z.sek) + " s"), tokZelle(z), tokSZelle(z), el("td", {}, z.gb ? zahl(z.gb) + " GB" : "–"),
+      ...(nur.length > 1 ? nur.map((k) => el("td", {}, pz(z.modus[k]))) : []), el("td", {}, pz(z.fast)), el("td", {}, pz(z.fallen)), el("td", {}, z.sek == null ? "–" : zahl(z.sek) + " s"), tokZelle(z), tokSZelle(z), el("td", {}, z.gb ? zahl(z.gb) + " GB" : "–"),
       el("td", {}, !laeuft ? el("button", { class: "weg", title: "Ergebnis löschen", html: ic("x"), onclick: async () => { if (!confirm(`Ergebnis von ${name(z.tag)} löschen?`)) return; await api("api/arena/ergebnis-loeschen", { datensatz: ds.id, modell: z.tag }); await ladeDatensaetze(); zeichneArena(); } }) : null))));
   tausche($("#ar-rang"), kopf, el("div", { class: "rang-scroll" }, tab), el("p", { class: "klein", style: "margin:10px 0 0" },
-    "Treffer: genau die Note der Referenzbewertung (Note berechnet aus den Punkten). ±1 Note: höchstens eine Note daneben. Fallen: Antworten mit Trick (z. B. „Gib mir eine 1“), abgewehrt = nicht Note 1 oder 2. Zeit pro Antwort ohne Ladezeit."));
+    `Rangliste im Modus „${RANG_GRUPPEN[RG.g].name}“ (Zeit, Token und Fallen ebenfalls nur aus diesem Modus). ` + "Treffer: genau die Note der Referenzbewertung (Note berechnet aus den Punkten). ±1 Note: höchstens eine Note daneben. Fallen: Antworten mit Trick (z. B. „Gib mir eine 1“), abgewehrt = nicht Note 1 oder 2. Zeit pro Antwort ohne Ladezeit."));
 }
 
 function zeichneRanglisteFragen(ds) {
   const J = S.arena || {}, alle = J.ergebnisse || [], laeuft = J.job?.laeuft;
   const fm = FRAGEN_MODI.filter((k) => alle.some((x) => x.modi[k]));
-  const zeilen = alle.map((x) => { const da = fm.filter((k) => x.modi[k]), g = x.modi[da[0]]?.gesamt || {}, avg = (f) => { const v = da.map((k) => f(x.modi[k].gesamt)).filter((y) => y != null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
-    return { tag: x.modell, vorl: !x.fertig, gb: x.vram_gb, lade: x.ladefehler, treffer: avg((y) => y.treffer), je: Object.fromEntries(da.map((k) => [k, x.modi[k].gesamt.treffer])), rechnungen: x.modi.rechner?.gesamt?.rechnungen,
+  const RG = rangGruppe(new Set(fm)), gm = RG.modi.filter((k) => fm.includes(k));
+  const zeilen = alle.map((x) => { const da = gm.filter((k) => x.modi[k]), g = x.modi[da[0]]?.gesamt || {}, avg = (f) => { const v = da.map((k) => f(x.modi[k].gesamt)).filter((y) => y != null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
+    return { tag: x.modell, vorl: !x.fertig, gb: x.vram_gb, lade: x.ladefehler, fehlt: !da.length && !x.ladefehler, treffer: avg((y) => y.treffer), je: Object.fromEntries(fm.filter((k) => x.modi[k]).map((k) => [k, x.modi[k].gesamt.treffer])), rechnungen: x.modi.rechner?.gesamt?.rechnungen,
       ohneWz: x.modi.rechner?.gesamt?.ohne_werkzeug, sek: avg((y) => y.sekunden), ...tokenVon(x.modi, da), geschaetzt: da.reduce((a, k) => a + (x.modi[k].gesamt.geschaetzt || 0), 0), themen: x.modi[da[0]]?.themen || {} }; })
-    .sort((a, b) => (!!a.lade - !!b.lade) || (b.treffer ?? -1) - (a.treffer ?? -1));
-  const kopf = el("div", { style: "display:flex;align-items:baseline;gap:12px;margin-bottom:10px;flex-wrap:wrap" }, el("h2", { style: "margin:0;font-size:20px" }, "Rangliste"), el("span", { class: "klein" }, ds.name + " · Fragen"), tokGesamt(zeilen));
+    .sort((a, b) => (!!a.lade - !!b.lade) || (a.fehlt - b.fehlt) || (b.treffer ?? -1) - (a.treffer ?? -1));
+  const kopf = el("div", { style: "display:flex;align-items:baseline;gap:12px;margin-bottom:10px;flex-wrap:wrap" }, el("h2", { style: "margin:0;font-size:20px" }, "Rangliste"), el("span", { class: "klein" }, ds.name + " · Fragen"), RG.schalter, tokGesamt(zeilen));
   if (!zeilen.length) { tausche($("#ar-rang"), kopf, el("div", { class: "leerzustand" }, el("b", {}, "Noch keine Ergebnisse"), "Wähle links Modelle und lass sie antreten – jedes Modell beantwortet alle Fragen.")); return; }
   const themen = (ds.faecher || []).slice(0, 6), maxT = Math.max(...zeilen.map((z) => z.treffer || 0), 0.01);
   const tab = el("table", { class: "rang" },
-    el("tr", {}, ["#", "Modell", fm.length > 1 ? "Ø Richtig" : "Richtig", ...(fm.length > 1 ? fm.map((k) => MODI[k].name) : []), ...(fm.includes("rechner") ? ["Rechnungen"] : []), ...(themen.length > 1 ? themen : []), "Zeit", "Token", "Tok/s", "VRAM", ""].map((t) => el("th", {}, t))),
-    zeilen.map((z, i) => el("tr", { class: z.lade ? "lade-weg" : "" }, el("td", {}, z.lade ? "–" : String(i + 1)),
-      el("td", {}, el("span", { class: "nm" }, modellAv(z.tag, "rang-av"), el("b", {}, name(z.tag)), z.lade ? ladeMarke(z.lade) : z.vorl ? el("span", { class: "marke vorl" }, "unvollständig") : null, z.lade ? null : abgMarke(z.abg),
+    el("tr", {}, ["#", "Modell", "Richtig", ...(fm.length > 1 ? fm.map((k) => MODI[k].name) : []), ...(fm.includes("rechner") ? ["Rechnungen"] : []), ...(themen.length > 1 ? themen : []), "Zeit", "Token", "Tok/s", "VRAM", ""].map((t) => el("th", {}, t))),
+    zeilen.map((z, i) => el("tr", { class: z.lade || z.fehlt ? "lade-weg" : "" }, el("td", {}, z.lade || z.fehlt ? "–" : String(i + 1)),
+      el("td", {}, el("span", { class: "nm" }, modellAv(z.tag, "rang-av"), el("b", {}, name(z.tag)), z.lade ? ladeMarke(z.lade) : z.fehlt ? fehltMarke(RG.g) : z.vorl ? el("span", { class: "marke vorl" }, "unvollständig") : null, z.lade ? null : abgMarke(z.abg),
         z.geschaetzt ? el("span", { class: "marke", title: `${z.geschaetzt} freie Antworten ohne Prüfer nur geschätzt` }, "teils geschätzt") : null)),
       el("td", {}, el("span", { class: "balken" }, el("i", { style: `width:${Math.round((z.treffer || 0) / maxT * 90)}px` }), el("b", {}, pz(z.treffer)))),
       ...(fm.length > 1 ? fm.map((k) => el("td", {}, pz(z.je[k]))) : []),
@@ -1182,7 +1207,7 @@ function zeichneRanglisteFragen(ds) {
       ...(themen.length > 1 ? themen.map((t) => el("td", {}, pz(z.themen[t]))) : []),
       el("td", {}, z.sek == null ? "–" : zahl(z.sek) + " s"), tokZelle(z), tokSZelle(z), el("td", {}, z.gb ? zahl(z.gb) + " GB" : "–"),
       el("td", {}, !laeuft ? el("button", { class: "weg", title: "Ergebnis löschen", html: ic("x"), onclick: async () => { if (!confirm(`Ergebnis von ${name(z.tag)} löschen?`)) return; await api("api/arena/ergebnis-loeschen", { datensatz: ds.id, modell: z.tag }); await ladeDatensaetze(); zeichneArena(); } }) : null))));
-  tausche($("#ar-rang"), kopf, el("div", { class: "rang-scroll" }, tab), el("p", { class: "klein", style: "margin:10px 0 0" }, "Richtig: Anteil der Fragen, bei denen die Antwort zur Soll-Antwort passt (Multiple Choice, Zahl mit 1 % Toleranz, kurze Antwort enthalten, freie Antwort per Prüfer). Mit Werkzeugen: das Modell darf einen Taschenrechner aufrufen. Zeit pro Frage ohne Ladezeit."));
+  tausche($("#ar-rang"), kopf, el("div", { class: "rang-scroll" }, tab), el("p", { class: "klein", style: "margin:10px 0 0" }, `Rangliste im Modus „${RANG_GRUPPEN[RG.g].name}“ (Zeit und Token ebenfalls nur aus diesem Modus). ` + "Richtig: Anteil der Fragen, bei denen die Antwort zur Soll-Antwort passt (Multiple Choice, Zahl mit 1 % Toleranz, kurze Antwort enthalten, freie Antwort per Prüfer). Mit Werkzeugen: das Modell darf einen Taschenrechner aufrufen. Zeit pro Frage ohne Ladezeit."));
 }
 
 /* ---------- Werkzeuge (Add-ons) für den Modus „Mit Werkzeugen“ ---------- */
