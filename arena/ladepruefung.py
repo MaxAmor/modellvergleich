@@ -16,7 +16,8 @@ import urllib.request
 
 from arena import einstellungen, kern
 
-LADEFEHLER = ("error loading model", "unknown model architecture", "failed to load model", "does not support chat", "does not support generate")
+LADEFEHLER = ("error loading model", "unknown model architecture", "failed to load model", "does not support chat", "does not support generate",
+              "failed to initialize samplers")
 _lock = threading.Lock()
 _version = {"zeit": 0, "wert": None}
 _neueste = {"zeit": 0, "wert": None}
@@ -28,8 +29,11 @@ def _datei():
 
 
 def art(text) -> str | None:
-    """update = Ollama kennt die Architektur nicht · kein_chat = kein Sprachmodell · laden = sonstiger Ladefehler."""
+    """update = Ollama kennt die Architektur nicht · kein_chat = kein Sprachmodell · fehlt = nicht (mehr) installiert ·
+    laden = sonstiger Ladefehler."""
     t = str(text or "").lower()
+    if re.search(r"model '[^']+' not found", t):
+        return "fehlt"
     if not any(k in t for k in LADEFEHLER):
         return None
     if "unknown model architecture" in t:
@@ -52,6 +56,8 @@ def ladefehler_grund(text) -> str | None:
     v = version()
     if a == "update":
         return f"Braucht ein neueres Ollama – Version {v or '?'} kennt die Architektur „{architektur(text)}“ noch nicht"
+    if a == "fehlt":
+        return "Nicht (mehr) in Ollama installiert – erneut herunterladen"
     if a == "kein_chat":
         return "Kein Chat-Modell (z. B. Embedding-, Audio- oder Bildmodell)"
     return "Ollama kann das Modell nicht laden – vermutlich kein Sprachmodell (z. B. Musik- oder Bild-Generator)" + \

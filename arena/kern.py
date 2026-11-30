@@ -258,9 +258,12 @@ def _get(pfad: str, timeout: float = 10) -> dict:
 OPTIONEN = {"temperature": 0, "seed": 42, "num_ctx": 4096, "num_predict": 400}
 
 
-def chat(modell: str, nachrichten: list[dict], schema: dict | None = None, think: bool = False) -> dict:
-    """Ein Aufruf an /api/chat. Liefert Text, Sekunden und Token-Zahlen."""
+def chat(modell: str, nachrichten: list[dict], schema: dict | None = None, think: bool = False, max_tokens: int | None = None) -> dict:
+    """Ein Aufruf an /api/chat. Liefert Text, Sekunden und Token-Zahlen.
+    max_tokens: eigenes Antwort-Limit (z. B. für Modelle, die immer erst nachdenken, auch ohne Thinking-Schalter)."""
     optionen = {**OPTIONEN, "num_predict": 8192, "num_ctx": 12288} if think else OPTIONEN  # Denk-Tokens brauchen Platz
+    if max_tokens and not think:
+        optionen = {**optionen, "num_predict": max_tokens, "num_ctx": max(optionen["num_ctx"], max_tokens + 2048)}
     body = {"model": modell, "messages": nachrichten, "stream": False, "options": optionen, "think": think,
             "keep_alive": "30m"}
     if schema:
@@ -283,6 +286,7 @@ def chat(modell: str, nachrichten: list[dict], schema: dict | None = None, think
         "tokens_ein": r.get("prompt_eval_count"),
         "gen_s": round((r.get("eval_duration") or 0) / 1e9, 3),   # reine Erzeugungszeit → Token pro Sekunde
         "ladezeit": round((r.get("load_duration") or 0) / 1e9, 2),
+        "abgeschnitten": r.get("done_reason") == "length",   # Token-Limit erreicht, Antwort evtl. unvollständig
     }
 
 

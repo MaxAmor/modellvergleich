@@ -505,7 +505,7 @@ def _lauf_fragen(ds: str, tag: str, liste: list[dict], ordner: Path, modi: tuple
                         continue   # möglicher Ladefehler: nicht als Antwort werten, beim nächsten Lauf neu
                     r = {"gueltig": False, "antwort": f"FEHLER: {fehler}", "richtig": False, "sekunden": 0}
                 folge.clear()
-                lauf[f["id"]] = {k: r.get(k) for k in ("gueltig", "antwort", "richtig", "wertung", "erklaerung", "geschaetzt", "sekunden", "rechnungen", "hinweis", "tokens_aus", "tokens_ein", "gen_s") if k in r}
+                lauf[f["id"]] = {k: r.get(k) for k in ("gueltig", "antwort", "richtig", "wertung", "erklaerung", "geschaetzt", "sekunden", "rechnungen", "hinweis", "abgeschnitten", "tokens_aus", "tokens_ein", "gen_s") if k in r}
                 _live(r, bool(r.get("richtig")), f.get("frage") or f["id"], ("Antwort: " + " ".join(str(r.get("antwort") or "").split())[:60]) if r.get("gueltig") else "ungültige Antwort")
                 JOB["i"] += 1
                 if (v := _vram_belegt()) is None:
@@ -679,10 +679,20 @@ def status() -> dict:
     return j
 
 
+def _neu_gewertet(f: dict, r: dict) -> dict:
+    ist = r.get("antwort") or ""
+    if ist.lstrip().startswith("{"):
+        ist = fr.lies_antwort(ist)[0]
+    return {**r, **fr.werte(f, ist)}
+
+
 def auswerten_fragen(d: dict, liste: list[dict]) -> dict:
     aus = {}
     for modus in FRAGEN_MODI:
         lauf = {k: v for k, v in ((d.get("laeufe") or {}).get(modus) or {}).items() if not _ist_ladefehler_eintrag(v)}
+        for f in liste:   # Auswahl-Fragen mit der aktuellen Erkennung neu werten (auch ältere Läufe, ohne Modell)
+            if f["id"] in lauf and f.get("wertung") == "auswahl":
+                lauf[f["id"]] = _neu_gewertet(f, lauf[f["id"]])
         z = [lauf[f["id"]] for f in liste if f["id"] in lauf]
         if not z:
             continue

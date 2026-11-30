@@ -116,13 +116,32 @@ def _f1(a: str, b: str) -> float:
     return 2 * p * r / (p + r)
 
 
+def gewaehlte_option(ist: str, opt: list[str]) -> str | None:
+    """Buchstabe der gewählten Möglichkeit: „B“, „B)“, „(b)“, „B) Text“ oder der Text einer Möglichkeit.
+    Text: zuerst exakt, sonst die längste Möglichkeit, die als ganze Wörter in der Antwort steht
+    (sonst stecken „rain“ in „train“ oder „24“ in „240“)."""
+    m = re.match(r"^\s*\(?([A-Ha-h])\)?(?:[).:]|\s*$|\s+\S)", ist or "")
+    if m and (len((ist or "").strip()) <= 3 or re.match(r"^\s*\(?[A-Ha-h][).:]", ist)):
+        b = m.group(1).upper()
+        return b if BUCHST.index(b) < max(len(opt), 1) or not opt else None
+    n = _norm(ist)
+    if not n:
+        return None
+    for i, o in enumerate(opt):
+        if _norm(o) == n:
+            return BUCHST[i]
+    treffer = [(len(_norm(o)), i) for i, o in enumerate(opt) if _norm(o) and re.search(r"(?<!\w)" + re.escape(_norm(o)) + r"(?!\w)", n)]
+    if len(treffer) == 1 or (treffer and sorted(treffer)[-1][0] > sorted(treffer)[-2][0]):
+        return BUCHST[max(treffer)[1]]
+    return None
+
+
 def werte(f: dict, ist: str) -> dict:
     """→ {richtig: bool|None, wertung, erklaerung, geschaetzt?}"""
     w, soll = f["wertung"], f["antwort"]
     if w == "auswahl":
         opt = f.get("optionen") or []
-        m = re.match(r"^\s*\(?([A-Ha-h])\)?(?:[).:\s]|$)", ist or "")
-        gewaehlt = m.group(1).upper() if m else next((BUCHST[i] for i, o in enumerate(opt) if _norm(o) and _norm(o) in _norm(ist)), None)
+        gewaehlt = gewaehlte_option(ist, opt)
         richtig_b = soll.strip().upper()[:1] if re.fullmatch(r"\(?[A-Ha-h]\)?", soll.strip()) else next((BUCHST[i] for i, o in enumerate(opt) if _norm(o) == _norm(soll)), None)
         return {"richtig": gewaehlt is not None and gewaehlt == richtig_b, "wertung": w, "erklaerung": f"gewählt {gewaehlt or '–'}, richtig {richtig_b or soll}"}
     if w == "zahl":
@@ -264,15 +283,27 @@ def beantworte(modell: str, f: dict, bild_datei: str | None = None, think: bool 
             text = fehler.read().decode(errors="replace") if hasattr(fehler, "read") else str(fehler)
             hinweis = ("Modell unterstützt keine Werkzeuge" if "support" in text.lower() and "tool" in text.lower()
                        else "kein Werkzeug-Add-on eingeschaltet" if "Add-on" in text else f"Werkzeug-Fehler: {text[:120]}")
-    r = kern.chat(modell, msgs, schema=SCHEMA, think=think)
-    try:
-        ist = str(json.loads(r["text"]).get("antwort", "")).strip()
-        gueltig = True
-    except Exception:
-        ist, gueltig = (r["text"] or "").strip(), False
+    # Kurze Antworten brauchen nur ~10 Token, aber manche Modelle denken immer erst nach (auch ohne Thinking-Schalter).
+    # Großzügiges Limit, damit sie nicht mitten im Gedanken abgeschnitten und als falsch gezählt werden.
+    r = kern.chat(modell, msgs, schema=SCHEMA, think=think, max_tokens=ANTWORT_LIMIT)
+    ist, gueltig = lies_antwort(r["text"])
     w = werte(f, ist)
     return {"gueltig": gueltig, "antwort": ist, **w, "sekunden": round(r["sekunden"] - r["ladezeit"] + extra_s, 2), **kern.token_summe(vorher + [r]),
-            "dauer_gesamt": round(time.time() - t, 2), **({"rechnungen": rechnungen} if rechnungen is not None else {}), **({"hinweis": hinweis} if hinweis else {})}
+            "dauer_gesamt": round(time.time() - t, 2), **({"rechnungen": rechnungen} if rechnungen is not None else {}), **({"hinweis": hinweis} if hinweis else {}),
+            **({"abgeschnitten": True} if r.get("abgeschnitten") else {})}
+
+
+ANTWORT_LIMIT = 2048
+
+
+def lies_antwort(text: str) -> tuple[str, bool]:
+    """JSON {"antwort": …} → (Antwort, gültig). Kaputtes JSON (z. B. abgeschnitten): Antwort trotzdem herausziehen, aber ungültig."""
+    try:
+        return str(json.loads(text).get("antwort", "")).strip(), True
+    except Exception:
+        pass
+    m = re.search(r'"antwort"\s*:\s*"((?:[^"\\]|\\.)*)"', text or "")
+    return (m.group(1).strip() if m else (text or "").strip()), False
 
 
 # ---------------------------------------------------------------- Spaltenzuordnung (für alle Adapter)

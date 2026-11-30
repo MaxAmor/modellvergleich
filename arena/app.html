@@ -1348,8 +1348,8 @@ const MW = { vorschlaege: null, suche: "", treffer: null, sort: "beliebt" };
 const MW_SORT = [["beliebt", "Beliebt", "Beliebteste Modelle"], ["trend", "Im Trend", "Gerade im Trend auf Hugging Face"], ["neu", "Neueste", "Neueste Modelle"]];
 // Erscheinungsdatum, veraltet, doppelt – damit man nicht aus Versehen alte oder gleiche Modelle gegeneinander testet
 /* Modelle, die Ollama nicht laden kann – mit Grund und, wenn ein Update hilft, wie man Ollama aktualisiert */
-const LADE_TEXT = { update: "braucht ein neueres Ollama", kein_chat: "kein Chat-Modell – nicht auswählbar", laden: "kein Sprachmodell – lässt sich nicht laden" };
-const LADE_KURZ = { update: "Ollama-Update nötig", kein_chat: "kein Chat-Modell", laden: "lädt nicht" };
+const LADE_TEXT = { update: "braucht ein neueres Ollama", kein_chat: "kein Chat-Modell – nicht auswählbar", laden: "kein Sprachmodell – lässt sich nicht laden", fehlt: "nicht mehr installiert" };
+const LADE_KURZ = { update: "Ollama-Update nötig", kein_chat: "kein Chat-Modell", laden: "lädt nicht", fehlt: "fehlt" };
 const ladefehlerVon = (tag) => (S.status.ladefehler || {})[tag] || null;
 function ollamaHinweis(tags, offen = true) {
   const lf = Object.entries(S.status.ladefehler || {}).filter(([t]) => !tags || tags.includes(t));
