@@ -283,17 +283,12 @@ def beantworte(modell: str, f: dict, bild_datei: str | None = None, think: bool 
             text = fehler.read().decode(errors="replace") if hasattr(fehler, "read") else str(fehler)
             hinweis = ("Modell unterstützt keine Werkzeuge" if "support" in text.lower() and "tool" in text.lower()
                        else "kein Werkzeug-Add-on eingeschaltet" if "Add-on" in text else f"Werkzeug-Fehler: {text[:120]}")
-    # Kurze Antworten brauchen nur ~10 Token, aber manche Modelle denken immer erst nach (auch ohne Thinking-Schalter).
-    # Großzügiges Limit, damit sie nicht mitten im Gedanken abgeschnitten und als falsch gezählt werden.
-    r = kern.chat(modell, msgs, schema=SCHEMA, think=think, max_tokens=ANTWORT_LIMIT)
+    r = kern.chat(modell, msgs, schema=SCHEMA, think=think, max_tokens=kern.ANTWORT_LIMIT)
     ist, gueltig = lies_antwort(r["text"])
     w = werte(f, ist)
     return {"gueltig": gueltig, "antwort": ist, **w, "sekunden": round(r["sekunden"] - r["ladezeit"] + extra_s, 2), **kern.token_summe(vorher + [r]),
             "dauer_gesamt": round(time.time() - t, 2), **({"rechnungen": rechnungen} if rechnungen is not None else {}), **({"hinweis": hinweis} if hinweis else {}),
             **({"abgeschnitten": True} if r.get("abgeschnitten") else {})}
-
-
-ANTWORT_LIMIT = 2048
 
 
 def lies_antwort(text: str) -> tuple[str, bool]:

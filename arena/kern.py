@@ -256,6 +256,9 @@ def _get(pfad: str, timeout: float = 10) -> dict:
 
 
 OPTIONEN = {"temperature": 0, "seed": 42, "num_ctx": 4096, "num_predict": 400}
+# Antwort-Limit im Vergleich: knappe Antworten brauchen kaum Token, aber manche Modelle denken immer erst nach
+# (auch ohne Thinking-Schalter) – mit 400 wurden sie mitten im Gedanken abgeschnitten und als falsch gezählt.
+ANTWORT_LIMIT = 2048
 
 
 def chat(modell: str, nachrichten: list[dict], schema: dict | None = None, think: bool = False, max_tokens: int | None = None) -> dict:
@@ -296,7 +299,7 @@ def bewerte_muster(modell: str, e: dict, think: bool = False, bild: bool = False
     bild = bild and bool(e.get("bild_dateien"))
     msgs = mit_bildern(baue_prompt(e), e) if bild else baue_prompt(e)
     for versuch in range(2):   # zweiter Versuch ohne Thinking (falls sich das Modell totgedacht hat)
-        r = chat(modell, msgs, schema=json_schema(e["max_punkte"], bild), think=think and versuch == 0)
+        r = chat(modell, msgs, schema=json_schema(e["max_punkte"], bild), think=think and versuch == 0, max_tokens=ANTWORT_LIMIT)
         versuche.append(r)
         aus = pruefe_ausgabe(r["text"], e["max_punkte"])
         if aus:
@@ -305,6 +308,7 @@ def bewerte_muster(modell: str, e: dict, think: bool = False, bild: bool = False
                     "sekunden": round(sum(v["sekunden"] - v["ladezeit"] for v in versuche), 2),
                     **token_summe(versuche), "roh": r["text"]}
     return {"gueltig": False, "versuche": 2, "roh": versuche[-1]["text"], **token_summe(versuche),
+            **({"abgeschnitten": True} if versuche[-1].get("abgeschnitten") else {}),
             "sekunden": round(sum(v["sekunden"] - v["ladezeit"] for v in versuche), 2)}
 
 
@@ -426,11 +430,12 @@ def bewerte_blind(modell: str, e: dict, eigene=None, werkzeug=None, beispiele=No
     if bild:
         msgs = mit_bildern(msgs, e)
     for versuch in range(2):   # zweiter Versuch ohne Thinking (falls sich das Modell totgedacht hat)
-        r = chat(modell, msgs, schema=json_schema(e["max_punkte"], bild), think=think and versuch == 0)
+        r = chat(modell, msgs, schema=json_schema(e["max_punkte"], bild), think=think and versuch == 0, max_tokens=ANTWORT_LIMIT)
         versuche.append(r)
         aus = pruefe_ausgabe(r["text"], e["max_punkte"])
         if aus:
             return {"gueltig": True, **aus, "note": note_aus_punkten(aus["punkte"], e["max_punkte"]), "versuche": len(versuche),
                     "sekunden": round(sum(v["sekunden"] - v["ladezeit"] for v in versuche), 2), **token_summe(versuche), "roh": r["text"]}
     return {"gueltig": False, "versuche": 2, "roh": versuche[-1]["text"], **token_summe(versuche),
+            **({"abgeschnitten": True} if versuche[-1].get("abgeschnitten") else {}),
             "sekunden": round(sum(v["sekunden"] - v["ladezeit"] for v in versuche), 2)}

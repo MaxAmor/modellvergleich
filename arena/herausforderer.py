@@ -442,7 +442,7 @@ def _lauf(ds: str, tag: str, modi: tuple, eintraege: list[dict]):
                         continue   # möglicher Ladefehler: nicht als Antwort werten, beim nächsten Lauf neu
                     r = {"gueltig": False, "roh": f"FEHLER: {fehler}", "sekunden": round(time.time() - t, 2)}
                 folge.clear()
-                lauf[e["id"]] = {k: r.get(k) for k in ("gueltig", "punkte", "note", "note_modell", "feedback", "tipp", "sekunden", "abbildung", "tokens_aus", "tokens_ein", "gen_s") if k != "abbildung" or r.get(k)}
+                lauf[e["id"]] = {k: r.get(k) for k in ("gueltig", "punkte", "note", "note_modell", "feedback", "tipp", "sekunden", "abbildung", "abgeschnitten", "tokens_aus", "tokens_ein", "gen_s") if k != "abbildung" or r.get(k)}
                 ref = (e.get("lehrkraft") or {}).get("note")
                 _live(r, (r.get("note") == ref) if r.get("gueltig") and ref is not None else (False if not r.get("gueltig") else None),
                       e.get("aufgabe_text") or e.get("aufgabe") or e["id"], f"Note {r.get('note')} · Referenz {ref}" if r.get("gueltig") else "ungültige Antwort")
@@ -641,13 +641,15 @@ def stoppe():
 # ---------------------------------------------------------------- Auswertung
 def token_kennzahlen(z: list[dict]) -> dict:
     """Erzeugte Token (Summe, je Antwort) und Tempo. Tempo aus der reinen Erzeugungszeit, bei älteren Läufen aus der Antwortzeit."""
+    # abgeschnitten: Antwort am Token-Limit abgebrochen (ältere Fragen-Läufe: genau 400 Token und ungültig)
+    abg = sum(1 for x in z if x.get("abgeschnitten") or (x.get("tokens_aus") == 400 and not x.get("gueltig") and "antwort" in x))
     mit = [x for x in z if x.get("tokens_aus")]
     if not mit:
-        return {"tokens_aus": None, "tokens_ein": None, "tokens_je": None, "tok_s": None}
+        return {"tokens_aus": None, "tokens_ein": None, "tokens_je": None, "tok_s": None, "abgeschnitten": abg}
     aus = sum(x["tokens_aus"] for x in mit)
     zeit = sum(x.get("gen_s") or x.get("sekunden") or 0 for x in mit)
     return {"tokens_aus": aus, "tokens_ein": sum(x.get("tokens_ein") or 0 for x in mit) or None, "tokens_je": round(aus / len(mit)),
-            "tok_s": round(aus / zeit, 1) if zeit else None}
+            "tok_s": round(aus / zeit, 1) if zeit else None, "abgeschnitten": abg}
 
 
 def auswerten(d: dict, eintraege: list[dict]) -> dict:
