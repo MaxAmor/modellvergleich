@@ -296,6 +296,38 @@ def hf_json(url):
     return d
 
 
+_logo_fehlt = {}   # Organisation -> Zeitpunkt, an dem Hugging Face kein Bild hatte
+
+
+def hf_logo(org):
+    """Profilbild einer Hugging-Face-Organisation (oder eines Nutzers), einmal geladen und im Datenordner zwischengespeichert."""
+    ordner = einstellungen.DATEN_DIR / "logos"
+    for endung, typ in ((".png", "image/png"), (".jpg", "image/jpeg"), (".webp", "image/webp"), (".gif", "image/gif")):
+        if (ordner / (org + endung)).is_file():
+            return (ordner / (org + endung)).read_bytes(), typ
+    if time.time() - _logo_fehlt.get(org, 0) < 3600:
+        return None
+    for art in ("organizations", "users"):
+        try:
+            with urllib.request.urlopen(f"https://huggingface.co/api/{art}/{org}/avatar", timeout=5) as r:
+                url = json.load(r).get("avatarUrl") or ""
+            if not url.startswith(("https://cdn-avatars.huggingface.co/", "https://huggingface.co/")):
+                continue
+            with urllib.request.urlopen(url, timeout=8) as r:
+                typ = (r.headers.get("Content-Type") or "").split(";")[0].strip()
+                daten = r.read(512 * 1024 + 1)
+            endung = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif"}.get(typ)
+            if not endung or len(daten) > 512 * 1024:
+                continue
+            ordner.mkdir(parents=True, exist_ok=True)
+            (ordner / (org + endung)).write_bytes(daten)
+            return daten, typ
+        except Exception:
+            continue
+    _logo_fehlt[org] = time.time()
+    return None
+
+
 def parameter_aus_name(n):
     m = re.search(r"(\d+(?:\.\d+)?)B(?:-A(\d+(?:\.\d+)?)B)?(?![a-z])", n, re.I) or re.search(r"[-_]E(\d)B", n)
     return (m.group(1) + " Mrd." + (f" (aktiv {m.group(2)})" if m.lastindex and m.lastindex > 1 and m.group(2) else "")) if m else None
@@ -512,6 +544,19 @@ class Handler(BaseHTTPRequestHandler):
                 pass
             hinweise = modell_hinweise(installiert)
             return self._json(200, {"modelle": [{**modell_info(m), "geladen": geladen.get(m), **hinweise.get(m, {})} for m in installiert]})
+        if pfad == "/api/logo":             # Logo des Herstellers von Hugging Face: /api/logo?org=Qwen
+            from urllib.parse import parse_qs, urlparse
+            org = (parse_qs(urlparse(self.path).query).get("org") or [""])[0]
+            logo = hf_logo(org) if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,95}", org) and ".." not in org else None
+            if not logo:
+                return self._json(404, {"fehler": "kein Logo"})
+            self.send_response(200)
+            self.send_header("Content-Type", logo[1])
+            self.send_header("Content-Length", str(len(logo[0])))
+            self.send_header("Cache-Control", "max-age=604800")
+            self.end_headers()
+            self.wfile.write(logo[0])
+            return
         if pfad == "/api/import/kaggle/vorlagen":
             from arena import importe as im
             return self._json(200, {"vorlagen": im.VORLAGEN_KAGGLE})

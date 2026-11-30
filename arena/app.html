@@ -570,7 +570,10 @@ select option:has(.opt-av) > span:last-child, select selectedcontent > span:last
 .mw-sortierung button.an{background:var(--ink);border-color:var(--ink);color:#fff}
 
 .mw-kopf{display:flex;align-items:center;gap:10px}
-.mw-av{width:36px;height:36px;border-radius:11px;display:grid;place-items:center;font-size:13px;font-weight:800;color:#fff;background:var(--farbe);flex:none}
+.mw-av{width:36px;height:36px;border-radius:11px;display:grid;place-items:center;font-size:13px;font-weight:800;color:#fff;background:var(--farbe);flex:none;position:relative;overflow:hidden}
+.mw-av img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#fff;padding:3px;box-sizing:border-box;opacity:0;transition:opacity .2s}
+.mw-av img.da{opacity:1}
+.md-suche{margin-left:auto;width:min(260px,40vw)}
 .mw-name{display:flex;flex-direction:column;min-width:0;flex:1}
 .mw-name b{font-size:15px;line-height:1.2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mw-name small{font-size:12px;color:var(--ink-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -1145,7 +1148,7 @@ function dlZeichnen() {
 function dlZeile(d, kompakt) {
   const aktiv = aktivDl(d);
   return el("div", { class: "dl-zeile " + d.status },
-    el("span", { class: "mw-av", style: `--farbe:${farbe(d.modell)}` }, (d.titel || "?").replace(/[^A-Za-zÄÖÜ]/g, "").slice(0, 2).toUpperCase() || "KI"),
+    avatar(d.titel, farbe(d.modell), logoOrg(d.modell, d.titel)),
     el("div", { class: "dl-info" }, el("b", { title: d.modell }, d.titel), el("small", { title: d.detail || "" }, dlText(d)),
       aktiv ? el("div", { class: "fortschritt" + (d.status === "wartet" ? " wartet" : "") }, el("i", { style: `width:${Math.round(d.anteil * 100)}%` })) : ""),
     aktiv ? el("button", { class: "dl-x", title: "Abbrechen", html: ic("x"), onclick: async () => { await api("api/download/abbrechen", { modell: d.modell }); dlPlanen(200); } })
@@ -1170,10 +1173,22 @@ function zeichneDownloadsTab() {
 }
 
 /* ---------- Tab „Modelle“: alle installierten Modelle ---------- */
+const MD = { suche: null };
+function mdFiltern() {   // Suche erst ab 6 Modellen; filtert nach Name, Tag, Größe, Quantisierung
+  const zeilen = [...$("#md-liste").querySelectorAll(".md-zeile:not(.md-titel)")];
+  MD.suche.hidden = zeilen.length < 6 && !MD.suche.value;
+  const w = MD.suche.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  let sichtbar = 0;
+  zeilen.forEach((z) => { z.hidden = !w.every((x) => z.dataset.suche.includes(x)); if (!z.hidden) sichtbar++; });
+  $("#md-liste").querySelector(".md-leer-suche")?.remove();
+  if (!sichtbar && zeilen.length) $("#md-liste").append(el("div", { class: "leerzustand md-leer-suche" }, `Kein Modell passt zu „${MD.suche.value}“.`));
+  $("#md-kopf .knopf.primaer").style.marginLeft = MD.suche.hidden ? "auto" : "";
+}
 async function zeichneModelleTab() {
   zeichneDownloadsTab();
+  if (!MD.suche) MD.suche = el("input", { type: "search", class: "md-suche", placeholder: "Modelle durchsuchen …", "aria-label": "Modelle durchsuchen", oninput: mdFiltern });
   $("#md-kopf").replaceChildren(el("div", {}, el("h2", { style: "margin:0;font-size:20px" }, "Deine Modelle"), el("span", { class: "klein" }, S.status.ok ? "installiert in Ollama" : "Ollama nicht verbunden")),
-    el("button", { class: "knopf primaer", style: "margin-left:auto", onclick: modellFenster }, "+ Modell hinzufügen"));
+    MD.suche, el("button", { class: "knopf primaer", style: MD.suche.hidden ? "margin-left:auto" : "", onclick: modellFenster }, "+ Modell hinzufügen"));
   if (!$("#md-liste").childElementCount) $("#md-liste").replaceChildren(lade("lädt Modelle …"));
   let liste; try { liste = (await api("api/modelle")).modelle; } catch (e) { $("#md-liste").replaceChildren(el("div", { class: "box fehler" }, e.message)); return; }
   if (!liste.length) { $("#md-liste").replaceChildren(el("div", { class: "leerzustand", style: "grid-column:1/-1" }, el("b", {}, "Noch keine Modelle"), "Füge dein erstes Modell hinzu – Empfehlungen passend zu deiner Grafikkarte.",
@@ -1185,7 +1200,7 @@ async function zeichneModelleTab() {
   $("#md-liste").replaceChildren(kopf, ...liste.map((m) => {
     const f = m.faehigkeiten || [], e = ergebnis(m.tag), g = m.geladen;
     const aktion = (icon, titel, fn, klasse = "") => el("button", { class: "md-ak " + klasse, title: titel, "aria-label": titel, html: ic(icon), onclick: fn });
-    return el("div", { class: "md-zeile" },
+    return el("div", { class: "md-zeile", "data-suche": [name(m.tag), m.tag, m.parameter, m.quantisierung].filter(Boolean).join(" ").toLowerCase() },
       el("div", { class: "md-modell" }, modellAv(m.tag),
         el("div", { class: "mw-name" }, el("b", {}, name(m.tag)),
           g ? el("small", { class: "md-aktiv" }, el("i"), "aktiv · " + (g.vram_gb ? `${zahl(g.vram_gb)} GB GPU` : `${zahl(g.gesamt_gb)} GB CPU`)) : el("small", {}, m.tag),
@@ -1201,7 +1216,7 @@ async function zeichneModelleTab() {
         S.einst.modelle_verwalten ? aktion("muell", "Löschen", async () => {
           if (!confirm(`${name(m.tag)} löschen? Die Modelldatei wird aus Ollama entfernt.`)) return;
           try { await api("api/modell/loeschen", { modell: m.tag }); await ladeStatus(); zeichneModelleTab(); } catch (err) { alert(err.message); } }, "weg") : null));
-  }));
+  }));  mdFiltern();
 }
 
 /* ---------- Modelle verwalten (Fenster) ---------- */
@@ -1219,8 +1234,25 @@ const modellHinweise = (m) => {
   if (m.doppelt?.length) chips.push(el("span", { class: "md-warn", title: "Dasselbe Modell ist mehrfach installiert: " + m.doppelt.join(", ") }, "doppelt · auch als " + name(m.doppelt[0])));
   return chips.length ? el("div", { class: "mw-meta md-hinweise" }, chips) : null;
 };
-const modellAv = (tag, klasse = "") => el("span", { class: "mw-av " + klasse, style: `--farbe:${farbe(tag)}` }, name(tag).replace(/[^A-Za-z0-9]/g, "").slice(0, 2).toUpperCase());
-const avatar = (text, farbeA) => el("span", { class: "mw-av", style: `--farbe:${farbeA}` }, (text || "?").replace(/[^A-Za-zÄÖÜ]/g, "").slice(0, 2).toUpperCase() || "KI");
+// Echtes Hersteller-Logo von Hugging Face (über den eigenen Server, zwischengespeichert); ohne Internet bleiben die Buchstaben
+const FAMILIE_ORG = [[/qwen|qwq/i, "Qwen"], [/gemma|codegemma/i, "google"], [/llama/i, "meta-llama"], [/mistral|ministral|magistral|devstral|mixtral|codestral/i, "mistralai"],
+  [/\bphi/i, "microsoft"], [/deepseek/i, "deepseek-ai"], [/granite/i, "ibm-granite"], [/lfm/i, "LiquidAI"], [/smollm/i, "HuggingFaceTB"], [/olmo/i, "allenai"],
+  [/nemotron/i, "nvidia"], [/glm/i, "zai-org"], [/exaone/i, "LGAI-EXAONE"], [/falcon/i, "tiiuae"], [/ernie/i, "baidu"], [/kimi/i, "moonshotai"],
+  [/minicpm/i, "openbmb"], [/internlm/i, "internlm"], [/gpt-oss/i, "openai"], [/command|aya/i, "CohereLabs"], [/hermes/i, "NousResearch"], [/\bl[ia]ng\b|ming/i, "inclusionAI"]];
+const HF_ORG_NAME = { alibaba: "Qwen", google: "google", meta: "meta-llama", microsoft: "microsoft", mistral: "mistralai", ibm: "ibm-granite", deepseek: "deepseek-ai" };
+const logoOrg = (...texte) => {
+  const t = texte.filter(Boolean).join(" ");
+  for (const [re, org] of FAMILIE_ORG) if (re.test(t)) return org;
+  const m = t.match(/(?:hf\.co\/)?([A-Za-z0-9][\w.-]*)\/[\w.-]+/); if (m) return m[1];
+  const h = HF_ORG_NAME[(texte[texte.length - 1] || "").toLowerCase().split(/[ ·]/)[0]]; return h || null;
+};
+const mitLogo = (span, org) => {
+  if (!org) return span;
+  span.append(el("img", { src: "api/logo?org=" + encodeURIComponent(org), alt: "", loading: "lazy", onload: function () { this.classList.add("da"); }, onerror: function () { this.remove(); } }));
+  return span;
+};
+const modellAv = (tag, klasse = "") => mitLogo(el("span", { class: "mw-av " + klasse, style: `--farbe:${farbe(tag)}` }, name(tag).replace(/[^A-Za-z0-9]/g, "").slice(0, 2).toUpperCase()), klasse === "opt-av" ? null : logoOrg(tag));
+const avatar = (text, farbeA, org) => mitLogo(el("span", { class: "mw-av", style: `--farbe:${farbeA}` }, (text || "?").replace(/[^A-Za-zÄÖÜ]/g, "").slice(0, 2).toUpperCase() || "KI"), org);
 function modellFenster() {
   const f = $("#fenster"); AB.offen = null;
   const vram = S.einst.vram_gb || 0, maxGb = vram ? Math.max(vram - 1.5, 1.5) : 6;
@@ -1251,7 +1283,7 @@ function modellFenster() {
     DLS.hoerer.add(hoer); aktualisiere();
     const passt = r.passt !== false;
     return el("div", { class: "mw-karte" + (da ? " da" : "") },
-      el("div", { class: "mw-kopf" }, avatar(r.hersteller || r.titel, r.farbe || "#2a78d6"),
+      el("div", { class: "mw-kopf" }, avatar(r.hersteller || r.titel, r.farbe || "#2a78d6", logoOrg(r.id, r.titel, r.hersteller)),
         el("div", { class: "mw-name" }, el("b", {}, r.titel), el("small", {}, r.hersteller || r.id)),
         r.basis ? el("span", { class: "mw-marke" }, "Im Vergleich") : null),
       el("div", { class: "mw-meta" }, ...(r.meta || []).map((m) => typeof m === "string" ? el("span", {}, m) : el("span", { class: m.cls, title: m.title }, m.text)),

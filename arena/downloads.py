@@ -97,11 +97,13 @@ def _verstaendlich(roh: str) -> str:
 
 
 def _lauf(d: dict):
+    # Größe schon in der Warteschlange holen, damit wartende Downloads im Gesamtfortschritt mitzählen
+    d["voll"] = _gesamtgroesse(d["modell"])
+    d["total"] = max(d.get("total") or 0, d["voll"] or 0)
     with _platz:
         if d["abbrechen"]:
             return
         d["status"] = "laeuft"
-        d["voll"] = _gesamtgroesse(d["modell"])
         for versuch in range(3):   # Netzaussetzer: bis zu zwei weitere Versuche, Ollama setzt angefangene Teile fort
             try:
                 _hole(d)
