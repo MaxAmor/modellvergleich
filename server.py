@@ -268,7 +268,7 @@ def hf_repo(repo):
     vision = any("mmproj" in sb["rfilename"].lower() for sb in info.get("siblings", []))
     q4 = next((d for d in dateien if re.fullmatch(r"Q4_K_M", d["quant"], re.I)), None) or next((d for d in dateien if re.match(r"(UD-)?I?Q4", d["quant"], re.I) and d["passt"]), None)
     return {"repo": repo, "dateien": dateien, "vision": vision, "q4": q4, "lizenz": (info.get("cardData") or {}).get("license"),
-            "downloads": info.get("downloads", 0), "parameter": parameter_aus_name(repo)}
+            "downloads": info.get("downloads", 0), "parameter": parameter_aus_name(repo), "datum": (info.get("createdAt") or "")[:10] or None}
 
 
 def hf_suche(such):
@@ -285,7 +285,10 @@ def hf_suche(such):
             zu_gross += 1
             continue
         treffer.append({"id": repo, "downloads": info["downloads"], "parameter": info["parameter"], "q4_gb": info["q4"]["gb"],
-                        "vision": info["vision"], "lizenz": info["lizenz"], "knapp": info["q4"]["knapp"]})
+                        "vision": info["vision"], "lizenz": info["lizenz"], "knapp": info["q4"]["knapp"], "datum": info["datum"]})
+    # Über zwei Jahre alte Modelle ans Ende – neuere sind fast immer besser (Reihenfolge sonst nach Downloads)
+    grenze = time.strftime("%Y-%m-%d", time.gmtime(time.time() - 730 * 86400))
+    treffer.sort(key=lambda t: bool(t["datum"]) and t["datum"] < grenze)
     return {"treffer": treffer[:18], "zu_gross": zu_gross, "gesperrt": len(gesperrt)}
 
 
@@ -304,7 +307,7 @@ def hf_vorschlaege():
     for (repo, hersteller, warum, *param), info in infos:
         if info and info["q4"] and info["q4"]["passt"]:
             aus.append({"id": repo, "hersteller": hersteller, "warum": warum, "parameter": (param[0] if param else info["parameter"]), "q4": info["q4"], "vision": info["vision"],
-                        "lizenz": info["lizenz"], "downloads": info["downloads"]})
+                        "lizenz": info["lizenz"], "downloads": info["downloads"], "datum": info["datum"]})
     return aus
 
 

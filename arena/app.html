@@ -419,6 +419,9 @@ main{padding-bottom:20px}
 .dl-panel{position:absolute;right:0;top:calc(100% + 10px);width:380px;max-height:70vh;overflow-y:auto;padding:12px;border-radius:18px;z-index:40;display:flex;flex-direction:column;gap:6px;background:rgba(255,255,255,.92);box-shadow:0 18px 44px rgba(20,30,70,.22)}
 .dl-kopf{display:flex;flex-direction:column;gap:1px;padding:2px 4px 6px}.dl-kopf b{font-size:15px}
 .dl-zeile{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:12px;background:#fff;border:1px solid var(--linie)}
+.mw-av.opt-av{width:22px;height:22px;font-size:9.5px;border-radius:7px}
+select option:has(.opt-av), select selectedcontent:has(.opt-av){display:flex;align-items:center;gap:9px}
+select option:has(.opt-av) > span:last-child, select selectedcontent > span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dl-zeile .mw-av{width:32px;height:32px;font-size:12px;border-radius:10px}
 .dl-info{flex:1;min-width:0;display:flex;flex-direction:column}
 .dl-info b{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -548,6 +551,7 @@ main{padding-bottom:20px}
 .mw-marke{font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:var(--ink);color:#fff;white-space:nowrap}
 .mw-meta{display:flex;flex-wrap:wrap;gap:4px}
 .mw-meta span{font-size:11.5px;padding:2px 8px;border-radius:999px;background:rgba(20,30,60,.06);color:var(--ink-2)}
+.mw-meta .mw-datum.neu{background:rgba(42,120,214,.12);color:#1d5fae}.mw-meta .mw-datum.alt{opacity:.6}
 .mw-meta .mw-ampel.ok{background:var(--good-bg);color:#0b7a44}.mw-meta .mw-ampel.warn{background:var(--warn-bg);color:#7a5200}
 .mw-karte p{margin:0;font-size:13px;color:var(--ink-2);flex:1}
 .mw-fuss{margin-top:auto}
@@ -654,6 +658,13 @@ const el = (tag, attr = {}, ...kinder) => { const e = document.createElement(tag
   for (const [k, v] of Object.entries(attr || {})) { if (v == null || v === false) continue; if (k.startsWith("on")) e[k] = v; else if (k === "html") e.innerHTML = v; else e.setAttribute(k, v === true ? "" : v); }
   for (const k of kinder.flat()) if (k != null && k !== false) e.append(k.nodeType ? k : document.createTextNode(k)); return e; };
 const lade = (text, gross = true) => el("div", { class: "lade" + (gross ? " gross" : "") }, text);
+const MONATE = ["Jan.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sep.", "Okt.", "Nov.", "Dez."];
+const datumChip = (iso) => {   // Alter eines Modells: neue sind meist deutlich besser als alte
+  if (!iso) return null;
+  const d = new Date(iso), monate = (Date.now() - d) / 2.63e9;
+  return { text: (monate < 4 ? "neu · " : "") + MONATE[d.getMonth()] + " " + d.getFullYear(), cls: "mw-datum" + (monate < 4 ? " neu" : monate > 24 ? " alt" : ""),
+    title: "Auf Hugging Face seit " + d.toLocaleDateString("de-DE") + (monate > 24 ? " – älteres Modell, neuere sind meist besser" : "") };
+};
 const zahl = (x, n = 1) => x == null ? "–" : Number(x).toLocaleString("de-DE", { minimumFractionDigits: n, maximumFractionDigits: n });
 const pz = (x) => x == null ? "–" : Math.round(x * 100) + " %";
 const P = { pfeil: '<path d="M5 12h14M13 6l6 6-6 6"/>', zahnrad: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
@@ -1132,7 +1143,7 @@ async function zeichneModelleTab() {
     const f = m.faehigkeiten || [], e = ergebnis(m.tag), g = m.geladen;
     const aktion = (icon, titel, fn, klasse = "") => el("button", { class: "md-ak " + klasse, title: titel, "aria-label": titel, html: ic(icon), onclick: fn });
     return el("div", { class: "md-zeile" },
-      el("div", { class: "md-modell" }, el("span", { class: "mw-av", style: `--farbe:${farbe(m.tag)}` }, name(m.tag).replace(/[^A-Za-z0-9]/g, "").slice(0, 2).toUpperCase()),
+      el("div", { class: "md-modell" }, modellAv(m.tag),
         el("div", { class: "mw-name" }, el("b", {}, name(m.tag)),
           g ? el("small", { class: "md-aktiv" }, el("i"), "aktiv · " + (g.vram_gb ? `${zahl(g.vram_gb)} GB GPU` : `${zahl(g.gesamt_gb)} GB CPU`)) : el("small", {}, m.tag))),
       el("div", { class: "md-zahl" }, el("b", {}, m.datei_gb ? zahl(m.datei_gb) + " GB" : "–"), el("small", {}, [m.parameter, m.quantisierung].filter(Boolean).join(" · "))),
@@ -1153,6 +1164,7 @@ async function zeichneModelleTab() {
 const BASIS_INFO = [["qwen3.5:2b", "Alibaba", "Kleinstes Basismodell, liest Bilder.", 4], ["gemma4:e4b", "Google", "Stark bei wenig Speicher, liest Bilder.", 6],
   ["qwen3.5:9b", "Alibaba", "Mittelklasse, liest Bilder.", 8], ["qwen3:14b", "Alibaba", "Größtes Basismodell, nur Text.", 12]];
 const MW = { vorschlaege: null, suche: "", treffer: null };
+const modellAv = (tag, klasse = "") => el("span", { class: "mw-av " + klasse, style: `--farbe:${farbe(tag)}` }, name(tag).replace(/[^A-Za-z0-9]/g, "").slice(0, 2).toUpperCase());
 const avatar = (text, farbeA) => el("span", { class: "mw-av", style: `--farbe:${farbeA}` }, (text || "?").replace(/[^A-Za-zÄÖÜ]/g, "").slice(0, 2).toUpperCase() || "KI");
 function modellFenster() {
   const f = $("#fenster"); AB.offen = null;
@@ -1187,7 +1199,7 @@ function modellFenster() {
       el("div", { class: "mw-kopf" }, avatar(r.hersteller || r.titel, r.farbe || "#2a78d6"),
         el("div", { class: "mw-name" }, el("b", {}, r.titel), el("small", {}, r.hersteller || r.id)),
         r.basis ? el("span", { class: "mw-marke" }, "Im Vergleich") : null),
-      el("div", { class: "mw-meta" }, ...(r.meta || []).map((m) => el("span", {}, m)),
+      el("div", { class: "mw-meta" }, ...(r.meta || []).map((m) => typeof m === "string" ? el("span", {}, m) : el("span", { class: m.cls, title: m.title }, m.text)),
         el("span", { class: "mw-ampel " + (passt ? "ok" : "warn") }, passt ? "passt auf deine Karte" : "zu groß – langsam")),
       r.warum ? el("p", {}, r.warum) : null, fuss);
   };
@@ -1212,7 +1224,7 @@ function modellFenster() {
     inhalt.replaceChildren(lade("suche auf Hugging Face …"));
     try { const j = await api("api/hf/suche?q=" + encodeURIComponent(MW.suche));
       MW.treffer = j.treffer.map((t) => { const [h, n] = t.id.split("/"); return { id: t.id, titel: n.replace(/-GGUF$/i, "").replace(/[-_]/g, " "), hersteller: h,
-        meta: [t.parameter && t.parameter, t.q4_gb && zahl(t.q4_gb) + " GB", t.vision && "liest Bilder"].filter(Boolean), passt: !t.knapp }; });
+        meta: [t.parameter && t.parameter, t.q4_gb && zahl(t.q4_gb) + " GB", t.vision && "liest Bilder", datumChip(t.datum)].filter(Boolean), passt: !t.knapp }; });
     } catch (e) { MW.treffer = []; }
     zeige_();
   };
@@ -1232,7 +1244,7 @@ function modellFenster() {
   if (!f.open) f.showModal();
   if (S.einst.modelle_verwalten && MW.vorschlaege == null) api("api/hf/vorschlaege").then((v) => {
     MW.vorschlaege = v.map((x) => { const [h, n] = x.hersteller.split(" · "); return { id: x.id, titel: n || x.hersteller, hersteller: h, warum: x.warum, quant: x.q4?.quant, farbe: "#6250d6",
-      meta: [x.parameter, x.q4?.gb && zahl(x.q4.gb) + " GB", x.vision && "liest Bilder"].filter(Boolean), passt: !x.q4?.knapp }; });
+      meta: [x.parameter, x.q4?.gb && zahl(x.q4.gb) + " GB", x.vision && "liest Bilder", datumChip(x.datum)].filter(Boolean), passt: !x.q4?.knapp }; });
     if (f.open && !MW.treffer) zeige_(); }).catch(() => { MW.vorschlaege = []; if (f.open) zeige_(); });
 }
 
@@ -1358,7 +1370,8 @@ function zeichneOptionen() {
   const neuLinks = () => { zeichneOptionen(); if (S.aufgaben[aktuellerDs()?.id]) zeichneChatLinks(); };
   const teile = [el("div", { class: "seg", style: "flex:0 0 auto" }, [["eins", "Ein Modell"], ["alle", "Vergleichen"]].map(([k, t]) => el("button", { class: CH.modus === k ? "an" : "", style: "padding:6px 12px", onclick: () => { CH.modus = k; neuLinks(); } }, t)))];
   if (!inst.length) teile.push(el("span", { class: "klein" }, S.status.ok ? "Kein Modell installiert – siehe Einrichtung." : "Ollama nicht verbunden."));
-  else if (CH.modus === "eins") teile.push(el("select", { onchange: (ev) => { CH.modell = ev.target.value; localStorage.setItem("mv-chatmodell", CH.modell); neuLinks(); } }, inst.map((t) => el("option", { value: t, selected: t === CH.modell }, name(t)))));
+  else if (CH.modus === "eins") teile.push(el("select", { onchange: (ev) => { CH.modell = ev.target.value; localStorage.setItem("mv-chatmodell", CH.modell); neuLinks(); } }, [el("button", {}, el("selectedcontent")),
+    ...inst.map((t) => el("option", { value: t, selected: t === CH.modell }, modellAv(t, "opt-av"), el("span", {}, name(t))))]));
   else teile.push(el("div", { class: "chips-w" }, inst.map((t) => el("label", { class: "wchip" + (CH.vergleich.has(t) ? " an" : "") },
     el("input", { type: "checkbox", checked: CH.vergleich.has(t), onchange: (ev) => { ev.target.checked ? CH.vergleich.add(t) : CH.vergleich.delete(t); neuLinks(); } }),
     el("span", { class: "swatch", style: `--farbe:${farbe(t)}` }), name(t)))));
