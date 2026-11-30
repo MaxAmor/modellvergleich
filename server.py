@@ -201,7 +201,10 @@ def modell_info(modell):
         info.update(familie=d.get("family"), parameter=d.get("parameter_size"), quantisierung=d.get("quantization_level"),
                     format=d.get("format"), faehigkeiten=sh.get("capabilities", []),
                     kontext=next((v for k, v in mi.items() if k.endswith(".context_length")), None),
-                    schichten=next((v for k, v in mi.items() if k.endswith(".block_count")), None))
+                    schichten=next((v for k, v in mi.items() if k.endswith(".block_count")), None),
+                    architektur=mi.get("general.architecture"),
+                    experten=next((v for k, v in mi.items() if k.endswith(".expert_count")), None),
+                    experten_aktiv=next((v for k, v in mi.items() if k.endswith(".expert_used_count")), None))
         for m in kern._get("/api/tags", timeout=4).get("models", []):
             if m["name"] == modell:
                 info["datei_gb"] = round(m.get("size", 0) / 1e9, 2)
