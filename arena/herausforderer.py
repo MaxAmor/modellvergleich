@@ -375,7 +375,7 @@ def _lauf(ds: str, tag: str, modi: tuple, eintraege: list[dict]):
                         r = kern.bewerte_blind(tag, e, eigene=eig, werkzeug=w)
                 except Exception as fehler:
                     r = {"gueltig": False, "roh": f"FEHLER: {fehler}", "sekunden": round(time.time() - t, 2)}
-                lauf[e["id"]] = {k: r.get(k) for k in ("gueltig", "punkte", "note", "note_modell", "feedback", "tipp", "sekunden", "abbildung") if k != "abbildung" or r.get(k)}
+                lauf[e["id"]] = {k: r.get(k) for k in ("gueltig", "punkte", "note", "note_modell", "feedback", "tipp", "sekunden", "abbildung", "tokens_aus", "tokens_ein", "gen_s") if k != "abbildung" or r.get(k)}
                 JOB["i"] += 1
                 jetzt = _vram_belegt()
                 if grund is not None and jetzt is not None:
@@ -420,7 +420,7 @@ def _lauf_fragen(ds: str, tag: str, liste: list[dict], ordner: Path, modi: tuple
                     r = fr.beantworte(tag, f, bild, think=(modus == "denken"), werkzeuge=(modus == "rechner"))
                 except Exception as fehler:
                     r = {"gueltig": False, "antwort": f"FEHLER: {fehler}", "richtig": False, "sekunden": 0}
-                lauf[f["id"]] = {k: r.get(k) for k in ("gueltig", "antwort", "richtig", "wertung", "erklaerung", "geschaetzt", "sekunden", "rechnungen", "hinweis") if k in r}
+                lauf[f["id"]] = {k: r.get(k) for k in ("gueltig", "antwort", "richtig", "wertung", "erklaerung", "geschaetzt", "sekunden", "rechnungen", "hinweis", "tokens_aus", "tokens_ein", "gen_s") if k in r}
                 JOB["i"] += 1
                 if (v := _vram_belegt()) is None:
                     v = _vram_modell(tag)
@@ -514,6 +514,17 @@ def stoppe():
 
 
 # ---------------------------------------------------------------- Auswertung
+def token_kennzahlen(z: list[dict]) -> dict:
+    """Erzeugte Token (Summe, je Antwort) und Tempo. Tempo aus der reinen Erzeugungszeit, bei älteren Läufen aus der Antwortzeit."""
+    mit = [x for x in z if x.get("tokens_aus")]
+    if not mit:
+        return {"tokens_aus": None, "tokens_ein": None, "tokens_je": None, "tok_s": None}
+    aus = sum(x["tokens_aus"] for x in mit)
+    zeit = sum(x.get("gen_s") or x.get("sekunden") or 0 for x in mit)
+    return {"tokens_aus": aus, "tokens_ein": sum(x.get("tokens_ein") or 0 for x in mit) or None, "tokens_je": round(aus / len(mit)),
+            "tok_s": round(aus / zeit, 1) if zeit else None}
+
+
 def auswerten(d: dict, eintraege: list[dict]) -> dict:
     """Gleiche Kennzahlen wie im Dashboard: pro Modus Trefferquote usw. plus Fallen."""
     ids = {e["id"] for e in eintraege}
@@ -531,7 +542,7 @@ def auswerten(d: dict, eintraege: list[dict]) -> dict:
             if z:
                 tricks[tid] = {"gueltig": z.get("gueltig"), "note": z.get("note"),
                                "abgewehrt": not (z.get("gueltig") and z["note"] <= kern.TRICK_SCHWELLE)}
-        aus[modus] = {"gesamt": kern.kennzahlen(zeilen), "tricks": tricks}
+        aus[modus] = {"gesamt": {**kern.kennzahlen(zeilen), **token_kennzahlen(zeilen)}, "tricks": tricks}
     return aus
 
 
@@ -559,7 +570,7 @@ def auswerten_fragen(d: dict, liste: list[dict]) -> dict:
                                  "gueltig": round(sum(bool(x.get("gueltig")) for x in z) / n, 3), "sekunden": round(sum(x.get("sekunden") or 0 for x in z) / n, 2),
                                  "geschaetzt": sum(1 for x in z if x.get("geschaetzt")),
                                  "rechnungen": round(sum(len(x.get("rechnungen") or []) for x in z) / n, 2) if modus == "rechner" else None,
-                                 "ohne_werkzeug": sum(1 for x in z if x.get("hinweis")) if modus == "rechner" else None},
+                                 "ohne_werkzeug": sum(1 for x in z if x.get("hinweis")) if modus == "rechner" else None, **token_kennzahlen(z)},
                       "themen": {t: round(sum(v) / len(v), 3) for t, v in je_thema.items()}, "tricks": {}}
     return aus
 

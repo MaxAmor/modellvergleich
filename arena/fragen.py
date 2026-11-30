@@ -214,18 +214,19 @@ def _fuehre_aus(name: str, argumente: dict) -> str:
     return "Fehler: unbekanntes Werkzeug"
 
 
-def _mit_rechner(modell: str, msgs: list[dict], think: bool) -> tuple[list[dict], list[dict], float]:
+def _mit_rechner(modell: str, msgs: list[dict], think: bool) -> tuple[list[dict], list[dict], float, list[dict]]:
     """Werkzeug-Schleife: das Modell ruft die Werkzeuge der aktiven Add-ons auf, bis es fertig ist (höchstens 8 Runden)."""
     tools = aktive_werkzeuge()
     if not tools:
         raise RuntimeError("kein Werkzeug-Add-on eingeschaltet")
-    verlauf, rechnungen, t = [dict(m) for m in msgs], [], time.time()
+    verlauf, rechnungen, t, aufrufe_tok = [dict(m) for m in msgs], [], time.time(), []
     namen = " und ".join(f"„{x['function']['name']}“" for x in tools)
     verlauf[-1]["content"] += f"\n\nDir stehen die Werkzeuge {namen} zur Verfügung. Nutze sie für Rechnungen, bevor du antwortest."
     for _ in range(8):
         body = {"model": modell, "messages": verlauf, "tools": tools, "stream": False, "keep_alive": "30m",
                 "options": {**kern.OPTIONEN, "num_predict": 1024}}
         r = kern._post("/api/chat", body)
+        aufrufe_tok.append({"tokens_aus": r.get("eval_count"), "tokens_ein": r.get("prompt_eval_count"), "gen_s": (r.get("eval_duration") or 0) / 1e9})
         m = r.get("message") or {}
         aufrufe = m.get("tool_calls") or []
         verlauf.append({"role": "assistant", "content": m.get("content", ""), **({"tool_calls": aufrufe} if aufrufe else {})})
@@ -245,7 +246,7 @@ def _mit_rechner(modell: str, msgs: list[dict], think: bool) -> tuple[list[dict]
             rechnungen.append({"werkzeug": fn.get("name"), "ausdruck": str(argumente.get("ausdruck", ""))[:120], "ergebnis": ergebnis[:200]})
             verlauf.append({"role": "tool", "content": ergebnis, "tool_name": fn.get("name")})
     verlauf.append({"role": "user", "content": 'Gib jetzt nur die endgültige Antwort im Format {"antwort": "…"} an.'})
-    return verlauf, rechnungen, time.time() - t
+    return verlauf, rechnungen, time.time() - t, aufrufe_tok
 
 
 def beantworte(modell: str, f: dict, bild_datei: str | None = None, think: bool = False, werkzeuge: bool = False) -> dict:
@@ -255,10 +256,10 @@ def beantworte(modell: str, f: dict, bild_datei: str | None = None, think: bool 
         from pathlib import Path
         msgs[-1]["images"] = [base64.b64encode(Path(bild_datei).read_bytes()).decode()]
     t = time.time()
-    rechnungen, extra_s, hinweis = None, 0.0, None
+    rechnungen, extra_s, hinweis, vorher = None, 0.0, None, []
     if werkzeuge:
         try:
-            msgs, rechnungen, extra_s = _mit_rechner(modell, msgs, think)
+            msgs, rechnungen, extra_s, vorher = _mit_rechner(modell, msgs, think)
         except Exception as fehler:   # Modell ohne Werkzeug-Unterstützung → normal antworten
             text = fehler.read().decode(errors="replace") if hasattr(fehler, "read") else str(fehler)
             hinweis = ("Modell unterstützt keine Werkzeuge" if "support" in text.lower() and "tool" in text.lower()
@@ -270,7 +271,7 @@ def beantworte(modell: str, f: dict, bild_datei: str | None = None, think: bool 
     except Exception:
         ist, gueltig = (r["text"] or "").strip(), False
     w = werte(f, ist)
-    return {"gueltig": gueltig, "antwort": ist, **w, "sekunden": round(r["sekunden"] - r["ladezeit"] + extra_s, 2), "tokens_aus": r.get("tokens_aus"),
+    return {"gueltig": gueltig, "antwort": ist, **w, "sekunden": round(r["sekunden"] - r["ladezeit"] + extra_s, 2), **kern.token_summe(vorher + [r]),
             "dauer_gesamt": round(time.time() - t, 2), **({"rechnungen": rechnungen} if rechnungen is not None else {}), **({"hinweis": hinweis} if hinweis else {})}
 
 

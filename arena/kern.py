@@ -281,6 +281,7 @@ def chat(modell: str, nachrichten: list[dict], schema: dict | None = None, think
         "sekunden": round(sek, 2),
         "tokens_aus": r.get("eval_count"),
         "tokens_ein": r.get("prompt_eval_count"),
+        "gen_s": round((r.get("eval_duration") or 0) / 1e9, 3),   # reine Erzeugungszeit → Token pro Sekunde
         "ladezeit": round((r.get("load_duration") or 0) / 1e9, 2),
     }
 
@@ -298,9 +299,15 @@ def bewerte_muster(modell: str, e: dict, think: bool = False, bild: bool = False
             note = note_aus_punkten(aus["punkte"], e["max_punkte"])
             return {"gueltig": True, **aus, "note": note, "versuche": len(versuche),
                     "sekunden": round(sum(v["sekunden"] - v["ladezeit"] for v in versuche), 2),
-                    "tokens_aus": r["tokens_aus"], "tokens_ein": r["tokens_ein"], "roh": r["text"]}
-    return {"gueltig": False, "versuche": 2, "roh": versuche[-1]["text"],
+                    **token_summe(versuche), "roh": r["text"]}
+    return {"gueltig": False, "versuche": 2, "roh": versuche[-1]["text"], **token_summe(versuche),
             "sekunden": round(sum(v["sekunden"] - v["ladezeit"] for v in versuche), 2)}
+
+
+def token_summe(aufrufe: list[dict]) -> dict:
+    """Token aller Aufrufe einer Antwort (Wiederholungen, Werkzeug-Runden) zusammen."""
+    s = lambda k: sum(a.get(k) or 0 for a in aufrufe)
+    return {"tokens_aus": s("tokens_aus"), "tokens_ein": s("tokens_ein"), "gen_s": round(s("gen_s"), 3)}
 
 
 def entlade_alle():
@@ -420,6 +427,6 @@ def bewerte_blind(modell: str, e: dict, eigene=None, werkzeug=None, beispiele=No
         aus = pruefe_ausgabe(r["text"], e["max_punkte"])
         if aus:
             return {"gueltig": True, **aus, "note": note_aus_punkten(aus["punkte"], e["max_punkte"]), "versuche": len(versuche),
-                    "sekunden": round(sum(v["sekunden"] - v["ladezeit"] for v in versuche), 2), "roh": r["text"]}
-    return {"gueltig": False, "versuche": 2, "roh": versuche[-1]["text"],
+                    "sekunden": round(sum(v["sekunden"] - v["ladezeit"] for v in versuche), 2), **token_summe(versuche), "roh": r["text"]}
+    return {"gueltig": False, "versuche": 2, "roh": versuche[-1]["text"], **token_summe(versuche),
             "sekunden": round(sum(v["sekunden"] - v["ladezeit"] for v in versuche), 2)}
