@@ -16,7 +16,8 @@ import urllib.request
 from datetime import datetime
 from pathlib import Path
 
-from arena import einstellungen, fragen as fr, kern
+from arena import einstellungen, fragen as fr, kern, ladepruefung
+from arena.ladepruefung import ladefehler_grund
 from arena.werkzeuge import pruefe
 
 ORDNER = Path(os.environ.get("HERAUSFORDERER_DIR") or einstellungen.DATEN_DIR / "arena")
@@ -323,32 +324,18 @@ def _vram_modell(tag: str) -> float | None:
     return None
 
 
-LADEFEHLER = ("error loading model", "unknown model architecture", "failed to load model", "does not support chat", "does not support generate")
-
-
 class Ladefehler(Exception):
     """Ollama kann das Modell gar nicht laden (unbekannte Architektur, kein Sprachmodell …) – weitere Fragen sind sinnlos."""
 
 
-def ladefehler_grund(text) -> str | None:
-    """Kurzer Grund, wenn ein Fehlertext ein Ladefehler ist, sonst None."""
-    t = str(text or "").lower()
-    if not any(k in t for k in LADEFEHLER):
-        return None
-    if m := re.search(r"unknown model architecture: '([^']+)'", str(text)):
-        return f"Ollama kennt die Architektur „{m.group(1)}“ noch nicht – Ollama aktualisieren"
-    if "does not support" in t:
-        return "Kein Chat-Modell (z. B. Embedding- oder Audio-Modell)"
-    return "Ollama kann das Modell nicht laden – evtl. kein Sprachmodell oder zu neue Architektur"
-
-
 def _ist_ladefehler_eintrag(r: dict) -> bool:
-    return bool(r) and not r.get("gueltig") and ladefehler_grund(r.get("antwort") or r.get("roh")) is not None
+    return bool(r) and not r.get("gueltig") and ladepruefung.art(r.get("antwort") or r.get("roh")) is not None
 
 
 def _alte_ladefehler_weg(d: dict, ids: set):
     """Vor einem neuen Versuch: alte Ladefehler-Einträge verwerfen, damit sie neu gerechnet werden (z. B. nach Ollama-Update).
     Der Fortschritt zählt sie nicht mehr als erledigt."""
+    d.pop("ladefehler_ollama", None)
     if d.pop("ladefehler", None):
         d.pop("fertig", None)
     weg = 0
@@ -364,12 +351,12 @@ def _alte_ladefehler_weg(d: dict, ids: set):
 
 def _pruefe_laden(fehler, folge: list) -> None:
     """Zwei Ladefehler hintereinander → Modell abbrechen."""
-    if (g := ladefehler_grund(fehler)) is None:
+    if ladepruefung.art(fehler) is None:
         folge.clear()
         return
-    folge.append(g)
+    folge.append(str(fehler))
     if len(folge) >= 2:
-        raise Ladefehler(g)
+        raise Ladefehler(str(fehler))
 
 
 def _speichere(ds: str, tag: str, d: dict):
@@ -447,7 +434,9 @@ def _lauf(ds: str, tag: str, modi: tuple, eintraege: list[dict]):
         if all(len(d["laeufe"].get(m, {})) >= soll(m) or (m == "bild" and d.get("hinweise", {}).get("bild")) for m in modi):
             d["fertig"] = datetime.now().isoformat(timespec="seconds")
     except Ladefehler as g:
-        d["ladefehler"] = str(g)
+        d["ladefehler"] = ladefehler_grund(str(g))
+        d["ladefehler_ollama"] = ladepruefung.version()
+        ladepruefung.merke(tag, str(g))   # auch im Modelle-Tab anzeigen
         JOB["i"] = max(JOB["i"], ende_i)   # restliche Antworten dieses Modells überspringen
     finally:
         d["vram_gb"] = spitze or d.get("vram_gb") or None
@@ -503,7 +492,9 @@ def _lauf_fragen(ds: str, tag: str, liste: list[dict], ordner: Path, modi: tuple
         if all(len(set(d["laeufe"].get(m, {})) & ids) >= len(liste) or (d.get("hinweise") or {}).get(m) for m in modi):
             d["fertig"] = datetime.now().isoformat(timespec="seconds")
     except Ladefehler as g:
-        d["ladefehler"] = str(g)
+        d["ladefehler"] = ladefehler_grund(str(g))
+        d["ladefehler_ollama"] = ladepruefung.version()
+        ladepruefung.merke(tag, str(g))   # auch im Modelle-Tab anzeigen
         JOB["i"] = max(JOB["i"], ende_i)   # restliche Fragen dieses Modells überspringen
     finally:
         d["vram_gb"] = spitze or d.get("vram_gb") or None
@@ -562,11 +553,41 @@ def _lauf_alle(plaene: list, modelle: list[str]):
         _stopp.clear()
 
 
-def starte(ds, modelle: list[str], modi: list[str] | None = None) -> dict:
-    """ds: ein Datensatz oder eine Liste von Datensätzen (laufen nacheinander)."""
+def verwerfe(ds: str, tag: str, modi: tuple):
+    """Vorhandene Antworten dieser Modi löschen (für „komplett neu rechnen“); andere Modi bleiben."""
+    p = datei(ds, tag)
+    if not p.exists():
+        return
+    try:
+        d = json.loads(p.read_text(encoding="utf8"))
+    except Exception:
+        p.unlink(missing_ok=True)
+        return
+    for m in modi:
+        (d.get("laeufe") or {}).pop(m, None)
+        (d.get("hinweise") or {}).pop(m, None)
+    if "werkzeuge" in modi:
+        d.pop("loesungen", None)
+    for k in ("fertig", "gestartet", "ladefehler", "ladefehler_ollama", "vram_gb"):
+        d.pop(k, None)
+    if any(d.get("laeufe", {}).values()):
+        _speichere(ds, tag, d)
+    else:
+        p.unlink(missing_ok=True)
+
+
+def starte(ds, modelle: list[str], modi: list[str] | None = None, neu: bool = False) -> dict:
+    """ds: ein Datensatz oder eine Liste von Datensätzen (laufen nacheinander). neu: vorhandene Ergebnisse vorher verwerfen."""
     liste = [ds] if isinstance(ds, str) else list(dict.fromkeys(ds))
     if not liste:
         raise ValueError("Wähle mindestens einen Datensatz.")
+    if neu:
+        if JOB.get("laeuft"):
+            raise RuntimeError(f"Es läuft schon ein Durchlauf ({JOB.get('modell')}).")
+        for x in liste:
+            modi_t = _plan(x, [], modi)[0]
+            for tag in modelle:
+                verwerfe(x, tag, modi_t)
     plaene, erledigt, n = [], 0, 0
     for x in liste:
         modi_t, e, m = _plan(x, modelle, modi)
@@ -585,6 +606,8 @@ def starte(ds, modelle: list[str], modi: list[str] | None = None) -> dict:
 
 def stoppe():
     _stopp.set()
+    if JOB.get("laeuft"):
+        JOB["stoppt"] = True   # die aktuelle Antwort wird noch fertig, dann endet der Lauf
 
 
 # ---------------------------------------------------------------- Auswertung
@@ -621,7 +644,7 @@ def auswerten(d: dict, eintraege: list[dict]) -> dict:
 
 
 def status() -> dict:
-    j = {k: JOB.get(k) for k in ("laeuft", "datensatz", "datensaetze", "ds_nr", "modelle", "modi", "nr", "modell", "modus", "i", "n", "fehler")}
+    j = {k: JOB.get(k) for k in ("laeuft", "stoppt", "datensatz", "datensaetze", "ds_nr", "modelle", "modi", "nr", "modell", "modus", "i", "n", "fehler")}
     if JOB.get("laeuft") and JOB.get("i", 0) > JOB.get("start_i", 0):
         pro = (time.time() - JOB["start"]) / (JOB["i"] - JOB["start_i"])
         j["rest_s"] = round(pro * (JOB["n"] - JOB["i"]))
@@ -651,7 +674,10 @@ def auswerten_fragen(d: dict, liste: list[dict]) -> dict:
 def _ladefehler_von(d: dict) -> str | None:
     """Grund, wenn das Modell nicht geladen werden konnte (auch bei älteren Läufen, die alle Fragen mit Fehler gespeichert haben)."""
     if d.get("ladefehler"):
-        return d["ladefehler"]
+        v = ladepruefung.version()
+        if d.get("ladefehler_ollama") and v and d["ladefehler_ollama"] != v:
+            return None   # Ollama wurde inzwischen aktualisiert – beim nächsten Lauf wird neu versucht
+        return (ladepruefung.alle().get(d["modell"]) or {}).get("grund") or d["ladefehler"]
     alle = [v for lauf in (d.get("laeufe") or {}).values() for v in lauf.values()]
     if alle and all(_ist_ladefehler_eintrag(v) for v in alle):
         return ladefehler_grund(alle[0].get("antwort") or alle[0].get("roh"))

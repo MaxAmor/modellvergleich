@@ -385,6 +385,14 @@ main{padding-bottom:20px}
 .al-schritt b{font-size:14px;font-variant-numeric:tabular-nums}
 .al-stopp{margin-left:auto}
 .ma-stand{flex:none;font-size:11.5px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(20,30,60,.06);color:var(--ink-2);font-variant-numeric:tabular-nums}
+.ma-stand.ladefehler{background:var(--crit-bg);color:#a3262a}
+.md-hinweise .md-warn.ladefehler{background:var(--crit-bg);color:#a3262a}
+.neu-rechnen{display:flex;align-items:flex-start;gap:8px;margin-top:10px;font-size:13.5px;color:var(--ink-2);cursor:pointer;line-height:1.35}
+.neu-rechnen input{margin-top:2px;accent-color:#c62a2f}.neu-rechnen.an{color:#a3262a}
+.al-karte.haelt .al-puls{background:#e0a100}.al-karte.haelt .al-balken i{background:#e0a100}
+.ol-hinweis{margin-bottom:12px;line-height:1.45}.ol-hinweis b{font-weight:700}.ol-hinweis details{margin-top:6px}.ol-hinweis summary{cursor:pointer;font-weight:600}
+.ol-hinweis .ol-befehl{display:flex;flex-direction:column;gap:6px;margin-top:6px}.ol-hinweis code{white-space:pre-wrap;word-break:break-all;background:rgba(255,255,255,.6)}
+.ol-hinweis .knopf{margin-top:8px}
 .ma-stand.fertig{background:var(--good-bg);color:#0b7a44}
 .ma-stand.laeuft{background:#fdf0c4;color:#8a5a00;display:inline-flex;align-items:center;gap:5px}
 .ma-stand.laeuft::before{content:"";width:6px;height:6px;border-radius:50%;background:#e0a100;animation:ma-puls 1.2s ease-in-out infinite}
@@ -878,7 +886,13 @@ function zeichneArena() {
   const gewDs = sichtDs.filter((d) => AR.ds.has(d.id));
   if (gewDs.length === 1 && gewDs[0].id !== S.ds) { S.ds = gewDs[0].id; localStorage.setItem("mv-ds", S.ds); ladeDatensaetze().then(() => zeichneArena()); return; }
   const ds = gewDs.length === 1 ? gewDs[0] : (gewDs[0] || aktuellerDs()), mehrere = gewDs.length > 1;
-  if (job.laeuft) AR.timer = setTimeout(async () => { await ladeDatensaetze(); AR.mehr.schluessel = ""; if (S.tab === "s-vergleich") zeichneArena(); }, 3000);
+  if (job.laeuft) AR.letzterJob = job;
+  if (AR.haelt && !job.laeuft) {   // Anhalten ist durch → Rückmeldung
+    const j = AR.letzterJob || {};
+    toast(`Vergleich angehalten · ${(j.i || 0).toLocaleString("de-DE")} von ${(j.n || 0).toLocaleString("de-DE")} Antworten gespeichert. Beim nächsten Start geht es dort weiter.`);
+    AR.haelt = false;
+  }
+  if (job.laeuft) AR.timer = setTimeout(async () => { await ladeDatensaetze(); AR.mehr.alt = true; if (S.tab === "s-vergleich") zeichneArena(); }, job.stoppt || AR.haelt ? 1000 : 3000);
   $("#s-vergleich .zwei").classList.toggle("einzeln", !ds);
   if (!ds) { $("#ar-links").replaceChildren(keinDatensatz()); tausche($("#ar-rang"), ); return; }
   const inst = S.status.modelle || [], L = [];
@@ -908,6 +922,8 @@ function zeichneArena() {
       L.push(filter);
     }
     const stand = (tag) => {
+      const lf = ladefehlerVon(tag);
+      if (lf && !(job.laeuft && job.modell === tag)) return { text: LADE_KURZ[lf.art] === "Ollama-Update nötig" ? "Update nötig" : LADE_KURZ[lf.art], fehler: lf.grund };
       if (job.laeuft && job.modell === tag) return { text: "läuft", fertig: false };
       if (job.laeuft && (job.modelle || []).includes(tag) && (job.modelle || []).indexOf(tag) > (job.nr || 1) - 1) return { text: "wartet", fertig: false };
       if (mehrere) {   // über alle gewählten Datensätze
@@ -919,6 +935,7 @@ function zeichneArena() {
       const gesamt = istFragen(ds) ? e.antworten : null;
       return gesamt && e.erledigt < gesamt ? { text: `${e.erledigt}/${gesamt}`, fertig: false } : { text: "fertig", fertig: true };
     };
+    const olh = ollamaHinweis(inst, false); if (olh) L.push(olh);
     L.push(el("div", { class: "ma-liste modelle" }, inst.map((tag) => {
       const an = AR.auswahl.has(tag), info = MINFO[tag] || {}, st = stand(tag), f = info.faehigkeiten || [];
       const warn = info.nachfolger ? "veraltet" : info.doppelt?.length ? "doppelt" : info.alt ? "alt" : "";
@@ -933,7 +950,7 @@ function zeichneArena() {
           el("small", {}, [info.datei_gb && zahl(info.datei_gb) + " GB", info.parameter, jahr].filter(Boolean).join(" · ") || tag,
             ...FAEHIG.filter(([k]) => f.includes(k)).map(([, icon, titel]) => el("i", { class: "ma-icon", title: titel, html: ic(icon) })),
             warn ? el("em", { class: "ma-warn" }, warn) : "")),
-        st ? el("span", { class: "ma-stand" + (st.fertig ? " fertig" : st.text === "läuft" ? " laeuft" : ""), title: st.fertig ? "In diesem Datensatz schon gerechnet – wird übersprungen" : "Teilweise gerechnet – es geht dort weiter" }, st.fertig ? "✓ fertig" : st.text) : "");
+        st ? el("span", { class: "ma-stand" + (st.fehler ? " ladefehler" : st.fertig ? " fertig" : st.text === "läuft" ? " laeuft" : ""), title: st.fehler ? st.fehler : st.fertig ? "In diesem Datensatz schon gerechnet – wird übersprungen" : "Teilweise gerechnet – es geht dort weiter" }, st.fertig ? "✓ fertig" : st.text) : "");
     }), job.laeuft ? "" : el("button", { class: "ma-neu", onclick: modellFenster }, el("span", {}, "+"), "Modell hinzufügen")));
   }
   const merkeDs = () => { localStorage.setItem("mv-ds-auswahl", JSON.stringify([...AR.ds])); AR.mehr.schluessel = ""; zeichneArena(); };
@@ -986,10 +1003,15 @@ function zeichneArena() {
     L.push(el("div", { class: "ma-summe" }, n && modiN ? [el("b", {}, anz.toLocaleString("de-DE")), mehrere ? ` Antworten · ${n} Modell${n === 1 ? "" : "e"} × ${gewDs.length} Datensätze` : fr ? ` Antworten · ${n} × ${modiN > 1 ? modiN + " × " : ""}${ds.antworten} Fragen` : ` Bewertungen · ${n} × ${modiN} × ${ds.antworten}`]
         : "Wähle mindestens ein Modell" + (fr ? "." : " und einen Modus.")),
       el("button", { class: "knopf primaer", style: "width:100%;justify-content:center;margin-top:8px;padding:11px", disabled: !n || !modiN || !S.status.ok,
-        html: ic("pokal") + (n > 1 ? `${n} Modelle antreten lassen` : n ? "Modell antreten lassen" : "Modelle antreten lassen"),
-        onclick: async (ev) => { ev.currentTarget.disabled = true; AR.meldung = null;
-          try { await api("api/arena/start", { datensaetze: gewDs.map((d) => d.id), modelle: [...AR.auswahl], modi: [...AR.modi, ...AR.fmodi] }); } catch (e) { AR.meldung = e.message; }
-          await ladeDatensaetze(); zeichneArena(); } }));
+        html: ic("pokal") + (AR.neu ? (n > 1 ? `${n} Modelle komplett neu rechnen` : "Komplett neu rechnen") : n > 1 ? `${n} Modelle antreten lassen` : n ? "Modell antreten lassen" : "Modelle antreten lassen"),
+        onclick: async (ev) => {
+          if (AR.neu && !confirm(`Die vorhandenen Ergebnisse von ${n} Modell${n === 1 ? "" : "en"} in ${gewDs.length} Datensatz${gewDs.length === 1 ? "" : "en"} (gewählte Modi) werden gelöscht und komplett neu gerechnet. Fortfahren?`)) return;
+          ev.currentTarget.disabled = true; AR.meldung = null;
+          try { await api("api/arena/start", { datensaetze: gewDs.map((d) => d.id), modelle: [...AR.auswahl], modi: [...AR.modi, ...AR.fmodi], neu: !!AR.neu }); AR.neu = false; AR.mehr.schluessel = ""; } catch (e) { AR.meldung = e.message; }
+          await ladeDatensaetze(); zeichneArena(); } }),
+      el("label", { class: "neu-rechnen" + (AR.neu ? " an" : ""), title: "Sonst geht es bei schon gerechneten Modellen dort weiter, wo sie aufgehört haben" },
+        el("input", { type: "checkbox", checked: !!AR.neu, onchange: (ev) => { AR.neu = ev.target.checked; zeichneArena(); } }),
+        el("span", {}, "Komplett neu rechnen – vorhandene Ergebnisse der gewählten Modelle verwerfen")));
     if (AR.meldung) L.push(el("div", { class: "box fehler", style: "margin-top:8px" }, AR.meldung));
     if (job.fehler) L.push(el("div", { class: "box warn", style: "margin-top:8px" }, "Letzter Lauf abgebrochen: " + job.fehler));
   }
@@ -1004,28 +1026,33 @@ function zeichneLauf(job) {
   const box = $("#ar-lauf");
   box.hidden = !job.laeuft;
   if (!job.laeuft) { box.replaceChildren(); return; }
-  const p = job.n ? job.i / job.n : 0, mehrDs = (job.datensaetze || []).length > 1;
+  const p = job.n ? job.i / job.n : 0, mehrDs = (job.datensaetze || []).length > 1, haelt = !!(job.stoppt || AR.haelt);
   const schritt = (nr, von, text) => el("div", { class: "al-schritt" }, el("small", {}, text), el("b", {}, `${nr} von ${von}`));
-  tausche(box, el("div", { class: "al-karte glas" },
+  tausche(box, el("div", { class: "al-karte glas" + (haelt ? " haelt" : "") },
     el("div", { class: "al-kopf" },
       el("span", { class: "al-puls" }),
-      el("div", { class: "al-titel" }, el("b", {}, "Vergleich läuft"),
-        el("span", {}, `${name(job.modell)} · ${job.modus ? MODI[job.modus].name : "startet …"}`)),
+      el("div", { class: "al-titel" }, el("b", {}, haelt ? "Wird angehalten …" : "Vergleich läuft"),
+        el("span", {}, haelt ? `${name(job.modell)} rechnet noch die aktuelle Antwort fertig – danach ist Schluss, alles bisher Gerechnete bleibt gespeichert.` : `${name(job.modell)} · ${job.modus ? MODI[job.modus].name : "startet …"}`)),
       el("div", { class: "al-prozent" }, el("b", {}, Math.floor(p * 100) + " %"), el("small", {}, job.rest_s ? restText(job.rest_s) : "Restzeit wird berechnet …"))),
     el("div", { class: "fortschritt al-balken" }, el("i", { style: `width:${p * 100}%` })),
     el("div", { class: "al-fuss" },
       schritt(job.nr, job.modelle.length, "Modell"),
       mehrDs ? schritt(job.ds_nr, job.datensaetze.length, "Datensatz") : "",
       el("div", { class: "al-schritt" }, el("small", {}, "Antworten"), el("b", {}, `${(job.i || 0).toLocaleString("de-DE")} von ${(job.n || 0).toLocaleString("de-DE")}`)),
-      el("button", { class: "knopf klein al-stopp", title: "Bisherige Ergebnisse bleiben erhalten", onclick: async () => { await api("api/arena/stopp", {}); await ladeDatensaetze(); zeichneArena(); } }, "Anhalten"))));
+      el("button", { class: "knopf klein al-stopp", disabled: haelt, title: "Bisherige Ergebnisse bleiben erhalten", onclick: async () => {
+        AR.haelt = true; zeichneLauf(job);   // sofort zeigen, dass der Klick angekommen ist
+        try { await api("api/arena/stopp", {}); } catch (e) { AR.haelt = false; toast("Anhalten fehlgeschlagen: " + e.message); }
+        await ladeDatensaetze(); zeichneArena(); } }, haelt ? "Hält an …" : "Anhalten"))));
 }
 
 /* Gesamt-Rangliste über mehrere Datensätze: je Datensatz die Trefferquote, dazu der Durchschnitt */
 async function zeichneRanglisteMehrere(liste) {
   const schluessel = liste.map((d) => d.id).join("|") + "|" + S.einst.demo;
   const kopf = el("div", { style: "display:flex;align-items:baseline;gap:12px;margin-bottom:10px;flex-wrap:wrap" }, el("h2", { style: "margin:0;font-size:20px" }, "Gesamt-Rangliste"), el("span", { class: "klein" }, `${liste.length} Datensätze`));
-  if (AR.mehr.schluessel !== schluessel) {
-    if (!Object.keys(AR.mehr.daten).length) tausche($("#ar-rang"), kopf, lade("lädt Ergebnisse …"));
+  // neu laden bei anderer Auswahl; während eines Laufs im Hintergrund auffrischen – die alten Zahlen bleiben so lange stehen (kein Flackern)
+  if (AR.mehr.schluessel !== schluessel || (AR.mehr.alt && !AR.mehr.laedt)) {
+    if (AR.mehr.schluessel === schluessel) { AR.mehr.alt = false; AR.mehr.laedt = true; }
+    else if (!Object.keys(AR.mehr.daten).length) tausche($("#ar-rang"), kopf, lade("lädt Ergebnisse …"));
     const daten = {};
     await Promise.all(liste.map(async (d) => { daten[d.id] = await api("api/arena?datensatz=" + encodeURIComponent(d.id)).catch(() => ({})); }));
     AR.mehr = { schluessel, daten };
@@ -1257,7 +1284,8 @@ async function zeichneModelleTab() {
   if (!liste.length) { $("#md-liste").replaceChildren(el("div", { class: "leerzustand", style: "grid-column:1/-1" }, el("b", {}, "Noch keine Modelle"), "Füge dein erstes Modell hinzu – Empfehlungen passend zu deiner Grafikkarte.",
     el("div", { style: "margin-top:14px" }, el("button", { class: "knopf primaer", onclick: modellFenster }, "+ Modell hinzufügen")))); return; }
   const kopf = el("div", { class: "md-zeile md-titel" }, ["Modell", "Größe", "Kontext", "Kann", "Format", ""].map((t) => el("span", {}, t)));
-  $("#md-liste").replaceChildren(kopf, ...liste.map((m) => {
+  const olh = ollamaHinweis(liste.map((m) => m.tag)); if (olh) olh.style.gridColumn = "1/-1";
+  $("#md-liste").replaceChildren(...(olh ? [olh] : []), kopf, ...liste.map((m) => {
     const f = m.faehigkeiten || [], g = m.geladen, b = quantBits(m.quantisierung);
     const aktion = (icon, titel, fn, klasse = "") => el("button", { class: "md-ak " + klasse, title: titel, "aria-label": titel, html: ic(icon), onclick: fn });
     return el("div", { class: "md-zeile", "data-suche": [name(m.tag), m.tag, m.parameter, m.quantisierung].filter(Boolean).join(" ").toLowerCase() },
@@ -1287,8 +1315,34 @@ const BASIS_INFO = [["qwen3.5:2b", "Alibaba", "Kleinstes Basismodell, liest Bild
 const MW = { vorschlaege: null, suche: "", treffer: null, sort: "beliebt" };
 const MW_SORT = [["beliebt", "Beliebt", "Beliebteste Modelle"], ["trend", "Im Trend", "Gerade im Trend auf Hugging Face"], ["neu", "Neueste", "Neueste Modelle"]];
 // Erscheinungsdatum, veraltet, doppelt – damit man nicht aus Versehen alte oder gleiche Modelle gegeneinander testet
+/* Modelle, die Ollama nicht laden kann – mit Grund und, wenn ein Update hilft, wie man Ollama aktualisiert */
+const LADE_KURZ = { update: "Ollama-Update nötig", kein_chat: "kein Chat-Modell", laden: "lädt nicht" };
+const ladefehlerVon = (tag) => (S.status.ladefehler || {})[tag] || null;
+function ollamaHinweis(tags, offen = true) {
+  const lf = Object.entries(S.status.ladefehler || {}).filter(([t]) => !tags || tags.includes(t));
+  const upd = lf.filter(([, x]) => x.art === "update"), o = S.status.ollama || {};
+  if (!upd.length) return null;
+  const befehl = (titel, text) => el("div", {}, el("small", {}, titel), el("code", {}, text));
+  const knopf = el("button", { class: "knopf klein", title: "Nach dem Update: Modelle erneut laden lassen", onclick: async () => {
+    knopf.disabled = true; knopf.textContent = "prüft …";
+    for (const [t] of upd) await api("api/modell/pruefen", { modell: t }).catch(() => {});
+    await ladeStatus(); zeichne(); } }, "Erneut prüfen");
+  return el("div", { class: "box warn ol-hinweis" },
+    el("b", {}, upd.length === 1 ? `${name(upd[0][0])} braucht ein neueres Ollama.` : `${upd.length} Modelle brauchen ein neueres Ollama.`), " ",
+    `Installiert ist Version ${o.version || "?"}` + (o.neueste && o.update ? `, die neueste ist ${o.neueste}.` : ".") +
+    ` Die Architektur ${[...new Set(upd.map(([, x]) => x.architektur).filter(Boolean))].map((a) => "„" + a + "“").join(", ") || ""} kennt diese Version noch nicht. Nach dem Update prüft die App die Modelle selbst neu.`,
+    el("details", { open: offen }, el("summary", {}, "So aktualisierst du Ollama"),
+      el("div", { class: "ol-befehl" }, o.mitgeliefert
+        ? [befehl("Im Ordner der App (mitgeliefertes Ollama):", "docker compose pull ollama && docker compose up -d ollama")]
+        : [befehl("Linux:", "curl -fsSL https://ollama.com/install.sh | sh"),
+           befehl("Ollama im Docker-Container:", "docker pull ollama/ollama  # danach den Container neu erstellen"),
+           el("small", {}, "Windows und macOS: Ollama-App → „Restart to update“ oder neu laden von ollama.com/download")])),
+    S.arena?.job?.laeuft ? "" : knopf);
+}
 const modellHinweise = (m) => {
   const chips = [];
+  const lf = m.ladefehler || ladefehlerVon(m.tag);
+  if (lf) chips.push(el("span", { class: "md-warn ladefehler", title: lf.grund }, LADE_KURZ[lf.art] || "lädt nicht"));
   if (m.datum) { const [j, mo] = m.datum.split("-"); chips.push(el("span", { class: "mw-datum" + (m.alt ? " alt" : ""), title: "Erschienen bzw. auf Hugging Face seit " + m.datum },
     (mo ? MONATE[+mo - 1] + " " : "") + j)); }
   if (m.nachfolger) chips.push(el("span", { class: "md-warn", title: "Eine neuere Generation derselben Familie ist installiert – für aktuelle Vergleiche lieber die nehmen." }, "veraltet · " + name(m.nachfolger) + " ist neuer"));
@@ -2387,7 +2441,7 @@ $("#zahnrad").onclick = (ev) => { ev.preventDefault(); einstellungenAuf(); };
   else if (anker === "#einstellungen") einstellungenAuf();
   if (anker === "#werkzeuge") werkzeugFenster();
   ({ "#import-hf": importHF, "#import-kaggle": importKaggle, "#import-link": importURL, "#import-db": importDB })[anker]?.();
-  setInterval(async () => { const vorher = (S.status.modelle || []).join(); await ladeStatus(); if ((S.status.modelle || []).join() !== vorher) zeichne(); }, 20000);
+  setInterval(async () => { const stand = () => (S.status.modelle || []).join() + JSON.stringify(S.status.ladefehler || {}), vorher = stand(); await ladeStatus(); if (stand() !== vorher) zeichne(); }, 20000);
 })();
 </script>
 </body>

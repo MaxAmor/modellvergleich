@@ -111,7 +111,10 @@ def _lauf(d: dict):
                     return
                 d.update(status="fertig", ende=time.time(), completed=d["total"] or d["completed"], fehler=None, detail=None)
                 for f in _nach_fertig:
-                    f()
+                    try:
+                        f(d["modell"])
+                    except Exception:
+                        pass
                 return
             except Exception as fehler:
                 text = getattr(fehler, "read", None)

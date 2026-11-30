@@ -20,7 +20,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from arena import einstellungen, gpu_status as gpu_mod, kern
+from arena import einstellungen, gpu_status as gpu_mod, kern, ladepruefung
 from arena.werkzeuge import pruefe
 
 HIER = Path(__file__).resolve().parent
@@ -161,7 +161,7 @@ def hardware_text() -> str:
     return er["name"] if er.get("name") and er.get("quelle") in ("server", "nvidia-smi") else "ohne Grafikkarte"
 
 
-def status_neu():
+def status_neu(*_):
     with _lock:
         _status["zeit"] = 0
 
@@ -178,7 +178,8 @@ def ollama_status():
         extra = [{"tag": m, "groesse_gb": round(alle[m].get("size", 0) / 1e9, 2), **{k: modell_info(m).get(k) for k in ("parameter", "quantisierung", "familie")}}
                  for m in da if m not in ERLAUBT]
         daten = {"ok": bool(da), "modelle": da, "vision": vision, "extra": extra, "gpu": hardware_text(),
-                 "pruefer": bool(einstellungen.pruefer_key()), "eingerichtet": bool(einstellungen.get("eingerichtet"))}
+                 "pruefer": bool(einstellungen.pruefer_key()), "eingerichtet": bool(einstellungen.get("eingerichtet")),
+                 "ollama": ladepruefung.info(), "ladefehler": ladepruefung.alle()}
     except Exception as fehler:
         daten = {"ok": False, "fehler": str(fehler)}
     with _lock:
@@ -546,7 +547,9 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 pass
             hinweise = modell_hinweise(installiert)
-            return self._json(200, {"modelle": [{**modell_info(m), "geladen": geladen.get(m), **hinweise.get(m, {})} for m in installiert]})
+            fehler = ladepruefung.alle()
+            return self._json(200, {"modelle": [{**modell_info(m), "geladen": geladen.get(m), **hinweise.get(m, {}), "ladefehler": fehler.get(m)} for m in installiert],
+                                    "ollama": ladepruefung.info()})
         if pfad == "/api/logo":             # Logo des Herstellers von Hugging Face: /api/logo?org=Qwen
             from urllib.parse import parse_qs, urlparse
             org = (parse_qs(urlparse(self.path).query).get("org") or [""])[0]
@@ -697,6 +700,13 @@ class Handler(BaseHTTPRequestHandler):
             return self._import(pfad, daten)
         if pfad not in ("/api/pruefer", "/api/pruefer-chat", "/api/hf/laden", "/api/modell/loeschen") and not modell_erlaubt(modell):
             return self._json(400, {"fehler": "unbekanntes Modell"})
+        if pfad == "/api/modell/pruefen":   # kann Ollama das Modell laden? (z. B. nach einem Ollama-Update)
+            from arena import herausforderer as hf
+            if hf.JOB.get("laeuft"):
+                return self._json(409, {"fehler": "Während ein Vergleich läuft, wird nicht geprüft."})
+            erg = ladepruefung.pruefe(modell)
+            status_neu()
+            return self._json(200, {"ladefehler": erg, "ollama": ladepruefung.info()})
         if pfad == "/api/pruefer-chat":
             from arena import pruefer
             try:
@@ -719,7 +729,11 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 return self._chat(modell, daten)
             except urllib.error.HTTPError as fehler:   # Ollama hat geantwortet, aber mit Fehler → Meldung durchreichen
-                return self._json(502, {"fehler": f"Ollama: {fehler.read().decode(errors='replace')[:200]}"})
+                text = fehler.read().decode(errors="replace")
+                if ladepruefung.art(text):
+                    ladepruefung.merke(modell, text)
+                    return self._json(502, {"fehler": ladepruefung.ladefehler_grund(text), "ladefehler": True})
+                return self._json(502, {"fehler": f"Ollama: {text[:200]}"})
             except urllib.error.URLError as fehler:
                 return self._json(502, {"fehler": f"Ollama nicht erreichbar ({fehler.reason})"})
             except ValueError as fehler:
@@ -906,7 +920,7 @@ class Handler(BaseHTTPRequestHandler):
                 if fehlt:
                     return self._json(400, {"fehler": f"Nicht in deinem Ollama installiert: {', '.join(fehlt)}"})
                 dsl = [str(x) for x in (d.get("datensaetze") or [])][:50] or str(d.get("datensatz") or "demo")
-                return self._json(200, hf.starte(dsl, modelle, [str(x) for x in (d.get("modi") or [])]))
+                return self._json(200, hf.starte(dsl, modelle, [str(x) for x in (d.get("modi") or [])], neu=d.get("neu") is True))
             if pfad == "/api/arena/stopp":
                 hf.stoppe()
                 return self._json(200, hf.status())
@@ -1265,5 +1279,6 @@ if __name__ == "__main__":
         pass
     from arena import downloads
     downloads._nach_fertig.append(status_neu)   # nach jedem fertigen Download die Modellliste neu holen
+    downloads._nach_fertig.append(lambda tag: ladepruefung.nachpruefen([tag]))   # … und prüfen, ob Ollama es laden kann
     threading.Thread(target=hardware_erkennen, daemon=True).start()   # Grafikkarte schon beim Start erkennen
     ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
