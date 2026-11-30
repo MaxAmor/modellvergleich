@@ -584,6 +584,10 @@ select option:has(.opt-av) > span:last-child, select selectedcontent > span:last
 .ma-av{position:relative;overflow:hidden}
 .mw-av img,.ma-av img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#fff;padding:3px;box-sizing:border-box;opacity:0}
 .mw-av img.da,.ma-av img.da{opacity:1}
+.mw-av.rang-av{width:24px;height:24px;border-radius:7px;font-size:9.5px}
+.mw-av.rang-av img{padding:2px}
+.marke.ladefehler{background:color-mix(in srgb,#e5484d 14%,transparent);color:#c62a2f}
+tr.lade-weg td{opacity:.75}
 .mit-logo{color:transparent!important;background:#fff!important}.mit-logo img.da{transition:none}
 .md-suche{margin-left:auto;width:min(260px,40vw)}
 .mw-name{display:flex;flex-direction:column;min-width:0;flex:1}
@@ -1028,22 +1032,23 @@ async function zeichneRanglisteMehrere(liste) {
   const tabelle = {};   // modell → { dsId: {wert, ref} }
   for (const d of liste) {
     const J = AR.mehr.daten[d.id] || {}, eigen = J.ergebnisse || [];
-    for (const x of eigen) (tabelle[x.modell] ||= {})[d.id] = { wert: wert(d, x), vorl: !x.fertig, ...tokenVon(x.modi) };
+    for (const x of eigen) (tabelle[x.modell] ||= {})[d.id] = { wert: x.ladefehler ? null : wert(d, x), vorl: !x.fertig, lade: x.ladefehler, ...tokenVon(x.modi) };
   }
   const zeilen = Object.entries(tabelle).map(([tag, je]) => {
     const w = liste.map((d) => je[d.id]?.wert).filter((v) => v != null);
     const t = liste.map((d) => je[d.id]).filter((c) => c?.tok), tok = t.reduce((a, c) => a + c.tok, 0) || null, zeit = t.reduce((a, c) => a + (c.tokS ? c.tok / c.tokS : 0), 0);
-    return { tag, je, schnitt: w.length ? w.reduce((a, b) => a + b, 0) / w.length : null, n: w.length, tok, tokS: zeit ? tok / zeit : null, tokJe: t.length ? tok / t.reduce((a, c) => a + c.tok / (c.tokJe || 1), 0) : null };
-  }).sort((a, b) => (b.n - a.n) || ((b.schnitt ?? -1) - (a.schnitt ?? -1)));
+    const lade = liste.map((d) => je[d.id]?.lade).find(Boolean);
+    return { tag, je, lade, schnitt: w.length ? w.reduce((a, b) => a + b, 0) / w.length : null, n: w.length, tok, tokS: zeit ? tok / zeit : null, tokJe: t.length ? tok / t.reduce((a, c) => a + c.tok / (c.tokJe || 1), 0) : null };
+  }).sort((a, b) => (!!a.lade - !!b.lade) || (b.n - a.n) || ((b.schnitt ?? -1) - (a.schnitt ?? -1)));
   if (!zeilen.length) { $("#ar-rang").replaceChildren(kopf, el("div", { class: "leerzustand" }, el("b", {}, "Noch keine Ergebnisse"), "Wähle links Modelle und lass sie auf allen gewählten Datensätzen antreten.")); return; }
   const maxT = Math.max(...zeilen.map((z) => z.schnitt || 0), 0.01);
   const tab = el("div", { class: "rang-scroll" }, el("table", { class: "rang" },
     el("tr", {}, el("th", {}, "#"), el("th", {}, "Modell"), el("th", {}, "Ø gesamt"), ...liste.map((d) => el("th", { title: d.name }, d.name.length > 18 ? d.name.slice(0, 17) + "…" : d.name)), el("th", {}, "Token"), el("th", {}, "Tok/s")),
-    zeilen.map((z, i) => el("tr", {}, el("td", {}, z.n === liste.length ? String(i + 1) : "–"),
-      el("td", {}, el("span", { class: "nm" }, el("span", { class: "swatch", style: `--farbe:${farbe(z.tag)}` }), el("b", {}, name(z.tag)),
-        z.n < liste.length ? el("span", { class: "marke vorl", title: "Nicht auf allen gewählten Datensätzen gerechnet – Durchschnitt nur über die vorhandenen" }, `${z.n} von ${liste.length}`) : "")),
+    zeilen.map((z, i) => el("tr", { class: z.lade && !z.n ? "lade-weg" : "" }, el("td", {}, z.n === liste.length ? String(i + 1) : "–"),
+      el("td", {}, el("span", { class: "nm" }, modellAv(z.tag, "rang-av"), el("b", {}, name(z.tag)),
+        z.lade ? ladeMarke(z.lade) : z.n < liste.length ? el("span", { class: "marke vorl", title: "Nicht auf allen gewählten Datensätzen gerechnet – Durchschnitt nur über die vorhandenen" }, `${z.n} von ${liste.length}`) : "")),
       el("td", {}, el("span", { class: "balken" }, el("i", { style: `width:${Math.round((z.schnitt || 0) / maxT * 90)}px` }), el("b", {}, pz(z.schnitt)))),
-      ...liste.map((d) => { const c = z.je[d.id]; return el("td", { title: c?.vorl ? "unvollständig" : "" }, c ? pz(c.wert) + (c.vorl ? "*" : "") : "–"); }), tokZelle(z), tokSZelle(z)))));
+      ...liste.map((d) => { const c = z.je[d.id]; return el("td", { title: c?.lade || (c?.vorl ? "unvollständig" : "") }, c?.lade ? "lädt nicht" : c ? pz(c.wert) + (c.vorl ? "*" : "") : "–"); }), tokZelle(z), tokSZelle(z)))));
   kopf.append(tokGesamt(zeilen));
   $("#ar-rang").replaceChildren(kopf, tab, el("p", { class: "klein", style: "margin:10px 0 0" },
     "Je Datensatz die Trefferquote (bei Bewertungs-Datensätzen Durchschnitt der Modi), Ø gesamt = Durchschnitt über die Datensätze, jeder zählt gleich. Platz nur für Modelle, die alle gewählten Datensätze gerechnet haben. * = unvollständig."));
@@ -1059,6 +1064,7 @@ const tokText = (n) => n == null ? "–" : n >= 1e6 ? zahl(n / 1e6) + " Mio." : 
 const tokZelle = (z) => el("td", { title: z.tok == null ? "Noch nicht gezählt – Token werden erst bei neuen Läufen gespeichert" : `Ø ${tokText(z.tokJe)} Token pro Antwort` }, tokText(z.tok));
 const tokSZelle = (z) => el("td", { title: "Erzeugte Token pro Sekunde (ohne Lade- und Lesezeit des Prompts)" }, z.tokS == null ? "–" : zahl(z.tokS, 0));
 const tokGesamt = (zeilen) => { const t = zeilen.reduce((a, z) => a + (z.tok || 0), 0); return t ? el("span", { class: "klein tok-gesamt", title: "Von allen Modellen in dieser Rangliste erzeugte Token" }, `insgesamt ${tokText(t)} Token erzeugt`) : ""; };
+const ladeMarke = (grund) => el("span", { class: "marke ladefehler", title: grund + ". Die Fehlversuche zählen nicht als Antworten." }, "lädt nicht");
 function werte(modi, nur) {
   const md = nur.map((k) => modi[k]).filter(Boolean), avg = (a) => a.length ? a.reduce((p, q) => p + q, 0) / a.length : null;
   const tr = md.flatMap((y) => Object.values(y.tricks || {}));
@@ -1069,14 +1075,14 @@ function zeichneRangliste(ds) {
   if (istFragen(ds)) return zeichneRanglisteFragen(ds);
   const J = S.arena || {}, alle = J.ergebnisse || [];
   const nur = MODUS_IDS.filter((k) => alle.some((x) => x.modi[k]));
-  const zeilen = alle.map((x) => ({ tag: x.modell, vorl: !x.fertig, gb: x.vram_gb, ...werte(x.modi, nur), ...tokenVon(x.modi, nur) })).sort((a, b) => (b.treffer ?? -1) - (a.treffer ?? -1));
+  const zeilen = alle.map((x) => ({ tag: x.modell, vorl: !x.fertig, gb: x.vram_gb, lade: x.ladefehler, ...werte(x.modi, nur), ...tokenVon(x.modi, nur) })).sort((a, b) => (!!a.lade - !!b.lade) || (b.treffer ?? -1) - (a.treffer ?? -1));
   const kopf = el("div", { style: "display:flex;align-items:baseline;gap:12px;margin-bottom:10px;flex-wrap:wrap" }, el("h2", { style: "margin:0;font-size:20px" }, "Rangliste"), el("span", { class: "klein" }, ds.name), tokGesamt(zeilen));
   if (!zeilen.length) { $("#ar-rang").replaceChildren(kopf, el("div", { class: "leerzustand" }, el("b", {}, "Noch keine Ergebnisse"), "Wähle links Modelle und lass sie antreten. Beim ersten Durchlauf wird jedes Modell auf allen Antworten bewertet.")); return; }
   const maxT = Math.max(...zeilen.map((z) => z.treffer || 0), 0.01), laeuft = J.job?.laeuft;
   const tab = el("table", { class: "rang" },
     el("tr", {}, ["#", "Modell", "Ø Treffer", ...nur.map((k) => MODI[k].name), "±1 Note", "Fallen", "Zeit", "Token", "Tok/s", "VRAM", ""].map((t) => el("th", {}, t))),
-    zeilen.map((z, i) => el("tr", {}, el("td", {}, String(i + 1)),
-      el("td", {}, el("span", { class: "nm" }, el("span", { class: "swatch", style: `--farbe:${farbe(z.tag)}` }), el("b", {}, name(z.tag)), z.vorl ? el("span", { class: "marke vorl" }, "unvollständig") : null)),
+    zeilen.map((z, i) => el("tr", { class: z.lade ? "lade-weg" : "" }, el("td", {}, z.lade ? "–" : String(i + 1)),
+      el("td", {}, el("span", { class: "nm" }, modellAv(z.tag, "rang-av"), el("b", {}, name(z.tag)), z.lade ? ladeMarke(z.lade) : z.vorl ? el("span", { class: "marke vorl" }, "unvollständig") : null)),
       el("td", {}, el("span", { class: "balken" }, el("i", { style: `width:${Math.round((z.treffer || 0) / maxT * 90)}px` }), el("b", {}, pz(z.treffer)))),
       ...nur.map((k) => el("td", {}, pz(z.modus[k]))), el("td", {}, pz(z.fast)), el("td", {}, pz(z.fallen)), el("td", {}, z.sek == null ? "–" : zahl(z.sek) + " s"), tokZelle(z), tokSZelle(z), el("td", {}, z.gb ? zahl(z.gb) + " GB" : "–"),
       el("td", {}, !laeuft ? el("button", { class: "weg", title: "Ergebnis löschen", html: ic("x"), onclick: async () => { if (!confirm(`Ergebnis von ${name(z.tag)} löschen?`)) return; await api("api/arena/ergebnis-loeschen", { datensatz: ds.id, modell: z.tag }); await ladeDatensaetze(); zeichneArena(); } }) : null))));
@@ -1088,16 +1094,16 @@ function zeichneRanglisteFragen(ds) {
   const J = S.arena || {}, alle = J.ergebnisse || [], laeuft = J.job?.laeuft;
   const fm = FRAGEN_MODI.filter((k) => alle.some((x) => x.modi[k]));
   const zeilen = alle.map((x) => { const da = fm.filter((k) => x.modi[k]), g = x.modi[da[0]]?.gesamt || {}, avg = (f) => { const v = da.map((k) => f(x.modi[k].gesamt)).filter((y) => y != null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
-    return { tag: x.modell, vorl: !x.fertig, gb: x.vram_gb, treffer: avg((y) => y.treffer), je: Object.fromEntries(da.map((k) => [k, x.modi[k].gesamt.treffer])), rechnungen: x.modi.rechner?.gesamt?.rechnungen,
+    return { tag: x.modell, vorl: !x.fertig, gb: x.vram_gb, lade: x.ladefehler, treffer: avg((y) => y.treffer), je: Object.fromEntries(da.map((k) => [k, x.modi[k].gesamt.treffer])), rechnungen: x.modi.rechner?.gesamt?.rechnungen,
       ohneWz: x.modi.rechner?.gesamt?.ohne_werkzeug, sek: avg((y) => y.sekunden), ...tokenVon(x.modi, da), geschaetzt: da.reduce((a, k) => a + (x.modi[k].gesamt.geschaetzt || 0), 0), themen: x.modi[da[0]]?.themen || {} }; })
-    .sort((a, b) => (b.treffer ?? -1) - (a.treffer ?? -1));
+    .sort((a, b) => (!!a.lade - !!b.lade) || (b.treffer ?? -1) - (a.treffer ?? -1));
   const kopf = el("div", { style: "display:flex;align-items:baseline;gap:12px;margin-bottom:10px;flex-wrap:wrap" }, el("h2", { style: "margin:0;font-size:20px" }, "Rangliste"), el("span", { class: "klein" }, ds.name + " · Fragen"), tokGesamt(zeilen));
   if (!zeilen.length) { $("#ar-rang").replaceChildren(kopf, el("div", { class: "leerzustand" }, el("b", {}, "Noch keine Ergebnisse"), "Wähle links Modelle und lass sie antreten – jedes Modell beantwortet alle Fragen.")); return; }
   const themen = (ds.faecher || []).slice(0, 6), maxT = Math.max(...zeilen.map((z) => z.treffer || 0), 0.01);
   const tab = el("table", { class: "rang" },
     el("tr", {}, ["#", "Modell", fm.length > 1 ? "Ø Richtig" : "Richtig", ...(fm.length > 1 ? fm.map((k) => MODI[k].name) : []), ...(fm.includes("rechner") ? ["Rechnungen"] : []), ...(themen.length > 1 ? themen : []), "Zeit", "Token", "Tok/s", "VRAM", ""].map((t) => el("th", {}, t))),
-    zeilen.map((z, i) => el("tr", {}, el("td", {}, String(i + 1)),
-      el("td", {}, el("span", { class: "nm" }, el("span", { class: "swatch", style: `--farbe:${farbe(z.tag)}` }), el("b", {}, name(z.tag)), z.vorl ? el("span", { class: "marke vorl" }, "unvollständig") : null,
+    zeilen.map((z, i) => el("tr", { class: z.lade ? "lade-weg" : "" }, el("td", {}, z.lade ? "–" : String(i + 1)),
+      el("td", {}, el("span", { class: "nm" }, modellAv(z.tag, "rang-av"), el("b", {}, name(z.tag)), z.lade ? ladeMarke(z.lade) : z.vorl ? el("span", { class: "marke vorl" }, "unvollständig") : null,
         z.geschaetzt ? el("span", { class: "marke", title: `${z.geschaetzt} freie Antworten ohne Prüfer nur geschätzt` }, "teils geschätzt") : null)),
       el("td", {}, el("span", { class: "balken" }, el("i", { style: `width:${Math.round((z.treffer || 0) / maxT * 90)}px` }), el("b", {}, pz(z.treffer)))),
       ...(fm.length > 1 ? fm.map((k) => el("td", {}, pz(z.je[k]))) : []),

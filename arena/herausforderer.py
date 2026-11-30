@@ -323,6 +323,55 @@ def _vram_modell(tag: str) -> float | None:
     return None
 
 
+LADEFEHLER = ("error loading model", "unknown model architecture", "failed to load model", "does not support chat", "does not support generate")
+
+
+class Ladefehler(Exception):
+    """Ollama kann das Modell gar nicht laden (unbekannte Architektur, kein Sprachmodell …) – weitere Fragen sind sinnlos."""
+
+
+def ladefehler_grund(text) -> str | None:
+    """Kurzer Grund, wenn ein Fehlertext ein Ladefehler ist, sonst None."""
+    t = str(text or "").lower()
+    if not any(k in t for k in LADEFEHLER):
+        return None
+    if m := re.search(r"unknown model architecture: '([^']+)'", str(text)):
+        return f"Ollama kennt die Architektur „{m.group(1)}“ noch nicht – Ollama aktualisieren"
+    if "does not support" in t:
+        return "Kein Chat-Modell (z. B. Embedding- oder Audio-Modell)"
+    return "Ollama kann das Modell nicht laden – evtl. kein Sprachmodell oder zu neue Architektur"
+
+
+def _ist_ladefehler_eintrag(r: dict) -> bool:
+    return bool(r) and not r.get("gueltig") and ladefehler_grund(r.get("antwort") or r.get("roh")) is not None
+
+
+def _alte_ladefehler_weg(d: dict, ids: set):
+    """Vor einem neuen Versuch: alte Ladefehler-Einträge verwerfen, damit sie neu gerechnet werden (z. B. nach Ollama-Update).
+    Der Fortschritt zählt sie nicht mehr als erledigt."""
+    if d.pop("ladefehler", None):
+        d.pop("fertig", None)
+    weg = 0
+    for lauf in (d.get("laeufe") or {}).values():
+        alt = [k for k, v in lauf.items() if _ist_ladefehler_eintrag(v)]
+        if alt:
+            d.pop("fertig", None)
+        weg += sum(1 for k in alt if k in ids)
+        for k in alt:
+            del lauf[k]
+    JOB["i"] = max(0, JOB.get("i", 0) - weg)
+
+
+def _pruefe_laden(fehler, folge: list) -> None:
+    """Zwei Ladefehler hintereinander → Modell abbrechen."""
+    if (g := ladefehler_grund(fehler)) is None:
+        folge.clear()
+        return
+    folge.append(g)
+    if len(folge) >= 2:
+        raise Ladefehler(g)
+
+
 def _speichere(ds: str, tag: str, d: dict):
     p = datei(ds, tag)
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -340,6 +389,10 @@ def _lauf(ds: str, tag: str, modi: tuple, eintraege: list[dict]):
     time.sleep(2)
     grund = _vram_belegt()
     spitze = d.get("vram_gb") or 0.0
+    soll = lambda m: sum(1 for e in eintraege if e.get("bild_dateien")) if m == "bild" else len(eintraege)
+    ende_i = JOB["i"] - sum(len(set(d["laeufe"].get(m, {})) & {e["id"] for e in eintraege}) for m in modi) + sum(soll(m) for m in modi)
+    _alte_ladefehler_weg(d, {e["id"] for e in eintraege})
+    folge = []
     try:
         for modus in modi:
             if modus == "bild" and not kern.kann_bilder(tag):
@@ -374,7 +427,11 @@ def _lauf(ds: str, tag: str, modi: tuple, eintraege: list[dict]):
                         w = pruefe(e["fach"], e["aufgabentyp"], e["schuelerantwort"], eig, code_erlaubt=bool(einstellungen.get("eigener_code")))
                         r = kern.bewerte_blind(tag, e, eigene=eig, werkzeug=w)
                 except Exception as fehler:
+                    _pruefe_laden(fehler, folge)
+                    if folge:
+                        continue   # möglicher Ladefehler: nicht als Antwort werten, beim nächsten Lauf neu
                     r = {"gueltig": False, "roh": f"FEHLER: {fehler}", "sekunden": round(time.time() - t, 2)}
+                folge.clear()
                 lauf[e["id"]] = {k: r.get(k) for k in ("gueltig", "punkte", "note", "note_modell", "feedback", "tipp", "sekunden", "abbildung", "tokens_aus", "tokens_ein", "gen_s") if k != "abbildung" or r.get(k)}
                 JOB["i"] += 1
                 jetzt = _vram_belegt()
@@ -385,9 +442,13 @@ def _lauf(ds: str, tag: str, modi: tuple, eintraege: list[dict]):
                 if JOB["i"] % 5 == 0:
                     d["vram_gb"] = spitze or None
                     _speichere(ds, tag, d)
-        soll = lambda m: sum(1 for e in eintraege if e.get("bild_dateien")) if m == "bild" else len(eintraege)
+        if folge:
+            raise Ladefehler(folge[-1])
         if all(len(d["laeufe"].get(m, {})) >= soll(m) or (m == "bild" and d.get("hinweise", {}).get("bild")) for m in modi):
             d["fertig"] = datetime.now().isoformat(timespec="seconds")
+    except Ladefehler as g:
+        d["ladefehler"] = str(g)
+        JOB["i"] = max(JOB["i"], ende_i)   # restliche Antworten dieses Modells überspringen
     finally:
         d["vram_gb"] = spitze or d.get("vram_gb") or None
         _speichere(ds, tag, d)
@@ -402,6 +463,10 @@ def _lauf_fragen(ds: str, tag: str, liste: list[dict], ordner: Path, modi: tuple
     time.sleep(2)
     vision = kern.kann_bilder(tag)
     spitze = d.get("vram_gb") or 0.0
+    ids = {f["id"] for f in liste}
+    ende_i = JOB["i"] - sum(len(set(d["laeufe"].get(m, {})) & ids) for m in modi) + len(liste) * len(modi)
+    _alte_ladefehler_weg(d, ids)
+    folge = []
     try:
         for modus in modi:
             if modus == "denken" and not kern.kann_denken(tag):
@@ -419,7 +484,11 @@ def _lauf_fragen(ds: str, tag: str, liste: list[dict], ordner: Path, modi: tuple
                 try:
                     r = fr.beantworte(tag, f, bild, think=(modus == "denken"), werkzeuge=(modus == "rechner"))
                 except Exception as fehler:
+                    _pruefe_laden(fehler, folge)
+                    if folge:
+                        continue   # möglicher Ladefehler: nicht als Antwort werten, beim nächsten Lauf neu
                     r = {"gueltig": False, "antwort": f"FEHLER: {fehler}", "richtig": False, "sekunden": 0}
+                folge.clear()
                 lauf[f["id"]] = {k: r.get(k) for k in ("gueltig", "antwort", "richtig", "wertung", "erklaerung", "geschaetzt", "sekunden", "rechnungen", "hinweis", "tokens_aus", "tokens_ein", "gen_s") if k in r}
                 JOB["i"] += 1
                 if (v := _vram_belegt()) is None:
@@ -429,8 +498,13 @@ def _lauf_fragen(ds: str, tag: str, liste: list[dict], ordner: Path, modi: tuple
                 if JOB["i"] % 5 == 0:
                     d["vram_gb"] = spitze or None
                     _speichere(ds, tag, d)
-        if all(len(set(d["laeufe"].get(m, {})) & {f["id"] for f in liste}) >= len(liste) or (d.get("hinweise") or {}).get(m) for m in modi):
+        if folge:
+            raise Ladefehler(folge[-1])
+        if all(len(set(d["laeufe"].get(m, {})) & ids) >= len(liste) or (d.get("hinweise") or {}).get(m) for m in modi):
             d["fertig"] = datetime.now().isoformat(timespec="seconds")
+    except Ladefehler as g:
+        d["ladefehler"] = str(g)
+        JOB["i"] = max(JOB["i"], ende_i)   # restliche Fragen dieses Modells überspringen
     finally:
         d["vram_gb"] = spitze or d.get("vram_gb") or None
         _speichere(ds, tag, d)
@@ -531,7 +605,7 @@ def auswerten(d: dict, eintraege: list[dict]) -> dict:
     fallen_ids = [e["id"] for e in eintraege if e.get("falle")]
     aus = {}
     for modus in MODI:
-        lauf = d.get("laeufe", {}).get(modus) or {}
+        lauf = {k: v for k, v in (d.get("laeufe", {}).get(modus) or {}).items() if not _ist_ladefehler_eintrag(v)}
         zeilen = [{**r, "id": e["id"], "lehrkraft_note": e["lehrkraft"]["note"], "lehrkraft_punkte": e["lehrkraft"]["punkte"]}
                   for e in eintraege if (r := lauf.get(e["id"]))]
         if not zeilen:
@@ -557,7 +631,7 @@ def status() -> dict:
 def auswerten_fragen(d: dict, liste: list[dict]) -> dict:
     aus = {}
     for modus in FRAGEN_MODI:
-        lauf = (d.get("laeufe") or {}).get(modus) or {}
+        lauf = {k: v for k, v in ((d.get("laeufe") or {}).get(modus) or {}).items() if not _ist_ladefehler_eintrag(v)}
         z = [lauf[f["id"]] for f in liste if f["id"] in lauf]
         if not z:
             continue
@@ -574,6 +648,16 @@ def auswerten_fragen(d: dict, liste: list[dict]) -> dict:
                       "themen": {t: round(sum(v) / len(v), 3) for t, v in je_thema.items()}, "tricks": {}}
     return aus
 
+def _ladefehler_von(d: dict) -> str | None:
+    """Grund, wenn das Modell nicht geladen werden konnte (auch bei älteren Läufen, die alle Fragen mit Fehler gespeichert haben)."""
+    if d.get("ladefehler"):
+        return d["ladefehler"]
+    alle = [v for lauf in (d.get("laeufe") or {}).values() for v in lauf.values()]
+    if alle and all(_ist_ladefehler_eintrag(v) for v in alle):
+        return ladefehler_grund(alle[0].get("antwort") or alle[0].get("roh"))
+    return None
+
+
 def ergebnisse(ds: str) -> list[dict]:
     o = ORDNER / slug(ds)
     if not o.exists():
@@ -586,7 +670,7 @@ def ergebnisse(ds: str) -> list[dict]:
             except Exception:
                 continue
             aus.append({"modell": d["modell"], "vram_gb": d.get("vram_gb"), "fertig": d.get("fertig"),
-                        "erledigt": max((len({f["id"] for f in liste} & set((d.get("laeufe") or {}).get(m) or {})) for m in FRAGEN_MODI), default=0), "antworten": len(liste), "modi": auswerten_fragen(d, liste)})
+                        "erledigt": max((len({f["id"] for f in liste} & set((d.get("laeufe") or {}).get(m) or {})) for m in FRAGEN_MODI), default=0), "antworten": len(liste), "modi": auswerten_fragen(d, liste), "ladefehler": _ladefehler_von(d)})
         return aus
     eintraege = kern.lade_eintraege(ordner_von(ds))
     aus = []
@@ -597,7 +681,7 @@ def ergebnisse(ds: str) -> list[dict]:
             continue
         aus.append({"modell": d["modell"], "vram_gb": d.get("vram_gb"), "fertig": d.get("fertig"),
                     "erledigt": sum(len(x) for x in d.get("laeufe", {}).values()), "antworten": len(eintraege),
-                    "modi": auswerten(d, eintraege)})
+                    "modi": auswerten(d, eintraege), "ladefehler": _ladefehler_von(d)})
     return aus
 
 
