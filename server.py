@@ -563,6 +563,9 @@ class Handler(BaseHTTPRequestHandler):
         if pfad == "/api/import/kaggle/vorlagen":
             from arena import importe as im
             return self._json(200, {"vorlagen": im.VORLAGEN_KAGGLE})
+        if pfad == "/api/import/db/arten":
+            from arena import datenbanken as dbm
+            return self._json(200, {"arten": dbm.oeffentlich()})
         if pfad == "/api/import/hf/vorlagen":
             from arena import importe as im
             return self._json(200, {"vorlagen": im.VORLAGEN_HF})
@@ -845,9 +848,12 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(400, {"fehler": "Keine Zeilen geladen – Teil (Split) prüfen."})
                 return self._json(200, im.vorschau(zeilen, f"{ds} · {d.get('split')}"))
             if pfad == "/api/import/db":
-                zeilen = im.db_lesen(str(d.get("art")), str(d.get("host") or "").strip(), int(d.get("port") or 0) or None, str(d.get("datenbank") or ""),
-                                     str(d.get("nutzer") or ""), str(d.get("passwort") or ""), str(d.get("abfrage") or ""))
-                return self._json(200, im.vorschau(zeilen, f"{d.get('art')} · {d.get('datenbank')}"))
+                from arena import datenbanken as dbm
+                zeilen = dbm.lesen(d)
+                if not zeilen:
+                    return self._json(400, {"fehler": "Die Abfrage hat keine Zeilen geliefert."})
+                art = dbm.ART[str(d.get("art"))]["name"]
+                return self._json(200, im.vorschau(zeilen, f"{art} · {d.get('datenbank') or d.get('sammlung') or ''}".strip(" ·")))
             if pfad == "/api/import/kaggle/suche":
                 return self._json(200, {"treffer": im.kaggle_suche(str(d.get("q") or ""), str(d.get("sortierung") or "votes"))})
             if pfad == "/api/import/kaggle/dateien":

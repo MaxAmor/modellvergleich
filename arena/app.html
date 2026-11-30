@@ -303,6 +303,7 @@ main{padding-bottom:20px}
 .ew-cb{width:18px;height:18px;flex:none;accent-color:var(--c1);cursor:pointer;margin:0}
 .ew-liste{display:flex;flex-direction:column;gap:8px}
 .ew-zeile > summary{display:flex;align-items:center;gap:10px}
+.db-form{display:grid;gap:10px}.db-ssl{display:flex;align-items:center;gap:8px;font-size:14px;align-self:end;padding-bottom:10px}.db-ssl input{width:16px;height:16px}
 .ew-titel{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .ew-text{display:flex;flex-direction:column;min-width:0;flex:1;gap:2px}
 .ew-text .ew-titel{font-size:15px}
@@ -1770,7 +1771,7 @@ function grossBild(src, text) {
 }
 
 /* ---------- Daten-Adapter: Fenster für Hugging Face, Link, Datenbank, SQLite + Spaltenzuordnung ---------- */
-const QUELLEN = { dateien: ["CSV", "Excel (.xlsx)", "JSON", "JSONL", "SQLite", "Bilder"], extern: ["Hugging Face", "Kaggle", "Link / Google Sheets", "PostgreSQL", "MySQL"] };
+const QUELLEN = { dateien: ["CSV", "Excel (.xlsx)", "JSON", "JSONL", "SQLite", "Bilder"], extern: ["Hugging Face", "Kaggle", "Link / Google Sheets", "PostgreSQL", "MySQL", "SQL Server", "Oracle", "MongoDB", "Snowflake", "ClickHouse", "Elasticsearch", "Neo4j", "CouchDB"] };
 /* Fenster-Verlauf: wird ein Fenster aus einem offenen Import-Fenster heraus geöffnet, merkt es sich das vorige (samt Eingaben) für „Zurück“ */
 const FV = [];
 function fensterAuf(titel, unter, icon, ...inhalt) {
@@ -1892,22 +1893,52 @@ function importURL() {
   fensterAuf("Link", "Tabelle aus dem Netz laden. Google Sheets: Freigabe „Jeder mit dem Link“ und den Link hier einfügen.", "datei",
     el("div", { class: "im-zeile" }, feld("Adresse", url), laden), status);
 }
-function importDB() {
-  const art = el("select", {}, el("option", { value: "postgres" }, "PostgreSQL"), el("option", { value: "mysql" }, "MySQL / MariaDB"));
-  const host = el("input", { type: "text", placeholder: "host.docker.internal oder Server", value: "host.docker.internal" }), port = el("input", { type: "number", placeholder: "5432", style: "width:100px" });
-  const datenbank = el("input", { type: "text", placeholder: "Datenbank" }), nutzer = el("input", { type: "text", placeholder: "Benutzer", autocomplete: "off" });
-  const passwort = el("input", { type: "password", placeholder: "Passwort", autocomplete: "new-password" });
-  const abfrage = el("textarea", { rows: 4, placeholder: "SELECT frage, antwort, thema FROM quiz" }), status = el("div");
-  art.onchange = () => port.placeholder = art.value === "mysql" ? "3306" : "5432";
+// Datenbank-Formular: Felder je nach Art (Liste vom Server, arena/datenbanken.py); Zugang wird nie gespeichert, nur Art/Server/Datenbank im Browser
+const DB_FELD = { host: ["Server", "host.docker.internal oder Server"], port: ["Port", ""], datenbank: ["Datenbank", "Datenbank"], nutzer: ["Benutzer", "Benutzer"],
+  passwort: ["Passwort", "Passwort"], ssl: ["Verschlüsselt (SSL/TLS)", ""], uri: ["Verbindungs-URI (optional)", "mongodb+srv://benutzer:passwort@cluster.example.net/datenbank"],
+  url: ["Adresse", "http://host.docker.internal:9200"], account: ["Account-Kennung", "abc12345.eu-central-1"], token: ["Token", "Programmatic Access Token"],
+  warehouse: ["Warehouse", "COMPUTE_WH"], schema: ["Schema", "PUBLIC"], rolle: ["Rolle (optional)", ""], sammlung: ["Collection", ""],
+  abfrage: ["SQL-Abfrage (nur SELECT)", "SELECT frage, antwort, thema FROM quiz"] };
+const DB_GEHEIM = new Set(["passwort", "token", "uri"]);
+async function importDB() {
+  let arten; try { arten = (await api("api/import/db/arten")).arten; } catch (e) { toast(e.message); return; }
+  let gemerkt = {}; try { gemerkt = JSON.parse(localStorage.getItem("mv-db") || "{}"); } catch {}
+  const gruppen = [...new Set(arten.map((a) => a.gruppe))];
+  const art = el("select", {}, gruppen.map((g) => el("optgroup", { label: g }, arten.filter((a) => a.gruppe === g).map((a) => el("option", { value: a.id, selected: a.id === gemerkt.art }, a.name)))));
+  const felder = {}, formular = el("div", { class: "db-form" }), hinweis = el("div"), status = el("div");
+  const eingabe = (k) => felder[k] ||= k === "ssl" ? el("input", { type: "checkbox" })
+    : k === "abfrage" ? el("textarea", { rows: 4, spellcheck: "false", style: "font-family:var(--mono);font-size:13px" })
+    : el("input", { type: k === "port" ? "number" : DB_GEHEIM.has(k) ? "password" : "text", autocomplete: DB_GEHEIM.has(k) ? "new-password" : "off", spellcheck: "false" });
+  const zeichneForm = () => {
+    const a = arten.find((x) => x.id === art.value);
+    hinweis.replaceChildren(...(a.hinweis ? [el("div", { class: "box", style: "font-size:13px" }, a.hinweis)] : []));
+    const f = a.felder.map((k) => {
+      const e = eingabe(k), [lab, plat] = DB_FELD[k];
+      if (k === "ssl") { if (a.ssl && !e.dataset.angefasst) e.checked = true; e.onchange = () => e.dataset.angefasst = 1; return el("label", { class: "db-ssl" }, e, (a.beschriftung || {})[k] || lab); }
+      e.placeholder = (a.platzhalter || {})[k] ?? (k === "port" ? String(a.port || "") : plat);
+      if (!e.value && !DB_GEHEIM.has(k) && gemerkt[a.id]?.[k]) e.value = gemerkt[a.id][k];
+      return feld((a.beschriftung || {})[k] || lab, e);
+    });
+    const voll = f.filter((_, n) => ["abfrage", "uri"].includes(a.felder[n])), rest = f.filter((_, n) => !["abfrage", "uri"].includes(a.felder[n]));
+    const reihen = []; for (let n = 0; n < rest.length; n += 3) reihen.push(el("div", { class: "im-zeile" }, ...rest.slice(n, n + 3)));
+    formular.replaceChildren(...(a.felder.includes("uri") ? [voll.shift()] : []), ...reihen, ...voll);
+    laden.hidden = a.familie === "datei";
+  };
   const laden = el("button", { class: "knopf primaer", onclick: async () => {
+    const a = arten.find((x) => x.id === art.value), werte = { art: a.id };
+    for (const k of a.felder) werte[k] = k === "ssl" ? felder[k].checked : k === "port" ? (+felder[k].value || null) : felder[k].value;
     laden.disabled = true; status.replaceChildren(lade("frage die Datenbank ab …", false));
-    try { zuordnung(await api("api/import/db", { art: art.value, host: host.value, port: +port.value || null, datenbank: datenbank.value, nutzer: nutzer.value, passwort: passwort.value, abfrage: abfrage.value })); }
-    catch (e) { status.replaceChildren(); fehlerBox(status, e); }
+    try {
+      const j = await api("api/import/db", werte);
+      gemerkt.art = a.id; gemerkt[a.id] = Object.fromEntries(a.felder.filter((k) => !DB_GEHEIM.has(k) && k !== "ssl").map((k) => [k, werte[k] ?? ""]));
+      try { localStorage.setItem("mv-db", JSON.stringify(gemerkt)); } catch {}
+      zuordnung(j);
+    } catch (e) { status.replaceChildren(); fehlerBox(status, e); }
     laden.disabled = false; } }, "Abfrage ausführen");
-  fensterAuf("Datenbank", "Nur lesend, höchstens 5000 Zeilen. Der Zugang wird nicht gespeichert.", "speicher",
-    el("div", { class: "im-zeile" }, feld("Art", art), feld("Server", host), feld("Port", port)),
-    el("div", { class: "im-zeile" }, feld("Datenbank", datenbank), feld("Benutzer", nutzer), feld("Passwort", passwort)),
-    feld("SQL-Abfrage (nur SELECT)", abfrage), el("div", { class: "im-zeile" }, laden), status);
+  art.onchange = () => { status.replaceChildren(); zeichneForm(); };
+  zeichneForm();
+  fensterAuf("Datenbank", `${arten.length} Arten · nur lesend, höchstens 5000 Zeilen. Passwörter und Tokens werden nicht gespeichert.`, "speicher",
+    el("div", { class: "im-zeile" }, feld("Art", art)), hinweis, formular, el("div", { class: "im-zeile" }, laden), status);
 }
 function importSQLite(j) {
   const tab = el("select", {}, j.tabellen.map((t) => el("option", { value: t }, t))), abfrage = el("textarea", { rows: 3, placeholder: "optional: SELECT … (statt ganzer Tabelle)" }), status = el("div");

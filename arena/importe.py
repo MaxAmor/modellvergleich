@@ -1,7 +1,7 @@
 """Daten-Adapter für den Fragen-Benchmark: Excel, SQLite, Link (URL / Google Sheets), Hugging Face Datasets, PostgreSQL, MySQL.
 
 Jeder Adapter liefert rohe Zeilen (Liste von dicts). Danach: Vorschau + Spaltenzuordnung → fragen.normalisiere_mit().
-Excel, SQLite, URL und Hugging Face brauchen nur die Standardbibliothek; PostgreSQL/MySQL nutzen psycopg bzw. PyMySQL (im Docker-Image).
+Excel, SQLite, URL und Hugging Face brauchen nur die Standardbibliothek; Datenbanken: siehe datenbanken.py.
 """
 from __future__ import annotations
 
@@ -227,39 +227,6 @@ def hf_zeilen(dataset: str, config: str, split: str, anzahl: int = 200) -> list[
         if offset >= d.get("num_rows_total", 0):
             break
     return zeilen
-
-
-# ---------------------------------------------------------------- PostgreSQL / MySQL (nur lesend, Zugang wird nicht gespeichert)
-def db_lesen(art: str, host: str, port: int | None, datenbank: str, nutzer: str, passwort: str, abfrage: str) -> list[dict]:
-    sql = _nur_lesen(abfrage)
-    if " limit " not in f" {sql.lower()} ":
-        sql += f" LIMIT {MAX_ZEILEN}"
-    if art == "postgres":
-        try:
-            import psycopg
-        except ImportError:
-            raise ValueError("PostgreSQL-Treiber fehlt (im Docker-Image enthalten, sonst: pip install psycopg[binary]).") from None
-        with psycopg.connect(host=host, port=port or 5432, dbname=datenbank, user=nutzer, password=passwort, connect_timeout=10,
-                             options="-c default_transaction_read_only=on -c statement_timeout=30000") as con:
-            with con.cursor() as cur:
-                cur.execute(sql)
-                namen = [c.name for c in cur.description]
-                return [dict(zip(namen, r)) for r in cur.fetchmany(MAX_ZEILEN)]
-    if art == "mysql":
-        try:
-            import pymysql
-        except ImportError:
-            raise ValueError("MySQL-Treiber fehlt (im Docker-Image enthalten, sonst: pip install pymysql).") from None
-        con = pymysql.connect(host=host, port=port or 3306, database=datenbank, user=nutzer, password=passwort, connect_timeout=10,
-                              read_timeout=30, cursorclass=pymysql.cursors.DictCursor)
-        try:
-            with con.cursor() as cur:
-                cur.execute("START TRANSACTION READ ONLY")
-                cur.execute(sql)
-                return [{k: (v.decode() if isinstance(v, bytes) else v) for k, v in r.items()} for r in cur.fetchmany(MAX_ZEILEN)]
-        finally:
-            con.close()
-    raise ValueError("Unbekannte Datenbank")
 
 
 # ---------------------------------------------------------------- Kaggle (öffentliche Datensätze ohne Zugang, private mit API-Token)

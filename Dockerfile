@@ -1,8 +1,8 @@
 # Modellvergleich: Web-Oberfläche (Python-Standardbibliothek + Datenbank-Treiber)
 FROM python:3.13-slim
 
-# Datenbank-Treiber (PostgreSQL, MySQL) und das Add-on SymPy – alles andere nutzt nur die Standardbibliothek
-RUN pip install --no-cache-dir "psycopg[binary]==3.*" "pymysql==1.*" "sympy==1.*"
+# Datenbank-Treiber (PostgreSQL, MySQL, MongoDB, SQL Server, Oracle) und das Add-on SymPy – ClickHouse, Elasticsearch, CouchDB, Neo4j, Snowflake laufen über HTTP
+RUN pip install --no-cache-dir "psycopg[binary]==3.*" "pymysql==1.*" "pymongo==4.*" "pymssql==2.*" "oracledb==3.*" "sympy==1.*"
 
 WORKDIR /app
 COPY . .
