@@ -372,6 +372,9 @@ main{padding-bottom:20px}
 .al-stopp{margin-left:auto}
 .ma-stand{flex:none;font-size:11.5px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(20,30,60,.06);color:var(--ink-2);font-variant-numeric:tabular-nums}
 .ma-stand.fertig{background:var(--good-bg);color:#0b7a44}
+.ma-stand.laeuft{background:#fdf0c4;color:#8a5a00;display:inline-flex;align-items:center;gap:5px}
+.ma-stand.laeuft::before{content:"";width:6px;height:6px;border-radius:50%;background:#e0a100;animation:ma-puls 1.2s ease-in-out infinite}
+@keyframes ma-puls{50%{opacity:.3}}
 .ma-neu{display:flex;align-items:center;gap:10px;padding:9px 12px 9px 10px;border-radius:14px;border:1.5px dashed rgba(42,120,214,.35);background:transparent;color:var(--c1);font:inherit;font-size:14px;font-weight:600;cursor:pointer;text-align:left}
 .ma-neu span{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;background:rgba(42,120,214,.1);font-size:15px;line-height:1}
 .ma-neu:hover{background:rgba(42,120,214,.06);border-color:var(--c1)}
@@ -878,7 +881,7 @@ function zeichneArena() {
           el("small", {}, [info.datei_gb && zahl(info.datei_gb) + " GB", info.parameter, jahr].filter(Boolean).join(" · ") || tag,
             ...FAEHIG.filter(([k]) => f.includes(k)).map(([, icon, titel]) => el("i", { class: "ma-icon", title: titel, html: ic(icon) })),
             warn ? el("em", { class: "ma-warn" }, warn) : "")),
-        st ? el("span", { class: "ma-stand" + (st.fertig ? " fertig" : ""), title: st.fertig ? "In diesem Datensatz schon gerechnet – wird übersprungen" : "Teilweise gerechnet – es geht dort weiter" }, st.fertig ? "✓ fertig" : st.text) : "");
+        st ? el("span", { class: "ma-stand" + (st.fertig ? " fertig" : st.text === "läuft" ? " laeuft" : ""), title: st.fertig ? "In diesem Datensatz schon gerechnet – wird übersprungen" : "Teilweise gerechnet – es geht dort weiter" }, st.fertig ? "✓ fertig" : st.text) : "");
     }), job.laeuft ? "" : el("button", { class: "ma-neu", onclick: modellFenster }, el("span", {}, "+"), "Modell hinzufügen")));
   }
   const merkeDs = () => { localStorage.setItem("mv-ds-auswahl", JSON.stringify([...AR.ds])); AR.mehr.schluessel = ""; zeichneArena(); };
