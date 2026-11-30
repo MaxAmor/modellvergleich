@@ -135,18 +135,25 @@ def merke(tag: str, fehlertext: str):
 
 
 def vergiss(tag: str):
+    """Modell lädt: als „geprüft, in Ordnung“ merken (überdeckt ältere Fehler in gespeicherten Ergebnissen)."""
     with _lock:
         d = _lade()
-        if d.pop(tag, None) is not None:
-            _speichere(d)
+        d[tag] = {"ok": True, "ollama": version(), "zeit": int(time.time())}
+        _speichere(d)
+
+
+def laedt(tag: str) -> bool:
+    """Wurde das Modell mit der installierten Ollama-Version erfolgreich geladen?"""
+    x = _lade().get(tag) or {}
+    return bool(x.get("ok")) and x.get("ollama") == version()
 
 
 def alle() -> dict:
     """Gemerkte Ladefehler, die für die installierte Ollama-Version noch gelten.
     Nach einem Update werden die alten im Hintergrund neu geprüft."""
     d, v = _lade(), version()
-    gilt = {t: x for t, x in d.items() if not v or x.get("ollama") == v}
-    veraltet = [t for t in d if t not in gilt]
+    gilt = {t: x for t, x in d.items() if not x.get("ok") and (not v or x.get("ollama") == v)}
+    veraltet = [t for t, x in d.items() if not x.get("ok") and t not in gilt]
     if veraltet:
         nachpruefen(veraltet)
     return gilt

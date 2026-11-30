@@ -674,6 +674,8 @@ def auswerten_fragen(d: dict, liste: list[dict]) -> dict:
 def _ladefehler_von(d: dict) -> str | None:
     """Grund, wenn das Modell nicht geladen werden konnte (auch bei älteren Läufen, die alle Fragen mit Fehler gespeichert haben)."""
     if d.get("ladefehler"):
+        if ladepruefung.laedt(d["modell"]):
+            return None   # inzwischen erfolgreich geladen (z. B. nach Ollama-Update) – beim nächsten Lauf wird gerechnet
         v = ladepruefung.version()
         if d.get("ladefehler_ollama") and v and d["ladefehler_ollama"] != v:
             return None   # Ollama wurde inzwischen aktualisiert – beim nächsten Lauf wird neu versucht
