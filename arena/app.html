@@ -574,6 +574,7 @@ select option:has(.opt-av) > span:last-child, select selectedcontent > span:last
 .ma-av{position:relative;overflow:hidden}
 .mw-av img,.ma-av img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#fff;padding:3px;box-sizing:border-box;opacity:0;transition:opacity .2s}
 .mw-av img.da,.ma-av img.da{opacity:1}
+.mit-logo{color:transparent!important;background:#fff!important}.mit-logo img.da{transition:none}
 .md-suche{margin-left:auto;width:min(260px,40vw)}
 .mw-name{display:flex;flex-direction:column;min-width:0;flex:1}
 .mw-name b{font-size:15px;line-height:1.2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -751,8 +752,9 @@ const logoOrg = (...texte) => {
 const LOGO = { da: new Set(), fehlt: new Set() };   // schon geladene / fehlende Logos: Zeilen, die sekündlich neu gezeichnet werden, flackern sonst
 const mitLogo = (span, org) => {
   if (!org || LOGO.fehlt.has(org)) return span;
+  if (LOGO.da.has(org)) span.classList.add("mit-logo");
   span.append(el("img", { src: "api/logo?org=" + encodeURIComponent(org), alt: "", class: LOGO.da.has(org) ? "da" : "",
-    onload: function () { LOGO.da.add(org); this.classList.add("da"); }, onerror: function () { LOGO.fehlt.add(org); this.remove(); } }));
+    onload: function () { LOGO.da.add(org); this.classList.add("da"); span.classList.add("mit-logo"); }, onerror: function () { LOGO.fehlt.add(org); span.classList.remove("mit-logo"); this.remove(); } }));
   return span;
 };
 Object.keys(BASIS).forEach(farbe);
