@@ -748,9 +748,11 @@ const logoOrg = (...texte) => {
   const m = t.match(/(?:hf\.co\/)?([A-Za-z0-9][\w.-]*)\/[\w.-]+/); if (m) return m[1];
   const h = HF_ORG_NAME[(texte[texte.length - 1] || "").toLowerCase().split(/[ ·]/)[0]]; return h || null;
 };
+const LOGO = { da: new Set(), fehlt: new Set() };   // schon geladene / fehlende Logos: Zeilen, die sekündlich neu gezeichnet werden, flackern sonst
 const mitLogo = (span, org) => {
-  if (!org) return span;
-  span.append(el("img", { src: "api/logo?org=" + encodeURIComponent(org), alt: "", loading: "lazy", onload: function () { this.classList.add("da"); }, onerror: function () { this.remove(); } }));
+  if (!org || LOGO.fehlt.has(org)) return span;
+  span.append(el("img", { src: "api/logo?org=" + encodeURIComponent(org), alt: "", class: LOGO.da.has(org) ? "da" : "",
+    onload: function () { LOGO.da.add(org); this.classList.add("da"); }, onerror: function () { LOGO.fehlt.add(org); this.remove(); } }));
   return span;
 };
 Object.keys(BASIS).forEach(farbe);
