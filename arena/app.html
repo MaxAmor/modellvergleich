@@ -356,6 +356,7 @@ main{padding-bottom:20px}
 .ma-zeile:hover{background:#fff}
 .ma-zeile.an{background:#fff;border-color:rgba(42,120,214,.5);box-shadow:0 0 0 3px rgba(42,120,214,.10)}
 .ma-zeile.gesperrt{cursor:default;opacity:.75}
+.ma-zeile.kaputt{cursor:not-allowed;opacity:.62}.ma-zeile.kaputt .ma-text small{color:#a3262a;font-weight:600}
 .ma-zeile input{position:absolute;opacity:0;pointer-events:none}
 .ma-haken{width:20px;height:20px;flex:none;border-radius:50%;border:1.5px solid rgba(20,30,60,.25);display:grid;place-items:center;color:transparent;transition:all .12s}
 .ma-haken svg{width:13px;height:13px;stroke-width:3}
@@ -900,18 +901,18 @@ function zeichneArena() {
   if (!S.status.ok) L.push(el("div", { class: "box warn" }, "Ollama ist nicht verbunden. ", el("a", { href: "/einrichtung", onclick: (ev) => { ev.preventDefault(); einstellungenAuf(); } }, "Einrichtung öffnen")));
   else if (!inst.length) L.push(el("div", { class: "box warn" }, "Noch kein Modell installiert. ", el("button", { class: "cl-link", onclick: modellFenster }, "Modelle installieren")));
   else {
-    for (const t of [...AR.auswahl]) if (!inst.includes(t)) AR.auswahl.delete(t);
+    for (const t of [...AR.auswahl]) if (!inst.includes(t) || (!job.laeuft && ladefehlerVon(t))) AR.auswahl.delete(t);   // Modelle, die nicht laden, rechnen ohnehin nichts
     ladeModellInfo(inst);
     const merke = () => { localStorage.setItem("mv-auswahl", JSON.stringify([...AR.auswahl])); zeichneArena(); };
     L.pop();   // Etikett wird durch den Kopf mit Zähler ersetzt
     L.push(el("div", { class: "ma-kopf" }, el("span", { class: "etikett", style: "margin:0" }, "Modelle"),
       el("span", { class: "ma-zahl" }, `${AR.auswahl.size} von ${inst.length}`),
       job.laeuft ? "" : el("span", { class: "ma-alle" },
-        el("button", { onclick: () => { inst.forEach((t) => AR.auswahl.add(t)); merke(); } }, "Alle"),
+        el("button", { onclick: () => { inst.forEach((t) => ladefehlerVon(t) || AR.auswahl.add(t)); merke(); } }, "Alle"),
         el("button", { title: "Alle außer veralteten und doppelten Modellen", onclick: () => {
           AR.auswahl.clear(); const gesehen = new Set();
           for (const t of inst) { const i = MINFO[t] || {};
-            if (i.nachfolger || i.alt || (i.doppelt || []).some((o) => gesehen.has(o))) continue;
+            if (i.nachfolger || i.alt || ladefehlerVon(t) || (i.doppelt || []).some((o) => gesehen.has(o))) continue;
             gesehen.add(t); AR.auswahl.add(t); }
           merke(); } }, "Aktuelle"),
         el("button", { onclick: () => { AR.auswahl.clear(); merke(); } }, "Keine"))));
@@ -937,17 +938,17 @@ function zeichneArena() {
     };
     const olh = ollamaHinweis(inst, false); if (olh) L.push(olh);
     L.push(el("div", { class: "ma-liste modelle" }, inst.map((tag) => {
-      const an = AR.auswahl.has(tag), info = MINFO[tag] || {}, st = stand(tag), f = info.faehigkeiten || [];
+      const an = AR.auswahl.has(tag), info = MINFO[tag] || {}, lf = job.laeuft ? null : ladefehlerVon(tag), st = lf ? null : stand(tag), f = info.faehigkeiten || [];
       const warn = info.nachfolger ? "veraltet" : info.doppelt?.length ? "doppelt" : info.alt ? "alt" : "";
       const jahr = info.datum ? info.datum.slice(0, 4) : "";
       const versteckt = !!(!job.laeuft && AR.filter) && !(name(tag) + " " + tag).toLowerCase().includes(AR.filter.toLowerCase());
-      return el("label", { class: "ma-zeile" + (an ? " an" : "") + (job.laeuft ? " gesperrt" : ""), hidden: versteckt, "data-suche": (name(tag) + " " + tag).toLowerCase(),
-        title: warn === "veraltet" ? `Veraltet – ${name(info.nachfolger)} ist neuer` : warn === "doppelt" ? `Doppelt – auch als ${name(info.doppelt[0])} installiert` : warn === "alt" ? "Über zwei Jahre alt" : tag },
-        el("input", { type: "checkbox", checked: an, disabled: job.laeuft, onchange: (ev) => { ev.target.checked ? AR.auswahl.add(tag) : AR.auswahl.delete(tag); merke(); } }),
+      return el("label", { class: "ma-zeile" + (an ? " an" : "") + (job.laeuft ? " gesperrt" : "") + (lf ? " kaputt" : ""), hidden: versteckt, "data-suche": (name(tag) + " " + tag).toLowerCase(),
+        title: lf ? lf.grund + (lf.art === "update" ? " – nach dem Update wieder auswählbar" : "") : warn === "veraltet" ? `Veraltet – ${name(info.nachfolger)} ist neuer` : warn === "doppelt" ? `Doppelt – auch als ${name(info.doppelt[0])} installiert` : warn === "alt" ? "Über zwei Jahre alt" : tag },
+        el("input", { type: "checkbox", checked: an, disabled: job.laeuft || !!lf, onchange: (ev) => { ev.target.checked ? AR.auswahl.add(tag) : AR.auswahl.delete(tag); merke(); } }),
         el("span", { class: "ma-haken", html: ic("check") }),
         mitLogo(el("span", { class: "ma-av", style: `--farbe:${farbe(tag)}` }, name(tag).replace(/[^A-Za-z0-9]/g, "").slice(0, 2).toUpperCase()), logoOrg(tag)),
         el("span", { class: "ma-text" }, el("b", {}, name(tag)),
-          el("small", {}, [info.datei_gb && zahl(info.datei_gb) + " GB", info.parameter, jahr].filter(Boolean).join(" · ") || tag,
+          lf ? el("small", {}, LADE_TEXT[lf.art] || "lässt sich nicht laden") : el("small", {}, [info.datei_gb && zahl(info.datei_gb) + " GB", info.parameter, jahr].filter(Boolean).join(" · ") || tag,
             ...FAEHIG.filter(([k]) => f.includes(k)).map(([, icon, titel]) => el("i", { class: "ma-icon", title: titel, html: ic(icon) })),
             warn ? el("em", { class: "ma-warn" }, warn) : "")),
         st ? el("span", { class: "ma-stand" + (st.fehler ? " ladefehler" : st.fertig ? " fertig" : st.text === "läuft" ? " laeuft" : ""), title: st.fehler ? st.fehler : st.fertig ? "In diesem Datensatz schon gerechnet – wird übersprungen" : "Teilweise gerechnet – es geht dort weiter" }, st.fertig ? "✓ fertig" : st.text) : "");
@@ -1316,6 +1317,7 @@ const MW = { vorschlaege: null, suche: "", treffer: null, sort: "beliebt" };
 const MW_SORT = [["beliebt", "Beliebt", "Beliebteste Modelle"], ["trend", "Im Trend", "Gerade im Trend auf Hugging Face"], ["neu", "Neueste", "Neueste Modelle"]];
 // Erscheinungsdatum, veraltet, doppelt – damit man nicht aus Versehen alte oder gleiche Modelle gegeneinander testet
 /* Modelle, die Ollama nicht laden kann – mit Grund und, wenn ein Update hilft, wie man Ollama aktualisiert */
+const LADE_TEXT = { update: "braucht ein neueres Ollama", kein_chat: "kein Chat-Modell – nicht auswählbar", laden: "kein Sprachmodell – lässt sich nicht laden" };
 const LADE_KURZ = { update: "Ollama-Update nötig", kein_chat: "kein Chat-Modell", laden: "lädt nicht" };
 const ladefehlerVon = (tag) => (S.status.ladefehler || {})[tag] || null;
 function ollamaHinweis(tags, offen = true) {
