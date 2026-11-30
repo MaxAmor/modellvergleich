@@ -1,6 +1,8 @@
-# Modellvergleich
+<p align="center"><img src="docs/logo.svg" width="112" alt="Modellvergleich-Logo"></p>
 
-**Benchmark für lokale Sprachmodelle – auf deinen eigenen Daten.**
+<h1 align="center">Modellvergleich</h1>
+
+<p align="center"><b>Benchmark für lokale Sprachmodelle – auf deinen eigenen Daten.</b></p>
 
 Mehrere Modelle (über [Ollama](https://ollama.com)) treten auf denselben Daten an: Sie **beantworten Fragen** aus jedem Themengebiet
 oder **bewerten Antworten** gegen eine Referenzbewertung – direkt, mit Reasoning, mit Werkzeugen (Taschenrechner, SymPy), mit Bildern
