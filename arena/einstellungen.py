@@ -94,9 +94,10 @@ def oeffentlich() -> dict:
     return e
 
 
-def max_modell_gb() -> float:
-    """Größte Modelldatei, die noch mit Kontext in den Grafikspeicher passt."""
-    v = get("vram_gb")
+def max_modell_gb(erkannt_gb=None) -> float:
+    """Größte Modelldatei, die noch mit Kontext in den Grafikspeicher passt.
+    Ohne eigene Angabe zählt der erkannte Grafikspeicher (z. B. über GPU_STATUS_URL von einem anderen Rechner)."""
+    v = get("vram_gb") or erkannt_gb
     return round(max(float(v) - 1.5, 1.5), 1) if v else 6.0
 
 

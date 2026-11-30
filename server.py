@@ -270,7 +270,7 @@ def urteil(p, m):
 
 # ---------------------------------------------------------------- Hugging Face: nur, was auf die eigene Grafikkarte passt
 def max_gb() -> float:   # Datei ≤ Grafikspeicher − 1,5 GB → bleibt Platz für den Kontext
-    return einstellungen.max_modell_gb()
+    return einstellungen.max_modell_gb(None if einstellungen.get("vram_gb") else hardware_erkennen().get("vram_gb"))
 
 
 def passt_gb() -> float:  # bis hier: „passt“, darüber: „knapp“

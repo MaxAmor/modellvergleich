@@ -1257,7 +1257,7 @@ const modellAv = (tag, klasse = "") => mitLogo(el("span", { class: "mw-av " + kl
 const avatar = (text, farbeA, org) => mitLogo(el("span", { class: "mw-av", style: `--farbe:${farbeA}` }, (text || "?").replace(/[^A-Za-zÄÖÜ]/g, "").slice(0, 2).toUpperCase() || "KI"), org);
 function modellFenster() {
   const f = $("#fenster"); AB.offen = null;
-  const vram = S.einst.vram_gb || 0, maxGb = vram ? Math.max(vram - 1.5, 1.5) : 6;
+  const vram = S.einst.vram_gb || S.einst.erkannt?.vram_gb || 0, maxGb = vram ? Math.max(vram - 1.5, 1.5) : 6;
   const inst = () => new Set(S.status.modelle || []);
   const inhalt = el("div", { class: "mw-inhalt" });
   const neu = async () => { await ladeStatus(); zeichne(); zeige_(); };   // zeichne() aktualisiert auch den Tab „Modelle“
