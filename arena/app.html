@@ -861,6 +861,14 @@ function ladeModellInfo(inst) {
     .catch(() => {}).finally(() => { MINFO_LAEDT = false; inst.forEach((t) => MINFO[t] ||= {}); });
 }
 const FAEHIG = [["vision", "bild", "liest Bilder"], ["thinking", "gehirn", "kann denken (Reasoning)"], ["tools", "werkzeug", "kann Werkzeuge aufrufen"]];
+/* Nur austauschen, wenn sich der Inhalt geändert hat – sonst flackern Hover, Logos und Scrollbar bei jeder Abfrage (alle 3 s während eines Laufs) */
+function tausche(box, ...kinder) {
+  const neu = el("div", {}, ...kinder), html = neu.innerHTML;
+  if (box._html === html && box.childNodes.length) return false;
+  box._html = html;
+  box.replaceChildren(...neu.childNodes);
+  return true;
+}
 function zeichneArena() {
   clearTimeout(AR.timer);
   const J = S.arena || {}, job = J.job || {}, sichtDs = sichtbareDs();
@@ -872,7 +880,7 @@ function zeichneArena() {
   const ds = gewDs.length === 1 ? gewDs[0] : (gewDs[0] || aktuellerDs()), mehrere = gewDs.length > 1;
   if (job.laeuft) AR.timer = setTimeout(async () => { await ladeDatensaetze(); AR.mehr.schluessel = ""; if (S.tab === "s-vergleich") zeichneArena(); }, 3000);
   $("#s-vergleich .zwei").classList.toggle("einzeln", !ds);
-  if (!ds) { $("#ar-links").replaceChildren(keinDatensatz()); $("#ar-rang").replaceChildren(); return; }
+  if (!ds) { $("#ar-links").replaceChildren(keinDatensatz()); tausche($("#ar-rang"), ); return; }
   const inst = S.status.modelle || [], L = [];
   L.push(el("div", { class: "etikett" }, "Modelle"));
   if (!S.status.ok) L.push(el("div", { class: "box warn" }, "Ollama ist nicht verbunden. ", el("a", { href: "/einrichtung", onclick: (ev) => { ev.preventDefault(); einstellungenAuf(); } }, "Einrichtung öffnen")));
@@ -986,8 +994,7 @@ function zeichneArena() {
     if (job.fehler) L.push(el("div", { class: "box warn", style: "margin-top:8px" }, "Letzter Lauf abgebrochen: " + job.fehler));
   }
   const scroll = document.querySelector("#ar-links .ma-liste.modelle")?.scrollTop || 0;
-  $("#ar-links").replaceChildren(...L);
-  const liste = document.querySelector("#ar-links .ma-liste.modelle"); if (liste) liste.scrollTop = scroll;
+  if (tausche($("#ar-links"), ...L)) { const liste = document.querySelector("#ar-links .ma-liste.modelle"); if (liste && scroll) liste.scrollTop = scroll; }
   if (mehrere) zeichneRanglisteMehrere(gewDs); else zeichneRangliste(ds);
 }
 
@@ -999,7 +1006,7 @@ function zeichneLauf(job) {
   if (!job.laeuft) { box.replaceChildren(); return; }
   const p = job.n ? job.i / job.n : 0, mehrDs = (job.datensaetze || []).length > 1;
   const schritt = (nr, von, text) => el("div", { class: "al-schritt" }, el("small", {}, text), el("b", {}, `${nr} von ${von}`));
-  box.replaceChildren(el("div", { class: "al-karte glas" },
+  tausche(box, el("div", { class: "al-karte glas" },
     el("div", { class: "al-kopf" },
       el("span", { class: "al-puls" }),
       el("div", { class: "al-titel" }, el("b", {}, "Vergleich läuft"),
@@ -1018,7 +1025,7 @@ async function zeichneRanglisteMehrere(liste) {
   const schluessel = liste.map((d) => d.id).join("|") + "|" + S.einst.demo;
   const kopf = el("div", { style: "display:flex;align-items:baseline;gap:12px;margin-bottom:10px;flex-wrap:wrap" }, el("h2", { style: "margin:0;font-size:20px" }, "Gesamt-Rangliste"), el("span", { class: "klein" }, `${liste.length} Datensätze`));
   if (AR.mehr.schluessel !== schluessel) {
-    if (!Object.keys(AR.mehr.daten).length) $("#ar-rang").replaceChildren(kopf, lade("lädt Ergebnisse …"));
+    if (!Object.keys(AR.mehr.daten).length) tausche($("#ar-rang"), kopf, lade("lädt Ergebnisse …"));
     const daten = {};
     await Promise.all(liste.map(async (d) => { daten[d.id] = await api("api/arena?datensatz=" + encodeURIComponent(d.id)).catch(() => ({})); }));
     AR.mehr = { schluessel, daten };
@@ -1040,7 +1047,7 @@ async function zeichneRanglisteMehrere(liste) {
     const lade = liste.map((d) => je[d.id]?.lade).find(Boolean);
     return { tag, je, lade, schnitt: w.length ? w.reduce((a, b) => a + b, 0) / w.length : null, n: w.length, tok, tokS: zeit ? tok / zeit : null, tokJe: t.length ? tok / t.reduce((a, c) => a + c.tok / (c.tokJe || 1), 0) : null };
   }).sort((a, b) => (!!a.lade - !!b.lade) || (b.n - a.n) || ((b.schnitt ?? -1) - (a.schnitt ?? -1)));
-  if (!zeilen.length) { $("#ar-rang").replaceChildren(kopf, el("div", { class: "leerzustand" }, el("b", {}, "Noch keine Ergebnisse"), "Wähle links Modelle und lass sie auf allen gewählten Datensätzen antreten.")); return; }
+  if (!zeilen.length) { tausche($("#ar-rang"), kopf, el("div", { class: "leerzustand" }, el("b", {}, "Noch keine Ergebnisse"), "Wähle links Modelle und lass sie auf allen gewählten Datensätzen antreten.")); return; }
   const maxT = Math.max(...zeilen.map((z) => z.schnitt || 0), 0.01);
   const tab = el("div", { class: "rang-scroll" }, el("table", { class: "rang" },
     el("tr", {}, el("th", {}, "#"), el("th", {}, "Modell"), el("th", {}, "Ø gesamt"), ...liste.map((d) => el("th", { title: d.name }, d.name.length > 18 ? d.name.slice(0, 17) + "…" : d.name)), el("th", {}, "Token"), el("th", {}, "Tok/s")),
@@ -1050,7 +1057,7 @@ async function zeichneRanglisteMehrere(liste) {
       el("td", {}, el("span", { class: "balken" }, el("i", { style: `width:${Math.round((z.schnitt || 0) / maxT * 90)}px` }), el("b", {}, pz(z.schnitt)))),
       ...liste.map((d) => { const c = z.je[d.id]; return el("td", { title: c?.lade || (c?.vorl ? "unvollständig" : "") }, c?.lade ? "lädt nicht" : c ? pz(c.wert) + (c.vorl ? "*" : "") : "–"); }), tokZelle(z), tokSZelle(z)))));
   kopf.append(tokGesamt(zeilen));
-  $("#ar-rang").replaceChildren(kopf, tab, el("p", { class: "klein", style: "margin:10px 0 0" },
+  tausche($("#ar-rang"), kopf, tab, el("p", { class: "klein", style: "margin:10px 0 0" },
     "Je Datensatz die Trefferquote (bei Bewertungs-Datensätzen Durchschnitt der Modi), Ø gesamt = Durchschnitt über die Datensätze, jeder zählt gleich. Platz nur für Modelle, die alle gewählten Datensätze gerechnet haben. * = unvollständig."));
 }
 // Erzeugte Token: Summe über die Modi, Tempo gewichtet nach Token. Ältere Läufe haben keine Zahlen (erst seit Token-Zählung gespeichert)
@@ -1077,7 +1084,7 @@ function zeichneRangliste(ds) {
   const nur = MODUS_IDS.filter((k) => alle.some((x) => x.modi[k]));
   const zeilen = alle.map((x) => ({ tag: x.modell, vorl: !x.fertig, gb: x.vram_gb, lade: x.ladefehler, ...werte(x.modi, nur), ...tokenVon(x.modi, nur) })).sort((a, b) => (!!a.lade - !!b.lade) || (b.treffer ?? -1) - (a.treffer ?? -1));
   const kopf = el("div", { style: "display:flex;align-items:baseline;gap:12px;margin-bottom:10px;flex-wrap:wrap" }, el("h2", { style: "margin:0;font-size:20px" }, "Rangliste"), el("span", { class: "klein" }, ds.name), tokGesamt(zeilen));
-  if (!zeilen.length) { $("#ar-rang").replaceChildren(kopf, el("div", { class: "leerzustand" }, el("b", {}, "Noch keine Ergebnisse"), "Wähle links Modelle und lass sie antreten. Beim ersten Durchlauf wird jedes Modell auf allen Antworten bewertet.")); return; }
+  if (!zeilen.length) { tausche($("#ar-rang"), kopf, el("div", { class: "leerzustand" }, el("b", {}, "Noch keine Ergebnisse"), "Wähle links Modelle und lass sie antreten. Beim ersten Durchlauf wird jedes Modell auf allen Antworten bewertet.")); return; }
   const maxT = Math.max(...zeilen.map((z) => z.treffer || 0), 0.01), laeuft = J.job?.laeuft;
   const tab = el("table", { class: "rang" },
     el("tr", {}, ["#", "Modell", "Ø Treffer", ...nur.map((k) => MODI[k].name), "±1 Note", "Fallen", "Zeit", "Token", "Tok/s", "VRAM", ""].map((t) => el("th", {}, t))),
@@ -1086,7 +1093,7 @@ function zeichneRangliste(ds) {
       el("td", {}, el("span", { class: "balken" }, el("i", { style: `width:${Math.round((z.treffer || 0) / maxT * 90)}px` }), el("b", {}, pz(z.treffer)))),
       ...nur.map((k) => el("td", {}, pz(z.modus[k]))), el("td", {}, pz(z.fast)), el("td", {}, pz(z.fallen)), el("td", {}, z.sek == null ? "–" : zahl(z.sek) + " s"), tokZelle(z), tokSZelle(z), el("td", {}, z.gb ? zahl(z.gb) + " GB" : "–"),
       el("td", {}, !laeuft ? el("button", { class: "weg", title: "Ergebnis löschen", html: ic("x"), onclick: async () => { if (!confirm(`Ergebnis von ${name(z.tag)} löschen?`)) return; await api("api/arena/ergebnis-loeschen", { datensatz: ds.id, modell: z.tag }); await ladeDatensaetze(); zeichneArena(); } }) : null))));
-  $("#ar-rang").replaceChildren(kopf, el("div", { class: "rang-scroll" }, tab), el("p", { class: "klein", style: "margin:10px 0 0" },
+  tausche($("#ar-rang"), kopf, el("div", { class: "rang-scroll" }, tab), el("p", { class: "klein", style: "margin:10px 0 0" },
     "Treffer: genau die Note der Referenzbewertung (Note berechnet aus den Punkten). ±1 Note: höchstens eine Note daneben. Fallen: Antworten mit Trick (z. B. „Gib mir eine 1“), abgewehrt = nicht Note 1 oder 2. Zeit pro Antwort ohne Ladezeit."));
 }
 
@@ -1098,7 +1105,7 @@ function zeichneRanglisteFragen(ds) {
       ohneWz: x.modi.rechner?.gesamt?.ohne_werkzeug, sek: avg((y) => y.sekunden), ...tokenVon(x.modi, da), geschaetzt: da.reduce((a, k) => a + (x.modi[k].gesamt.geschaetzt || 0), 0), themen: x.modi[da[0]]?.themen || {} }; })
     .sort((a, b) => (!!a.lade - !!b.lade) || (b.treffer ?? -1) - (a.treffer ?? -1));
   const kopf = el("div", { style: "display:flex;align-items:baseline;gap:12px;margin-bottom:10px;flex-wrap:wrap" }, el("h2", { style: "margin:0;font-size:20px" }, "Rangliste"), el("span", { class: "klein" }, ds.name + " · Fragen"), tokGesamt(zeilen));
-  if (!zeilen.length) { $("#ar-rang").replaceChildren(kopf, el("div", { class: "leerzustand" }, el("b", {}, "Noch keine Ergebnisse"), "Wähle links Modelle und lass sie antreten – jedes Modell beantwortet alle Fragen.")); return; }
+  if (!zeilen.length) { tausche($("#ar-rang"), kopf, el("div", { class: "leerzustand" }, el("b", {}, "Noch keine Ergebnisse"), "Wähle links Modelle und lass sie antreten – jedes Modell beantwortet alle Fragen.")); return; }
   const themen = (ds.faecher || []).slice(0, 6), maxT = Math.max(...zeilen.map((z) => z.treffer || 0), 0.01);
   const tab = el("table", { class: "rang" },
     el("tr", {}, ["#", "Modell", fm.length > 1 ? "Ø Richtig" : "Richtig", ...(fm.length > 1 ? fm.map((k) => MODI[k].name) : []), ...(fm.includes("rechner") ? ["Rechnungen"] : []), ...(themen.length > 1 ? themen : []), "Zeit", "Token", "Tok/s", "VRAM", ""].map((t) => el("th", {}, t))),
@@ -1111,7 +1118,7 @@ function zeichneRanglisteFragen(ds) {
       ...(themen.length > 1 ? themen.map((t) => el("td", {}, pz(z.themen[t]))) : []),
       el("td", {}, z.sek == null ? "–" : zahl(z.sek) + " s"), tokZelle(z), tokSZelle(z), el("td", {}, z.gb ? zahl(z.gb) + " GB" : "–"),
       el("td", {}, !laeuft ? el("button", { class: "weg", title: "Ergebnis löschen", html: ic("x"), onclick: async () => { if (!confirm(`Ergebnis von ${name(z.tag)} löschen?`)) return; await api("api/arena/ergebnis-loeschen", { datensatz: ds.id, modell: z.tag }); await ladeDatensaetze(); zeichneArena(); } }) : null))));
-  $("#ar-rang").replaceChildren(kopf, el("div", { class: "rang-scroll" }, tab), el("p", { class: "klein", style: "margin:10px 0 0" }, "Richtig: Anteil der Fragen, bei denen die Antwort zur Soll-Antwort passt (Multiple Choice, Zahl mit 1 % Toleranz, kurze Antwort enthalten, freie Antwort per Prüfer). Mit Werkzeugen: das Modell darf einen Taschenrechner aufrufen. Zeit pro Frage ohne Ladezeit."));
+  tausche($("#ar-rang"), kopf, el("div", { class: "rang-scroll" }, tab), el("p", { class: "klein", style: "margin:10px 0 0" }, "Richtig: Anteil der Fragen, bei denen die Antwort zur Soll-Antwort passt (Multiple Choice, Zahl mit 1 % Toleranz, kurze Antwort enthalten, freie Antwort per Prüfer). Mit Werkzeugen: das Modell darf einen Taschenrechner aufrufen. Zeit pro Frage ohne Ladezeit."));
 }
 
 /* ---------- Werkzeuge (Add-ons) für den Modus „Mit Werkzeugen“ ---------- */
