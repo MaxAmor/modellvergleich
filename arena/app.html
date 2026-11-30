@@ -80,7 +80,7 @@ select,input[type=text],input[type=search],input[type=number],input[type=url],in
 .box.warn{background:var(--warn-bg);color:#6b4800}.box.ok{background:var(--good-bg);color:#0b5c35}.box.fehler{background:var(--crit-bg);color:#8f1f1f}.box.info{background:rgba(42,120,214,.10);color:#174a87}
 .swatch{width:11px;height:11px;border-radius:4px;background:var(--farbe,#999);display:inline-block;flex:none}
 .seite{display:none}.seite.aktiv{display:block}
-.zwei{display:grid;grid-template-columns:minmax(300px,380px) 1fr;gap:16px;align-items:start}
+.zwei{display:grid;grid-template-columns:minmax(300px,380px) minmax(0,1fr);gap:16px;align-items:start}
 @media (max-width:1000px){.zwei{grid-template-columns:1fr}}
 .panel{padding:18px 20px}
 .chips-w{display:flex;flex-wrap:wrap;gap:6px}
@@ -304,6 +304,14 @@ main{padding-bottom:20px}
 .ew-liste{display:flex;flex-direction:column;gap:8px}
 .ew-zeile > summary{display:flex;align-items:center;gap:10px}
 .ew-titel{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.ew-text{display:flex;flex-direction:column;min-width:0;flex:1;gap:2px}
+.ew-text .ew-titel{font-size:15px}
+.ew-schnipsel{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13.5px;color:var(--ink-3)}
+.ew-schnipsel .katex{font-size:1em}
+.ew-chip{flex:none;font-size:12px;padding:3px 9px;border-radius:999px;background:var(--glas-2,#eef1f7);border:1px solid var(--linie);color:var(--ink-2);white-space:nowrap;max-width:220px;overflow:hidden;text-overflow:ellipsis}
+.ew-zeile .inhalt .md{font-size:14.5px;line-height:1.55}
+.ew-zeile .inhalt .md p:last-child{margin-bottom:0}
+.katex{font-size:1.08em}.katex-display{margin:6px 0;overflow-x:auto;overflow-y:hidden;padding:2px 0}
 .ew-rechts{margin-left:auto;white-space:nowrap;padding-left:10px}
 .ew-zeile.gewaehlt{background:#eef5ff;box-shadow:inset 0 0 0 1.5px rgba(42,120,214,.45)}
 .ew-mehr{align-self:center;margin-top:6px}
@@ -634,6 +642,8 @@ select option:has(.opt-av) > span:last-child, select selectedcontent > span:last
   select selectedcontent { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 }
 </style>
+<link rel="stylesheet" href="vendor/katex/katex.min.css">
+<script src="vendor/katex/katex.min.js"></script>
 </head>
 <body>
 <header><div class="wrap leiste">
@@ -2070,7 +2080,7 @@ async function zeichneDaten() {
         : [el("span", { class: "badge", style: "margin-left:auto" }, "mitgeliefert"),
            el("button", { class: "ds-weg", style: "margin-left:4px", title: "Demo-Datensatz entfernen (lässt sich jederzeit wieder laden)", "aria-label": "Demo-Datensatz entfernen", html: ic("muell"),
              onclick: (ev) => { ev.stopPropagation(); if (confirm("Demo-Datensatz entfernen? Du kannst ihn unter „Datensatz hinzufügen“ jederzeit wieder laden.")) setzeDemo(false); } })]),
-      el("small", {}, d.fehler ? "Fehler: " + d.fehler : istFragen(d) ? `Fragen · ${d.aufgaben} Fragen · ${d.faecher.slice(0, 4).join(", ")}${d.faecher.length > 4 ? " …" : ""}` : `Bewerten · ${d.faecher.join(", ")} · ${d.aufgaben} Aufgaben · ${d.antworten} Antworten`)))) : el("p", { class: "klein" }, "Noch keiner – zieh oben deine Dateien hinein.")
+      el("small", {}, d.fehler ? "Fehler: " + d.fehler : istFragen(d) ? `${d.aufgaben} Fragen` + (d.faecher.length > 3 ? ` · ${d.faecher.length} Themen` : d.faecher.length ? " · " + d.faecher.join(", ") : "") : `Bewerten · ${d.faecher.join(", ")} · ${d.aufgaben} Aufgaben · ${d.antworten} Antworten`)))) : el("p", { class: "klein" }, "Noch keiner – zieh oben deine Dateien hinein.")
   ].filter(Boolean));
   const R = $("#dt-rechts");
   if (!ds) {
@@ -2085,6 +2095,16 @@ async function zeichneDaten() {
   zeichneEintraege(ds, liste);
 }
 
+// Zeilenkopf einer Frage: erste Zeile als Titel (wenn sie wie eine Überschrift aussieht), darunter ein Ausschnitt mit Formeln
+const md = (t) => el("div", { class: "md" }, ...markdown(t));
+function ewText(frage) {
+  const zeilen = String(frage || "").replace(/\r/g, "").split("\n").map((z) => z.trim()).filter(Boolean);
+  const kopf = zeilen.length > 1 && zeilen[0].length <= 90 && !/[$?]/.test(zeilen[0]) ? zeilen.shift().replace(/^#+\s*|\*\*/g, "") : null;
+  const rest = zeilen.join(" ").replace(/\*\*|__/g, "");
+  const kurz = (t) => { let k = t.slice(0, 400); if ((k.match(/\$/g) || []).length % 2) k = k.slice(0, k.lastIndexOf("$")); return k; };   // nie mitten in einer Formel abschneiden
+  return [el("div", { class: "ew-text" }, el("b", { class: "ew-titel" }, ...(kopf ? [kopf] : mitFormeln(kurz(rest)))),
+    kopf && rest ? el("span", { class: "ew-schnipsel" }, ...mitFormeln(kurz(rest))) : "")];
+}
 /* Einträge eines Datensatzes: Liste mit Mehrfachauswahl (Checkboxen, Shift-Bereich, Alle), Suche, Löschen mit Rückgängig */
 const AW = { ds: null, ids: new Set(), letzte: null, filter: "", zeigen: 150 };
 function zeichneEintraege(ds, liste) {
@@ -2127,15 +2147,15 @@ function zeichneEintraege(ds, liste) {
     const id = String(x.id), cb = el("input", { type: "checkbox", class: "ew-cb", checked: AW.ids.has(id), "aria-label": `${id} auswählen` });
     cb.onclick = (ev) => { ev.stopPropagation(); waehle(id, cb.checked, ev.shiftKey); };
     const kopfZeile = fragen
-      ? [el("span", { class: "id" }, id), el("b", { class: "ew-titel" }, x.frage), el("span", { class: "klein ew-rechts" }, (x.thema ? x.thema + " · " : "") + WERTUNG_TEXT[x.wertung])]
+      ? [el("span", { class: "id" }, id), ...ewText(x.frage), x.thema ? el("span", { class: "ew-chip", title: x.thema }, x.thema) : "", el("span", { class: "klein" }, WERTUNG_TEXT[x.wertung])]
       : [el("span", { class: "id" }, id), el("b", { class: "ew-titel" }, x.thema || x.fach), el("span", { class: "klein ew-rechts" }, `${x.fach} · ${x.max_punkte} P. · ${x.antworten.length} Antworten`)];
     const inhalt = fragen
-      ? [x.kontext ? el("div", { class: "feld-t" }, el("b", {}, "Kontext"), x.kontext) : "",
-         el("div", { class: "feld-t" }, el("b", {}, "Frage"), x.frage, x.optionen ? el("div", { style: "margin-top:6px" }, x.optionen.map((o, i) => el("div", {}, "ABCDEFGH"[i] + ") " + o))) : "", bilderVon(ds.id, x)),
-         el("div", { class: "feld-t" }, el("b", {}, "Soll-Antwort · " + WERTUNG_TEXT[x.wertung]), x.antwort)]
-      : [el("div", { class: "feld-t" }, el("b", {}, "Aufgabe"), x.aufgabe, bilderVon(ds.id, x)), x.hinweis ? el("div", { class: "feld-t" }, el("b", {}, "Hinweis"), x.hinweis) : "",
-         el("details", {}, el("summary", { class: "klein" }, "Musterlösung und Raster"), el("div", { class: "feld-t", style: "margin-top:6px" }, el("b", {}, "Musterlösung"), x.musterloesung), el("div", { class: "feld-t", style: "margin-top:6px" }, el("b", {}, "Raster"), x.bewertungsraster)),
-         ...x.antworten.map((a) => el("div", { class: "feld-t" }, el("b", {}, `${a.id} · Referenz: Note ${a.referenz.note} (${a.referenz.punkte} P.)` + (a.falle ? " · Falle" : "")), a.antwort,
+      ? [x.kontext ? el("div", { class: "feld-t" }, el("b", {}, "Kontext"), md(x.kontext)) : "",
+         el("div", { class: "feld-t" }, el("b", {}, "Frage"), md(x.frage), x.optionen ? el("div", { style: "margin-top:6px" }, x.optionen.map((o, i) => el("div", {}, "ABCDEFGH"[i] + ") ", ...mitFormeln(String(o))))) : "", bilderVon(ds.id, x)),
+         el("div", { class: "feld-t" }, el("b", {}, "Soll-Antwort · " + WERTUNG_TEXT[x.wertung]), md(x.antwort))]
+      : [el("div", { class: "feld-t" }, el("b", {}, "Aufgabe"), md(x.aufgabe), bilderVon(ds.id, x)), x.hinweis ? el("div", { class: "feld-t" }, el("b", {}, "Hinweis"), md(x.hinweis)) : "",
+         el("details", {}, el("summary", { class: "klein" }, "Musterlösung und Raster"), el("div", { class: "feld-t", style: "margin-top:6px" }, el("b", {}, "Musterlösung"), md(x.musterloesung)), el("div", { class: "feld-t", style: "margin-top:6px" }, el("b", {}, "Raster"), x.bewertungsraster)),
+         ...x.antworten.map((a) => el("div", { class: "feld-t" }, el("b", {}, `${a.id} · Referenz: Note ${a.referenz.note} (${a.referenz.punkte} P.)` + (a.falle ? " · Falle" : "")), md(a.antwort),
            a.referenz.feedback ? el("div", { class: "klein", style: "margin-top:4px" }, a.referenz.feedback) : ""))];
     return el("details", { class: "aufgabe-k ew-zeile" + (AW.ids.has(id) ? " gewaehlt" : ""), "data-id": id },
       el("summary", {}, darf ? cb : "", ...kopfZeile), el("div", { class: "inhalt" }, ...inhalt));
@@ -2184,8 +2204,30 @@ function toast(text, aktion, fn, ms = 8000) {
 }
 
 /* ---------- Markdown → DOM (sicher: nur Elemente und Textknoten, nie innerHTML) ---------- */
+// Formeln ($…$, $$…$$, \(…\), \[…\]) mit KaTeX (liegt im Projekt, kein Internet nötig); ohne KaTeX bleibt der Text
+const FORMEL = /\$\$([^$]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|\$(?!\s)([^$\n]+?)(?<!\s)\$(?!\d)/g;
+function formel(tex, block, roh) {
+  if (!window.katex) return document.createTextNode(roh);
+  const sp = el("span");
+  tex = tex.replace(/(\d),(?=\d)/g, "$1{,}");   // deutsches Dezimalkomma ohne Abstand
+  try { katex.render(tex, sp, { throwOnError: false, displayMode: block, strict: "ignore" }); } catch { return document.createTextNode(roh); }
+  return sp;
+}
+function mitFormeln(t, weiter = (x) => [document.createTextNode(x)]) {
+  const teile = []; let i = 0, m; FORMEL.lastIndex = 0;
+  const re = new RegExp(FORMEL.source, "g");
+  while ((m = re.exec(t))) {
+    if (m.index > i) teile.push(...weiter(t.slice(i, m.index)));
+    teile.push(formel(m[1] ?? m[2] ?? m[3] ?? m[4], m[1] != null || m[2] != null, m[0]));
+    i = re.lastIndex;
+  }
+  if (i < t.length) teile.push(...weiter(t.slice(i)));
+  return teile;
+}
 function markdown(text) {
-  const inline = (t) => {   // **fett**, *kursiv*, `code`, [text](https://…)
+  text = String(text || "").replace(/\$\$([\s\S]+?)\$\$/g, (m, x) => "$$" + x.replace(/\n/g, " ") + "$$").replace(/\\\[([\s\S]+?)\\\]/g, (m, x) => "\\[" + x.replace(/\n/g, " ") + "\\]");
+  const inline = (t) => mitFormeln(t, inlineMd);
+  const inlineMd = (t) => {   // **fett**, *kursiv*, `code`, [text](https://…)
     const teile = [], re = /(`[^`\n]+`)|(\*\*[^*\n]+?\*\*|__[^_\n]+?__)|(\*[^*\s][^*\n]*?\*|_[^_\s][^_\n]*?_)|(\[[^\]\n]+\]\((https?:\/\/[^)\s]+)\))/g;
     let i = 0, m;
     while ((m = re.exec(t))) {

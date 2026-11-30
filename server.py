@@ -586,6 +586,20 @@ class Handler(BaseHTTPRequestHandler):
             if basis in ziel.parents and ziel.is_file() and ziel.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp", ".gif"):
                 return self._datei(ziel, {".png": "image/png", ".webp": "image/webp", ".gif": "image/gif"}.get(ziel.suffix.lower(), "image/jpeg"))
             return self._json(404, {"fehler": "Bild nicht gefunden"})
+        if pfad.startswith("/vendor/katex/"):   # Formelsatz (KaTeX, liegt im Projekt)
+            name = pfad[len("/vendor/katex/"):]
+            typ = {"katex.min.js": "text/javascript; charset=utf-8", "katex.min.css": "text/css; charset=utf-8"}.get(name) or \
+                ("font/woff2" if re.fullmatch(r"fonts/KaTeX_[A-Za-z0-9_-]+\.woff2", name) else None)
+            if typ and (HIER / "arena" / "vendor" / "katex" / name).is_file():
+                body = (HIER / "arena" / "vendor" / "katex" / name).read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", typ)
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "max-age=2592000")
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            return self._json(404, {"fehler": "nicht gefunden"})
         if pfad in ("/vorlage/allgemein/beispiel.csv", "/vorlage/allgemein/beispiel.jsonl"):
             body = (HIER / "vorlagen" / pfad.rsplit("/", 1)[1]).read_bytes()
             self.send_response(200)
