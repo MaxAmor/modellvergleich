@@ -539,10 +539,17 @@ select option:has(.opt-av) > span:last-child, select selectedcontent > span:last
 .mw-abschnitt b{font-size:15px}
 .mw-abschnitt > span{font-size:12px;font-weight:700;background:rgba(20,30,60,.08);border-radius:999px;padding:1px 8px;color:var(--ink-2)}
 .mw-abschnitt .cl-link{margin-left:auto}
-.mw-raster{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px}
-.mw-karte{display:flex;flex-direction:column;gap:8px;padding:14px;border-radius:16px;background:#fff;border:1px solid var(--linie);box-shadow:0 1px 3px rgba(30,40,80,.05);transition:box-shadow .12s,transform .12s}
-.mw-karte:hover{box-shadow:0 6px 18px rgba(30,40,80,.10);transform:translateY(-1px)}
-.mw-karte.da{opacity:.75}
+.mw-raster{display:flex;flex-direction:column;gap:8px}
+.mw-karte{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,260px) 150px;grid-template-areas:"kopf meta fuss" "text meta fuss";column-gap:18px;row-gap:2px;align-items:center;padding:12px 14px;border-radius:16px;background:#fff;border:1px solid var(--linie);box-shadow:0 1px 3px rgba(30,40,80,.05);transition:box-shadow .12s}
+.mw-karte:hover{box-shadow:0 6px 18px rgba(30,40,80,.10)}
+.mw-karte > .mw-kopf{grid-area:kopf}.mw-karte > .mw-meta{grid-area:meta;justify-content:flex-end}.mw-karte > p{grid-area:text;padding-left:46px}.mw-karte > .mw-fuss{grid-area:fuss;margin-top:0}
+@media (max-width:700px){.mw-karte{grid-template-columns:1fr;grid-template-areas:"kopf" "meta" "text" "fuss";row-gap:8px}.mw-karte > .mw-meta{justify-content:flex-start}.mw-karte > p{padding-left:0}}
+.mw-sortierung{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.mw-sortierung span{font-size:12.5px;color:var(--ink-3);margin-right:2px}
+.mw-sortierung button{border:1px solid var(--linie);background:#fff;border-radius:999px;padding:5px 12px;font-size:13px;font-weight:600;color:var(--ink-2);cursor:pointer}
+.mw-sortierung button:hover{border-color:var(--ink-3)}
+.mw-sortierung button.an{background:var(--ink);border-color:var(--ink);color:#fff}
+
 .mw-kopf{display:flex;align-items:center;gap:10px}
 .mw-av{width:36px;height:36px;border-radius:11px;display:grid;place-items:center;font-size:13px;font-weight:800;color:#fff;background:var(--farbe);flex:none}
 .mw-name{display:flex;flex-direction:column;min-width:0;flex:1}
@@ -553,11 +560,12 @@ select option:has(.opt-av) > span:last-child, select selectedcontent > span:last
 .mw-meta span{font-size:11.5px;padding:2px 8px;border-radius:999px;background:rgba(20,30,60,.06);color:var(--ink-2)}
 .mw-meta .mw-datum.neu{background:rgba(42,120,214,.12);color:#1d5fae}.mw-meta .mw-datum.alt{opacity:.6}
 .mw-meta .mw-ampel.ok{background:var(--good-bg);color:#0b7a44}.mw-meta .mw-ampel.warn{background:var(--warn-bg);color:#7a5200}
-.mw-karte p{margin:0;font-size:13px;color:var(--ink-2);flex:1}
+.mw-karte p{margin:0;font-size:13px;color:var(--ink-2)}
 .mw-fuss{margin-top:auto}
 .mw-los{width:100%;border:1.5px solid var(--ink);background:#fff;color:var(--ink);border-radius:11px;padding:8px;font-weight:700;font-size:14px;cursor:pointer}
 .mw-los:hover{background:var(--ink);color:#fff}
 .mw-da{display:block;text-align:center;font-size:13.5px;font-weight:700;color:#0b7a44;padding:8px}
+.mw-karte.da > .mw-kopf, .mw-karte.da > .mw-meta, .mw-karte.da > p{opacity:.7}
 .mw-prozent small{font-size:12.5px;color:var(--ink-2)}
 .wchip.neu{border:1.5px dashed rgba(20,30,60,.25);background:transparent;color:var(--ink-2);font:inherit;font-size:14px}
 .wchip.neu:hover{border-color:var(--c1);color:var(--c1);background:rgba(42,120,214,.06)}
@@ -1163,7 +1171,8 @@ async function zeichneModelleTab() {
 /* ---------- Modelle verwalten (Fenster) ---------- */
 const BASIS_INFO = [["qwen3.5:2b", "Alibaba", "Kleinstes Basismodell, liest Bilder.", 4], ["gemma4:e4b", "Google", "Stark bei wenig Speicher, liest Bilder.", 6],
   ["qwen3.5:9b", "Alibaba", "Mittelklasse, liest Bilder.", 8], ["qwen3:14b", "Alibaba", "Größtes Basismodell, nur Text.", 12]];
-const MW = { vorschlaege: null, suche: "", treffer: null };
+const MW = { vorschlaege: null, suche: "", treffer: null, sort: "beliebt" };
+const MW_SORT = [["beliebt", "Beliebt", "Beliebteste Modelle"], ["trend", "Im Trend", "Gerade im Trend auf Hugging Face"], ["neu", "Neueste", "Neueste Modelle"]];
 const modellAv = (tag, klasse = "") => el("span", { class: "mw-av " + klasse, style: `--farbe:${farbe(tag)}` }, name(tag).replace(/[^A-Za-z0-9]/g, "").slice(0, 2).toUpperCase());
 const avatar = (text, farbeA) => el("span", { class: "mw-av", style: `--farbe:${farbeA}` }, (text || "?").replace(/[^A-Za-zÄÖÜ]/g, "").slice(0, 2).toUpperCase() || "KI");
 function modellFenster() {
@@ -1206,8 +1215,11 @@ function modellFenster() {
 
   function zeige_() {
     const teile = [];
+    if (S.einst.modelle_verwalten) teile.push(el("div", { class: "mw-sortierung" }, el("span", {}, "Entdecken:"),
+      MW_SORT.map(([k, t]) => el("button", { class: MW.treffer && MW.sort === k ? "an" : "", onclick: () => { MW.sort = k; suche(true); } }, t))));
     if (MW.treffer) {
-      teile.push(el("div", { class: "mw-abschnitt" }, el("b", {}, `Suchergebnisse für „${MW.suche}“`), el("button", { class: "cl-link", onclick: () => { MW.treffer = null; MW.suche = ""; q.value = ""; zeige_(); } }, "Zurück zu den Empfehlungen")),
+      const titel = MW.suche ? `Suchergebnisse für „${MW.suche}“` : MW_SORT.find(([k]) => k === MW.sort)[2];
+      teile.push(el("div", { class: "mw-abschnitt" }, el("b", {}, titel), el("button", { class: "cl-link", onclick: () => { MW.treffer = null; MW.suche = ""; q.value = ""; zeige_(); } }, "Zurück zu den Empfehlungen")),
         MW.treffer.length ? el("div", { class: "mw-raster" }, MW.treffer.map(karte)) : el("p", { class: "klein" }, "Keine passenden Modelle gefunden."));
     } else {
       const basis = BASIS_INFO.filter(([t]) => !inst().has(t)).map(([t, h, w, gb]) => ({ basis: true, id: t, titel: name(t), hersteller: h, warum: w, farbe: farbe(t),
@@ -1219,10 +1231,10 @@ function modellFenster() {
     inhalt.replaceChildren(...teile);
   }
   const q = el("input", { type: "text", value: MW.suche, placeholder: "Hugging Face durchsuchen – z. B. llama, mistral, phi" });
-  const suche = async () => {
-    MW.suche = q.value.trim(); if (!MW.suche) { MW.treffer = null; zeige_(); return; }
+  const suche = async (stoebern = false) => {
+    MW.suche = q.value.trim(); if (!MW.suche && !stoebern) { MW.treffer = null; zeige_(); return; }
     inhalt.replaceChildren(lade("suche auf Hugging Face …"));
-    try { const j = await api("api/hf/suche?q=" + encodeURIComponent(MW.suche));
+    try { const j = await api("api/hf/suche?q=" + encodeURIComponent(MW.suche) + "&sort=" + MW.sort);
       MW.treffer = j.treffer.map((t) => { const [h, n] = t.id.split("/"); return { id: t.id, titel: n.replace(/-GGUF$/i, "").replace(/[-_]/g, " "), hersteller: h,
         meta: [t.parameter && t.parameter, t.q4_gb && zahl(t.q4_gb) + " GB", t.vision && "liest Bilder", datumChip(t.datum)].filter(Boolean), passt: !t.knapp }; });
     } catch (e) { MW.treffer = []; }
@@ -1238,7 +1250,7 @@ function modellFenster() {
       el("div", {}, el("h2", {}, "Modelle"), el("small", {}, vram ? `Deine Karte: ${zahl(vram, 0)} GB – empfohlen wird, was hineinpasst.` : "Ohne Grafikkarte laufen nur kleine Modelle flüssig.")),
       el("button", { class: "zu", title: "Schließen (Esc)", html: ic("x"), onclick: () => f.close() })),
     el("div", { class: "f-inhalt" },
-      S.einst.modelle_verwalten ? el("label", { class: "mw-suche" }, el("span", {}, "🤗"), q, el("button", { class: "knopf primaer klein", onclick: suche }, "Suchen"))
+      S.einst.modelle_verwalten ? el("label", { class: "mw-suche" }, el("span", {}, "🤗"), q, el("button", { class: "knopf primaer klein", onclick: () => suche() }, "Suchen"))
         : el("div", { class: "box warn" }, "Modelle verwalten ist ausgeschaltet (Einstellungen → Sicherheit)."), inhalt));
   zeige_();
   if (!f.open) f.showModal();

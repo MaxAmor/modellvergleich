@@ -251,17 +251,25 @@ def parameter_aus_name(n):
     return (m.group(1) + " Mrd." + (f" (aktiv {m.group(2)})" if m.lastindex and m.lastindex > 1 and m.group(2) else "")) if m else None
 
 
+# Hilfsdateien für spekulatives Decoding (Draft-/MTP-Köpfe), keine eigenständigen Modelle
+HILFSDATEI = re.compile(r"(^|[-_/])(mtp|dflash|draft|eagle\d?|medusa)[-_.]", re.I)
+
+
 def hf_repo(repo):
     info = hf_json(f"https://huggingface.co/api/models/{repo}?blobs=true")
+    m = re.match(r"([\d.]+)", parameter_aus_name(repo) or "")
+    mrd = float(m.group(1)) if m else None
     dateien = []
     for sb in info.get("siblings", []):
         n = sb["rfilename"]
-        if not n.endswith(".gguf") or "mmproj" in n.lower() or "-of-" in n or "/" in n:
+        if not n.endswith(".gguf") or "mmproj" in n.lower() or "-of-" in n or "/" in n or HILFSDATEI.search(n):
             continue
         m = re.search(r"((?:UD-)?I?Q\d[\w]*?|F16|BF16|F32)(?=\.gguf$)", n, re.I)
         quant = m.group(1) if m else None
         gb = round(sb.get("size", 0) / 1e9, 2)
         if not quant or SCHWACH.match(quant):
+            continue
+        if mrd and gb < mrd * 0.2:   # kleiner als jede brauchbare Quantisierung: Hilfs- oder Teildatei
             continue
         dateien.append({"datei": n, "quant": quant, "gb": gb, "passt": gb <= max_gb(), "knapp": passt_gb() < gb <= max_gb()})
     dateien.sort(key=lambda d: d["gb"])
@@ -271,10 +279,21 @@ def hf_repo(repo):
             "downloads": info.get("downloads", 0), "parameter": parameter_aus_name(repo), "datum": (info.get("createdAt") or "")[:10] or None}
 
 
-def hf_suche(such):
+def hf_suche(such, sortierung="beliebt"):
+    """Sortierung: beliebt (Downloads), trend (Hugging Face Trending), neu (die neuesten unter den beliebten)."""
     from concurrent.futures import ThreadPoolExecutor
     from urllib.parse import quote
-    liste = hf_json(f"https://huggingface.co/api/models?search={quote(such)}&filter=gguf&sort=downloads&direction=-1&limit=40")
+    suche = f"search={quote(such)}&" if such else ""
+    url = f"https://huggingface.co/api/models?{suche}filter=gguf&direction=-1&sort="
+    if sortierung == "trend":
+        liste = hf_json(url + "trendingScore&limit=100")
+    elif sortierung == "neu":   # neu und gefragt: Trending + Downloads zusammen, dann nach Datum
+        liste = hf_json(url + "trendingScore&limit=80") + hf_json(url + "downloads&limit=60")
+        liste = list({m["id"]: m for m in liste}.values())
+    else:
+        liste = hf_json(url + "downloads&limit=40")
+    # nur Sprachmodelle (auch solche, die Bilder lesen) – keine Bild-, Audio- oder Embedding-Modelle
+    liste = [m for m in liste if m.get("pipeline_tag") in (None, "text-generation", "image-text-to-text", "text2text-generation")]
     gesperrt = [m["id"] for m in liste if GESPERRT.search(m["id"])]
     kandidaten = [m["id"] for m in liste if not GESPERRT.search(m["id"])]
     with ThreadPoolExecutor(8) as pool:
@@ -286,9 +305,12 @@ def hf_suche(such):
             continue
         treffer.append({"id": repo, "downloads": info["downloads"], "parameter": info["parameter"], "q4_gb": info["q4"]["gb"],
                         "vision": info["vision"], "lizenz": info["lizenz"], "knapp": info["q4"]["knapp"], "datum": info["datum"]})
-    # Über zwei Jahre alte Modelle ans Ende – neuere sind fast immer besser (Reihenfolge sonst nach Downloads)
-    grenze = time.strftime("%Y-%m-%d", time.gmtime(time.time() - 730 * 86400))
-    treffer.sort(key=lambda t: bool(t["datum"]) and t["datum"] < grenze)
+    if sortierung == "neu":
+        treffer.sort(key=lambda t: t["datum"] or "", reverse=True)
+    elif sortierung == "beliebt":
+        # Über zwei Jahre alte Modelle ans Ende – neuere sind fast immer besser (Reihenfolge sonst nach Downloads)
+        grenze = time.strftime("%Y-%m-%d", time.gmtime(time.time() - 730 * 86400))
+        treffer.sort(key=lambda t: bool(t["datum"]) and t["datum"] < grenze)
     return {"treffer": treffer[:18], "zu_gross": zu_gross, "gesperrt": len(gesperrt)}
 
 
@@ -519,7 +541,8 @@ class Handler(BaseHTTPRequestHandler):
                 if pfad == "/api/hf/vorschlaege":
                     return self._json(200, hf_vorschlaege())
                 if pfad == "/api/hf/suche":
-                    return self._json(200, hf_suche((q.get("q") or [""])[0][:80]))
+                    sortierung = (q.get("sort") or ["beliebt"])[0]
+                    return self._json(200, hf_suche((q.get("q") or [""])[0][:80], sortierung if sortierung in ("beliebt", "trend", "neu") else "beliebt"))
                 repo = (q.get("repo") or [""])[0]
                 if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo) or GESPERRT.search(repo):
                     return self._json(400, {"fehler": "ungültiges oder gesperrtes Repo"})
