@@ -211,6 +211,56 @@ def modell_info(modell):
     return info
 
 
+# Erscheinungsmonat der Ollama-Basismodelle (Familie vor dem Doppelpunkt); HF-Modelle nehmen das Repo-Datum.
+BASIS_DATUM = {"qwen3.5": "2026-03", "qwen3": "2025-04", "qwen2.5": "2024-09", "gemma4": "2026-04", "gemma3": "2025-03",
+               "gemma2": "2024-06", "llama3.2": "2024-09", "llama3.1": "2024-07", "llama3": "2024-04", "phi4-mini": "2025-02",
+               "phi4": "2024-12", "phi3": "2024-04", "mistral": "2024-05", "deepseek-r1": "2025-01", "granite4": "2025-10",
+               "ministral-3": "2025-12", "gpt-oss": "2025-08"}
+
+
+def basis_schluessel(tag):
+    """Grober Schlüssel für „dasselbe Modell": hf.co/org/Qwen3.5-4B-GGUF:Q4_K_M und qwen3.5:4b → qwen3.5-4b."""
+    if tag.startswith("hf.co/"):
+        n = tag.split("/")[-1].split(":")[0]
+    else:
+        n = tag.replace(":latest", "").replace(":", "-")
+    n = re.sub(r"[-_.](gguf|instruct|it|chat)(?=$|[-_.])", "", n.lower().replace("_", "-"), flags=re.I)
+    return re.sub(r"([a-z])-(\d)", r"\1\2", n)
+
+
+def generation(schluessel):
+    """(familie, version) aus z. B. qwen3.5-4b → ("qwen", 3.5); Größenangaben wie mistral7b zählen nicht als Version."""
+    m = re.match(r"([a-z]+)(\d+(?:\.\d+)?)(?![\d.]*[bm](?![a-z]))", schluessel)
+    return (m.group(1), float(m.group(2))) if m else (None, None)
+
+
+def modell_datum(tag):
+    if tag.startswith("hf.co/"):
+        repo = "/".join(tag.split(":")[0].split("/")[1:3])
+        info = _sicher(hf_repo, repo) if re.fullmatch(r"[\w.-]+/[\w.-]+", repo) else None
+        return info.get("datum") if info else None
+    familie = tag.split(":")[0]
+    return BASIS_DATUM.get(familie)
+
+
+def modell_hinweise(liste):
+    """Erscheinungsdatum, Doppelte und veraltete Generationen für die installierten Modelle."""
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(8) as pool:
+        daten = dict(zip(liste, pool.map(modell_datum, liste)))
+    schluessel = {t: basis_schluessel(t) for t in liste}
+    grenze = time.strftime("%Y-%m", time.gmtime(time.time() - 730 * 86400))
+    aus = {}
+    for t in liste:
+        fam, ver = generation(schluessel[t])
+        doppelt = [o for o in liste if o != t and schluessel[o] == schluessel[t]]
+        neuer = [o for o in liste if fam and generation(schluessel[o])[0] == fam and (generation(schluessel[o])[1] or 0) > ver]
+        d = daten.get(t)
+        aus[t] = {"datum": d, "alt": bool(d) and d[:7] < grenze, "doppelt": doppelt,
+                  "nachfolger": max(neuer, key=lambda o: generation(schluessel[o])[1]) if neuer else None}
+    return aus
+
+
 def urteil(p, m):
     return "richtig" if p == m else ("falsch" if p == 0 else "teilweise")
 
@@ -460,7 +510,8 @@ class Handler(BaseHTTPRequestHandler):
                     geladen[m.get("name")] = {"vram_gb": round(m.get("size_vram", 0) / 1024**3, 2), "gesamt_gb": round(m.get("size", 0) / 1024**3, 2)}
             except Exception:
                 pass
-            return self._json(200, {"modelle": [{**modell_info(m), "geladen": geladen.get(m)} for m in installiert]})
+            hinweise = modell_hinweise(installiert)
+            return self._json(200, {"modelle": [{**modell_info(m), "geladen": geladen.get(m), **hinweise.get(m, {})} for m in installiert]})
         if pfad == "/api/import/kaggle/vorlagen":
             from arena import importe as im
             return self._json(200, {"vorlagen": im.VORLAGEN_KAGGLE})

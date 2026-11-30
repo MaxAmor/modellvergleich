@@ -513,6 +513,7 @@ select option:has(.opt-av) > span:last-child, select selectedcontent > span:last
 .md-zeile:not(.md-titel):hover{box-shadow:0 6px 18px rgba(30,40,80,.09)}
 .md-titel{background:transparent;border:0;padding:0 16px 2px;font-size:11.5px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;color:var(--ink-3)}
 .md-modell{display:flex;align-items:center;gap:12px;min-width:0}
+.md-hinweise{margin-top:4px}.md-hinweise .md-warn{background:var(--warn-bg);color:#7a5200}
 .md-aktiv{display:inline-flex;align-items:center;gap:5px;color:#0b7a44 !important;font-weight:600}
 .md-aktiv i{width:7px;height:7px;border-radius:50%;background:var(--good);box-shadow:0 0 0 3px var(--good-bg)}
 .md-zahl{display:flex;flex-direction:column;font-variant-numeric:tabular-nums}
@@ -1153,7 +1154,8 @@ async function zeichneModelleTab() {
     return el("div", { class: "md-zeile" },
       el("div", { class: "md-modell" }, modellAv(m.tag),
         el("div", { class: "mw-name" }, el("b", {}, name(m.tag)),
-          g ? el("small", { class: "md-aktiv" }, el("i"), "aktiv · " + (g.vram_gb ? `${zahl(g.vram_gb)} GB GPU` : `${zahl(g.gesamt_gb)} GB CPU`)) : el("small", {}, m.tag))),
+          g ? el("small", { class: "md-aktiv" }, el("i"), "aktiv · " + (g.vram_gb ? `${zahl(g.vram_gb)} GB GPU` : `${zahl(g.gesamt_gb)} GB CPU`)) : el("small", {}, m.tag),
+          modellHinweise(m))),
       el("div", { class: "md-zahl" }, el("b", {}, m.datei_gb ? zahl(m.datei_gb) + " GB" : "–"), el("small", {}, [m.parameter, m.quantisierung].filter(Boolean).join(" · "))),
       el("div", { class: "md-zahl" }, el("b", {}, m.kontext ? Math.round(m.kontext / 1024) + "k" : "–"), el("small", {}, "Token")),
       el("div", { class: "md-kann" }, FAEHIG.map(([k, icon, titel]) => el("span", { class: f.includes(k) ? "an" : "", title: (f.includes(k) ? "" : "nicht: ") + titel, html: ic(icon) }))),
@@ -1173,6 +1175,16 @@ const BASIS_INFO = [["qwen3.5:2b", "Alibaba", "Kleinstes Basismodell, liest Bild
   ["qwen3.5:9b", "Alibaba", "Mittelklasse, liest Bilder.", 8], ["qwen3:14b", "Alibaba", "Größtes Basismodell, nur Text.", 12]];
 const MW = { vorschlaege: null, suche: "", treffer: null, sort: "beliebt" };
 const MW_SORT = [["beliebt", "Beliebt", "Beliebteste Modelle"], ["trend", "Im Trend", "Gerade im Trend auf Hugging Face"], ["neu", "Neueste", "Neueste Modelle"]];
+// Erscheinungsdatum, veraltet, doppelt – damit man nicht aus Versehen alte oder gleiche Modelle gegeneinander testet
+const modellHinweise = (m) => {
+  const chips = [];
+  if (m.datum) { const [j, mo] = m.datum.split("-"); chips.push(el("span", { class: "mw-datum" + (m.alt ? " alt" : ""), title: "Erschienen bzw. auf Hugging Face seit " + m.datum },
+    (mo ? MONATE[+mo - 1] + " " : "") + j)); }
+  if (m.nachfolger) chips.push(el("span", { class: "md-warn", title: "Eine neuere Generation derselben Familie ist installiert – für aktuelle Vergleiche lieber die nehmen." }, "veraltet · " + name(m.nachfolger) + " ist neuer"));
+  else if (m.alt) chips.push(el("span", { class: "md-warn", title: "Über zwei Jahre alt – neuere Modelle sind meist deutlich besser." }, "über 2 Jahre alt"));
+  if (m.doppelt?.length) chips.push(el("span", { class: "md-warn", title: "Dasselbe Modell ist mehrfach installiert: " + m.doppelt.join(", ") }, "doppelt · auch als " + name(m.doppelt[0])));
+  return chips.length ? el("div", { class: "mw-meta md-hinweise" }, chips) : null;
+};
 const modellAv = (tag, klasse = "") => el("span", { class: "mw-av " + klasse, style: `--farbe:${farbe(tag)}` }, name(tag).replace(/[^A-Za-z0-9]/g, "").slice(0, 2).toUpperCase());
 const avatar = (text, farbeA) => el("span", { class: "mw-av", style: `--farbe:${farbeA}` }, (text || "?").replace(/[^A-Za-zÄÖÜ]/g, "").slice(0, 2).toUpperCase() || "KI");
 function modellFenster() {
