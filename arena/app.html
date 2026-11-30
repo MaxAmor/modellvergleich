@@ -328,6 +328,16 @@ main{padding-bottom:20px}
 .ma-alle button{border:0;background:none;font:inherit;font-size:12.5px;font-weight:600;color:var(--c1);padding:3px 7px;border-radius:7px;cursor:pointer}
 .ma-alle button:hover{background:rgba(42,120,214,.08)}
 .ma-liste{display:flex;flex-direction:column;gap:6px}
+.ma-liste.modelle{gap:4px;max-height:min(440px,52vh);overflow-y:auto;padding:3px;margin:-3px;scrollbar-width:thin}
+.ma-liste.modelle .ma-zeile{padding:6px 10px 6px 8px;gap:8px;border-radius:12px}
+.ma-liste.modelle .ma-av{width:26px;height:26px;border-radius:8px;font-size:10.5px}
+.ma-liste.modelle .ma-text b{font-size:13.5px}
+.ma-liste.modelle .ma-text small{display:flex;align-items:center;gap:4px;font-size:11.5px}
+.ma-icon{display:inline-grid;place-items:center;color:var(--c1);font-style:normal}.ma-icon svg{width:11px;height:11px}
+.ma-icon:first-of-type{margin-left:2px}
+.ma-warn{font-style:normal;font-size:10.5px;font-weight:700;padding:0 6px;border-radius:999px;background:var(--warn-bg);color:#7a5200;margin-left:2px}
+.ma-filter{width:100%;box-sizing:border-box;margin:0 0 6px;padding:7px 12px;border-radius:10px;border:1px solid var(--linie);background:rgba(255,255,255,.8);font:inherit;font-size:13.5px;outline:none}
+.ma-filter:focus{border-color:rgba(42,120,214,.5);box-shadow:0 0 0 3px rgba(42,120,214,.1)}
 .ma-zeile{display:flex;align-items:center;gap:10px;padding:9px 12px 9px 10px;border-radius:14px;background:rgba(255,255,255,.7);border:1px solid var(--linie);cursor:pointer;transition:background .12s,border-color .12s,box-shadow .12s}
 .ma-zeile:hover{background:#fff}
 .ma-zeile.an{background:#fff;border-color:rgba(42,120,214,.5);box-shadow:0 0 0 3px rgba(42,120,214,.10)}
@@ -829,7 +839,19 @@ function zeichneArena() {
       el("span", { class: "ma-zahl" }, `${AR.auswahl.size} von ${inst.length}`),
       job.laeuft ? "" : el("span", { class: "ma-alle" },
         el("button", { onclick: () => { inst.forEach((t) => AR.auswahl.add(t)); merke(); } }, "Alle"),
+        el("button", { title: "Alle außer veralteten und doppelten Modellen", onclick: () => {
+          AR.auswahl.clear(); const gesehen = new Set();
+          for (const t of inst) { const i = MINFO[t] || {};
+            if (i.nachfolger || i.alt || (i.doppelt || []).some((o) => gesehen.has(o))) continue;
+            gesehen.add(t); AR.auswahl.add(t); }
+          merke(); } }, "Aktuelle"),
         el("button", { onclick: () => { AR.auswahl.clear(); merke(); } }, "Keine"))));
+    if (inst.length > 6 && !job.laeuft) {
+      const filter = el("input", { type: "search", class: "ma-filter", placeholder: "Modelle filtern …", value: AR.filter || "" });
+      filter.oninput = () => { AR.filter = filter.value; for (const z of document.querySelectorAll("#ar-links .ma-liste.modelle .ma-zeile"))
+        z.hidden = !!AR.filter && !z.dataset.suche.includes(AR.filter.toLowerCase()); };
+      L.push(filter);
+    }
     const stand = (tag) => {
       if (job.laeuft && job.modell === tag) return { text: "läuft", fertig: false };
       if (job.laeuft && (job.modelle || []).includes(tag) && (job.modelle || []).indexOf(tag) > (job.nr || 1) - 1) return { text: "wartet", fertig: false };
@@ -842,15 +864,20 @@ function zeichneArena() {
       const gesamt = istFragen(ds) ? e.antworten : null;
       return gesamt && e.erledigt < gesamt ? { text: `${e.erledigt}/${gesamt}`, fertig: false } : { text: "fertig", fertig: true };
     };
-    L.push(el("div", { class: "ma-liste" }, inst.map((tag) => {
+    L.push(el("div", { class: "ma-liste modelle" }, inst.map((tag) => {
       const an = AR.auswahl.has(tag), info = MINFO[tag] || {}, st = stand(tag), f = info.faehigkeiten || [];
-      return el("label", { class: "ma-zeile" + (an ? " an" : "") + (job.laeuft ? " gesperrt" : "") },
+      const warn = info.nachfolger ? "veraltet" : info.doppelt?.length ? "doppelt" : info.alt ? "alt" : "";
+      const jahr = info.datum ? info.datum.slice(0, 4) : "";
+      const versteckt = !!(!job.laeuft && AR.filter) && !(name(tag) + " " + tag).toLowerCase().includes(AR.filter.toLowerCase());
+      return el("label", { class: "ma-zeile" + (an ? " an" : "") + (job.laeuft ? " gesperrt" : ""), hidden: versteckt, "data-suche": (name(tag) + " " + tag).toLowerCase(),
+        title: warn === "veraltet" ? `Veraltet – ${name(info.nachfolger)} ist neuer` : warn === "doppelt" ? `Doppelt – auch als ${name(info.doppelt[0])} installiert` : warn === "alt" ? "Über zwei Jahre alt" : tag },
         el("input", { type: "checkbox", checked: an, disabled: job.laeuft, onchange: (ev) => { ev.target.checked ? AR.auswahl.add(tag) : AR.auswahl.delete(tag); merke(); } }),
         el("span", { class: "ma-haken", html: ic("check") }),
         el("span", { class: "ma-av", style: `--farbe:${farbe(tag)}` }, name(tag).replace(/[^A-Za-z0-9]/g, "").slice(0, 2).toUpperCase()),
         el("span", { class: "ma-text" }, el("b", {}, name(tag)),
-          el("small", {}, [info.datei_gb && zahl(info.datei_gb) + " GB", info.parameter].filter(Boolean).join(" · ") || tag)),
-        f.length ? el("span", { class: "ma-kann" }, FAEHIG.filter(([k]) => f.includes(k)).map(([, icon, titel]) => el("span", { title: titel, html: ic(icon) }))) : "",
+          el("small", {}, [info.datei_gb && zahl(info.datei_gb) + " GB", info.parameter, jahr].filter(Boolean).join(" · ") || tag,
+            ...FAEHIG.filter(([k]) => f.includes(k)).map(([, icon, titel]) => el("i", { class: "ma-icon", title: titel, html: ic(icon) })),
+            warn ? el("em", { class: "ma-warn" }, warn) : "")),
         st ? el("span", { class: "ma-stand" + (st.fertig ? " fertig" : ""), title: st.fertig ? "In diesem Datensatz schon gerechnet – wird übersprungen" : "Teilweise gerechnet – es geht dort weiter" }, st.fertig ? "✓ fertig" : st.text) : "");
     }), job.laeuft ? "" : el("button", { class: "ma-neu", onclick: modellFenster }, el("span", {}, "+"), "Modell hinzufügen")));
   }
@@ -911,7 +938,9 @@ function zeichneArena() {
     if (AR.meldung) L.push(el("div", { class: "box fehler", style: "margin-top:8px" }, AR.meldung));
     if (job.fehler) L.push(el("div", { class: "box warn", style: "margin-top:8px" }, "Letzter Lauf abgebrochen: " + job.fehler));
   }
+  const scroll = document.querySelector("#ar-links .ma-liste.modelle")?.scrollTop || 0;
   $("#ar-links").replaceChildren(...L);
+  const liste = document.querySelector("#ar-links .ma-liste.modelle"); if (liste) liste.scrollTop = scroll;
   if (mehrere) zeichneRanglisteMehrere(gewDs); else zeichneRangliste(ds);
 }
 
