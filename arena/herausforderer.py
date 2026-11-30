@@ -393,6 +393,7 @@ def _lauf(ds: str, tag: str, modi: tuple, eintraege: list[dict]):
     p = datei(ds, tag)
     d = json.loads(p.read_text(encoding="utf8")) if p.exists() else {"modell": tag, "datensatz": ds, "laeufe": {}, "loesungen": {}}
     d["gestartet"] = d.get("gestartet") or datetime.now().isoformat(timespec="seconds")
+    d.pop("fertig", None)   # gilt erst wieder, wenn auch die jetzt gewählten Modi komplett sind (sonst fehlt „unvollständig“)
     JOB.update(modell=tag, modus=None)
     _live_start(tag)
     kern.entlade_alle()
@@ -443,6 +444,8 @@ def _lauf(ds: str, tag: str, modi: tuple, eintraege: list[dict]):
                     r = {"gueltig": False, "roh": f"FEHLER: {fehler}", "sekunden": round(time.time() - t, 2)}
                 folge.clear()
                 lauf[e["id"]] = {k: r.get(k) for k in ("gueltig", "punkte", "note", "note_modell", "feedback", "tipp", "sekunden", "abbildung", "abgeschnitten", "tokens_aus", "tokens_ein", "gen_s") if k != "abbildung" or r.get(k)}
+                if not r.get("gueltig") and r.get("roh"):
+                    lauf[e["id"]]["roh"] = str(r["roh"])[:300]   # Grund für „ungültig“ (Format, Fehler, Ladefehler) nachvollziehbar halten
                 ref = (e.get("lehrkraft") or {}).get("note")
                 _live(r, (r.get("note") == ref) if r.get("gueltig") and ref is not None else (False if not r.get("gueltig") else None),
                       e.get("aufgabe_text") or e.get("aufgabe") or e["id"], f"Note {r.get('note')} · Referenz {ref}" if r.get("gueltig") else "ungültige Antwort")
@@ -473,6 +476,7 @@ def _lauf_fragen(ds: str, tag: str, liste: list[dict], ordner: Path, modi: tuple
     p = datei(ds, tag)
     d = json.loads(p.read_text(encoding="utf8")) if p.exists() else {"modell": tag, "datensatz": ds, "laeufe": {}}
     d["gestartet"] = d.get("gestartet") or datetime.now().isoformat(timespec="seconds")
+    d.pop("fertig", None)   # gilt erst wieder, wenn auch die jetzt gewählten Modi komplett sind (sonst fehlt „unvollständig“)
     JOB.update(modell=tag, modus=modi[0])
     _live_start(tag)
     kern.entlade_alle()
