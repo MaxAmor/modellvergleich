@@ -1174,7 +1174,7 @@ function zeichneDownloadsTab() {
 
 /* ---------- Tab „Modelle“: alle installierten Modelle ---------- */
 // Bit pro Gewicht aus der Quantisierung: Q4_K_M → 4, Q8_0 → 8, IQ3_XS → 3, F16/BF16 → 16, MXFP4 → 4
-const quantBits = (q) => { if (!q) return null; const m = q.match(/^(?:I?Q|TQ)(\d)/i) || q.match(/^B?F(\d+)/i) || q.match(/FP(\d+)/i); return m ? +m[1] : null; };
+const quantBits = (q) => { if (!q || q === "unknown") return null; const m = q.match(/^(?:I?Q|TQ)(\d)/i) || q.match(/^B?F(\d+)/i) || q.match(/FP(\d+)/i); return m ? +m[1] : null; };
 const MD = { suche: null };
 function mdFiltern() {   // Suche erst ab 6 Modellen; filtert nach Name, Tag, Größe, Quantisierung
   const zeilen = [...$("#md-liste").querySelectorAll(".md-zeile:not(.md-titel)")];
@@ -1208,7 +1208,7 @@ async function zeichneModelleTab() {
       el("div", { class: "md-zahl" }, el("b", {}, m.kontext ? Math.round(m.kontext / 1024) + "k" : "–"), el("small", {}, "Token")),
       el("div", { class: "md-kann" }, FAEHIG.map(([k, icon, titel]) => el("span", { class: f.includes(k) ? "an" : "", title: (f.includes(k) ? "" : "nicht: ") + titel, html: ic(icon) }))),
       el("div", { class: "md-zahl", title: "Quantisierung: wie stark die Gewichte komprimiert sind – weniger Bit = kleiner und schneller, aber ungenauer" },
-        el("b", {}, b ? b + " Bit" : m.quantisierung || "–"),
+        el("b", {}, b ? b + " Bit" : (m.quantisierung !== "unknown" && m.quantisierung) || "–"),
         el("small", {}, [b ? m.quantisierung : null, m.architektur, m.schichten ? m.schichten + " Schichten" : null,
           m.experten ? `MoE ${m.experten_aktiv || "?"}/${m.experten}` : null].filter(Boolean).join(" · "))),
       el("div", { class: "md-aktionen" },
