@@ -183,7 +183,7 @@ code{font-family:var(--mono);font-size:13px;background:rgba(20,30,60,.06);paddin
 main{padding-bottom:20px}
 .gpu svg{width:90px;height:22px}
 @media (max-width:1760px){.gpu svg,.gpu .trenner{display:none}.ds-wahl > span{display:none}}
-@media (max-width:1480px){.leiste .titel h1{display:none}#ds selectedcontent .ds-n{display:none}}
+@media (max-width:1100px){.leiste .titel h1{display:none}}
 @media (max-width:1240px){.leiste .tab{padding:8px 11px;font-size:14px}.leiste{gap:8px}#gpu-text .zusatz{display:none}}
 @media (max-width:1000px){.leiste{flex-wrap:wrap}}
 .gpu .ln{fill:none;stroke:var(--good);stroke-width:1.6}.gpu .fl{fill:rgba(15,157,88,.13)}.gpu .vr{fill:none;stroke:var(--c1);stroke-width:1.4;stroke-dasharray:3 2}
@@ -193,6 +193,11 @@ main{padding-bottom:20px}
 @media (max-width:900px){.drei{grid-template-columns:1fr}}
 .links,.ablauf{height:calc(100vh - 150px);min-height:520px;overflow-y:auto}
 .links{display:flex;flex-direction:column;padding:0;overflow:hidden}
+.ch-inhalt{display:contents}
+.ch-ds-zeile{padding:10px 12px 0}
+.ch-ds{display:flex;align-items:center;gap:8px;min-width:0}
+.ch-ds > span{font-size:11.5px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--ink-3);flex:none}
+.ch-ds select{flex:1;min-width:0;border:1px solid var(--linie);background:rgba(255,255,255,.8);border-radius:10px;padding:6px 10px;font-size:13.5px;cursor:pointer}
 .cl-kopf{display:flex;align-items:center;gap:6px;padding:12px 12px;border-bottom:1px solid var(--linie)}
 .cl-select{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-height:40px}
 .cl-select selectedcontent{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1}
@@ -629,11 +634,6 @@ select option:has(.opt-av) > span:last-child, select selectedcontent > span:last
 <header><div class="wrap leiste">
   <a class="titel" href="/" title="Modellvergleich"><span class="logo"><svg viewBox="0 0 24 24"><path d="M5 19v-6M10 19V8M15 19v-9M20 19V4"/></svg></span><h1>Modellvergleich</h1></a>
   <div class="tabs glas" role="tablist" id="tabs"></div>
-  <div class="gruppe glas">
-    <label class="ds-wahl"><span>Datensatz</span><select id="ds"></select></label>
-    <span class="trenner"></span>
-    <label class="schalter" title="Mitgelieferten Demo-Datensatz und die Referenzergebnisse zeigen"><input type="checkbox" id="demo"><span class="toggle"></span><span>Demo</span></label>
-  </div>
   <div class="rechts">
     <div class="gruppe glas sys" id="status" title="Verbindung zu Ollama und Grafikkarte">
       <span class="punkt"></span><span id="status-text">verbinde …</span>
@@ -776,13 +776,15 @@ async function ladeDatensaetze() {
   const sicht = sichtbareDs();
   if (!sicht.some((d) => d.id === S.ds)) S.ds = sicht[0]?.id || null;
   if (j.datensatz !== S.ds && S.ds) S.arena = await api("api/arena?datensatz=" + encodeURIComponent(S.ds));
-  $("#ds").replaceChildren(...(sicht.length ? sicht.map((d) => el("option", { value: d.id, selected: d.id === S.ds, title: d.name },
-      el("span", {}, d.name.length > 26 ? d.name.slice(0, 25) + "…" : d.name), el("span", { class: "ds-n" }, ` · ${istFragen(d) ? d.aufgaben + " Fragen" : d.antworten + " Antworten"}`)))
-    : [el("option", { value: "" }, "noch kein eigener Datensatz")]));
-  $("#ds").disabled = !!S.arena.job?.laeuft || !sicht.length;
 }
-$("#ds").onchange = async () => { S.ds = $("#ds").value; localStorage.setItem("mv-ds", S.ds); AR.ds = new Set([S.ds]); localStorage.setItem("mv-ds-auswahl", JSON.stringify([S.ds])); await ladeDatensaetze(); zeichne(); };
-$("#demo").onchange = async () => { S.einst = await api("api/einstellungen", { demo: $("#demo").checked }); setzeSystem(); await ladeDatensaetze(); zeichne(); };
+async function waehleDs(id) { S.ds = id; localStorage.setItem("mv-ds", S.ds); AR.ds = new Set([S.ds]); localStorage.setItem("mv-ds-auswahl", JSON.stringify([S.ds])); await ladeDatensaetze(); zeichne(); }
+async function setzeDemo(an) { S.einst = await api("api/einstellungen", { demo: an }); setzeSystem(); await ladeDatensaetze(); zeichne(); }
+// Datensatz-Auswahl für den Chat (Vergleich und Daten haben ihre eigenen Listen)
+const dsAuswahl = () => { const sicht = sichtbareDs();
+  return el("label", { class: "ch-ds" }, el("span", {}, "Datensatz"),
+    el("select", { disabled: !!S.arena?.job?.laeuft || sicht.length < 2, onchange: (ev) => waehleDs(ev.target.value) },
+      [el("button", {}, el("selectedcontent")), ...sicht.map((d) => el("option", { value: d.id, selected: d.id === S.ds, title: d.name },
+        el("span", {}, d.name), el("span", { class: "ds-n" }, ` · ${istFragen(d) ? d.aufgaben + " Fragen" : d.antworten + " Antworten"}`)))])); };
 async function aufgaben(ds) {
   if (!ds) return [];
   if (!S.aufgaben[ds]) S.aufgaben[ds] = (await api("api/datensatz?id=" + encodeURIComponent(ds))).aufgaben;
@@ -801,7 +803,7 @@ function zeichne() {
   if (S.tab === "s-vergleich") zeichneArena(); else if (S.tab === "s-chat") zeichneChatLinks(); else if (S.tab === "s-modelle") zeichneModelleTab(); else if (S.tab === "s-daten") zeichneDaten();
 }
 const keinDatensatz = () => el("div", { class: "leerzustand" }, el("b", {}, "Noch kein eigener Datensatz"),
-  "Lade im Tab „Daten“ eigene Fragen – als Datei oder aus Hugging Face, Kaggle, Link oder Datenbank – oder schalte oben die Demo-Daten ein.",
+  "Lade im Tab „Daten“ eigene Fragen – als Datei oder aus Hugging Face, Kaggle, Link oder Datenbank – oder lade dort den Demo-Datensatz.",
   el("div", { style: "margin-top:14px" }, el("button", { class: "knopf primaer", onclick: () => zeige("s-daten") }, "Zu Daten")));
 
 /* ---------- Arena ---------- */
@@ -1310,7 +1312,10 @@ const CH = { modus: "eins", modell: localStorage.getItem("mv-chatmodell") || "",
 const installiert = () => S.status.modelle || [];
 const refKlasse = (n) => n <= 2 ? "n1" : n <= 4 ? "n3" : "n5";
 async function zeichneChatLinks() {
-  const ds = aktuellerDs(), box = $("#ch-links");
+  const ds = aktuellerDs(), panel = $("#ch-links");
+  if (!panel.querySelector(":scope > .ch-inhalt")) panel.replaceChildren(el("div", { class: "ch-ds-zeile" }), el("div", { class: "ch-inhalt" }));
+  panel.querySelector(".ch-ds-zeile").replaceChildren(dsAuswahl());
+  const box = panel.querySelector(".ch-inhalt");
   zeichneOptionen();
   if (!$("#ablauf").childElementCount) ablaufLeer();
   $("#s-chat .drei").classList.toggle("ohne-links", !ds);
@@ -2018,11 +2023,14 @@ async function zeichneDaten() {
             el("button", { class: "knopf primaer", onclick: () => { DT.meldung = null; zeige("s-vergleich"); } }, "Jetzt Modelle vergleichen"),
             DT.meldung.anpassen ? el("button", { class: "cl-link", onclick: () => zuordnung(DT.meldung.anpassen.vorschau, DT.meldung.anpassen.ds) }, "Spalten anpassen") : null))
       : el("div", { class: "status-karte fehler" }, el("b", {}, "Nicht hochgeladen"), el("span", {}, DT.meldung.text))) : null,
+    S.einst.demo ? null : el("button", { class: "ma-neu", style: "width:100%;margin-top:8px", onclick: () => setzeDemo(true) }, el("span", {}, "+"), "Demo-Datensatz laden"),
     el("div", { class: "etikett" }, "Datensätze"),
     sicht.length ? el("div", { class: "ds-karten", style: "grid-template-columns:1fr" }, sicht.map((d) => el("div", { class: "ds-k" + (d.id === S.ds ? " an" : ""), onclick: async () => { S.ds = d.id; localStorage.setItem("mv-ds", S.ds); await ladeDatensaetze(); zeichneDaten(); } },
       el("div", { style: "display:flex;align-items:center;gap:8px" }, el("b", {}, d.name), d.eigen ? el("button", { class: "ds-weg", title: "Datensatz entfernen", "aria-label": "Datensatz entfernen", html: ic("muell"),
         onclick: (ev) => { ev.stopPropagation(); datensatzEntfernen(d); } })
-        : el("span", { class: "badge", style: "margin-left:auto" }, "mitgeliefert")),
+        : [el("span", { class: "badge", style: "margin-left:auto" }, "mitgeliefert"),
+           el("button", { class: "ds-weg", style: "margin-left:4px", title: "Demo-Datensatz entfernen (lässt sich jederzeit wieder laden)", "aria-label": "Demo-Datensatz entfernen", html: ic("muell"),
+             onclick: (ev) => { ev.stopPropagation(); if (confirm("Demo-Datensatz entfernen? Du kannst ihn unter „Datensatz hinzufügen“ jederzeit wieder laden.")) setzeDemo(false); } })]),
       el("small", {}, d.fehler ? "Fehler: " + d.fehler : istFragen(d) ? `Fragen · ${d.aufgaben} Fragen · ${d.faecher.slice(0, 4).join(", ")}${d.faecher.length > 4 ? " …" : ""}` : `Bewerten · ${d.faecher.join(", ")} · ${d.aufgaben} Aufgaben · ${d.antworten} Antworten`)))) : el("p", { class: "klein" }, "Noch keiner – zieh oben deine Dateien hinein.")
   ].filter(Boolean));
   const R = $("#dt-rechts");
@@ -2030,7 +2038,7 @@ async function zeichneDaten() {
     const w = Object.values(DT.warte);
     R.replaceChildren(w.length
       ? el("div", { class: "leerzustand" }, el("b", {}, "Fast fertig"), `Für ${w.map((x) => x.fachName).join(", ")} fehlt noch ${w.map((x) => !x.aufgaben ? "aufgaben.json" : "referenz.json").join(" bzw. ")}. Leg sie links nach – dann wird automatisch hochgeladen.`)
-      : el("div", { class: "leerzustand" }, el("b", {}, "Noch kein eigener Datensatz"), "Links eine Datei hineinziehen oder aus Hugging Face, Kaggle, Link oder Datenbank laden – oder oben die Demo-Daten einschalten."));
+      : el("div", { class: "leerzustand" }, el("b", {}, "Noch kein eigener Datensatz"), "Links eine Datei hineinziehen oder aus Hugging Face, Kaggle, Link oder Datenbank laden – oder links den Demo-Datensatz laden."));
     return;
   }
   R.replaceChildren(lade("lädt …"));
@@ -2220,7 +2228,7 @@ window.addEventListener("message", (ev) => {
 });
 async function nachEinstellungen() {   // Einstellungen könnten sich geändert haben: alles frisch laden, ohne die Seite neu zu laden
   S.einst = await api("api/einstellungen").catch(() => S.einst);
-  $("#demo").checked = !!S.einst.demo; setzeSystem();
+  setzeSystem();
   await ladeStatus(); await ladeDatensaetze();
   const ziel = (NACH_ZIEL || "").split("#")[1]; NACH_ZIEL = null;
   if (ziel && document.getElementById("s-" + ziel)) zeige("s-" + ziel); else zeichne();
@@ -2230,7 +2238,7 @@ $("#zahnrad").onclick = (ev) => { ev.preventDefault(); einstellungenAuf(); };
 /* ---------- Start ---------- */
 (async () => {
   S.einst = await api("api/einstellungen").catch(() => ({ demo: true }));
-  $("#demo").checked = !!S.einst.demo; setzeSystem();
+  setzeSystem();
   await ladeStatus(); await ladeDatensaetze();
   const anker = location.hash, start = "s-" + (anker.startsWith("#import") ? "daten" : anker.slice(1) || "vergleich");
   zeige(document.getElementById(start) ? start : "s-vergleich");
