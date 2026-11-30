@@ -390,6 +390,17 @@ main{padding-bottom:20px}
 .md-hinweise .md-warn.ladefehler{background:var(--crit-bg);color:#a3262a}
 .neu-rechnen{display:flex;align-items:flex-start;gap:8px;margin-top:10px;font-size:13.5px;color:var(--ink-2);cursor:pointer;line-height:1.35}
 .neu-rechnen input{margin-top:2px;accent-color:#c62a2f}.neu-rechnen.an{color:#a3262a}
+.al-live{margin-top:14px;padding-top:12px;border-top:1px solid rgba(20,30,60,.08);display:flex;flex-direction:column;gap:10px}
+.al-werte{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.al-wert small{display:block;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3)}
+.al-wert b{font-size:16px;font-variant-numeric:tabular-nums}.al-wert span{font-size:12px;color:var(--ink-3);margin-left:4px}
+.al-verlauf{display:flex;gap:3px;flex-wrap:wrap;align-items:center}.al-verlauf i{width:9px;height:9px;border-radius:3px;background:rgba(20,30,60,.12)}
+.al-verlauf i.ja{background:#1f9d5c}.al-verlauf i.nein{background:#e5484d}.al-verlauf small{margin-left:6px;font-size:11.5px;color:var(--ink-3)}
+.al-letzte{display:flex;gap:8px;align-items:baseline;font-size:13px;color:var(--ink-2);min-width:0}
+.al-letzte .zeichen{flex:none;font-weight:800}.al-letzte .zeichen.ja{color:#1f9d5c}.al-letzte .zeichen.nein{color:#d13438}
+.al-letzte .txt{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.al-letzte .meta{flex:none;color:var(--ink-3);font-variant-numeric:tabular-nums}
+.al-laedt{font-size:13px;color:var(--ink-3);display:flex;align-items:center;gap:8px}
+@media (max-width:700px){.al-werte{grid-template-columns:repeat(2,minmax(0,1fr))}.al-letzte .meta{display:none}}
 .al-karte.haelt .al-puls{background:#e0a100}.al-karte.haelt .al-balken i{background:#e0a100}
 .ol-hinweis{margin-bottom:12px;line-height:1.45}.ol-hinweis b{font-weight:700}.ol-hinweis details{margin-top:6px}.ol-hinweis summary{cursor:pointer;font-weight:600}
 .ol-hinweis .ol-befehl{display:flex;flex-direction:column;gap:6px;margin-top:6px}.ol-hinweis code{white-space:pre-wrap;word-break:break-all;background:rgba(255,255,255,.6)}
@@ -1043,7 +1054,27 @@ function zeichneLauf(job) {
       el("button", { class: "knopf klein al-stopp", disabled: haelt, title: "Bisherige Ergebnisse bleiben erhalten", onclick: async () => {
         AR.haelt = true; zeichneLauf(job);   // sofort zeigen, dass der Klick angekommen ist
         try { await api("api/arena/stopp", {}); } catch (e) { AR.haelt = false; toast("Anhalten fehlgeschlagen: " + e.message); }
-        await ladeDatensaetze(); zeichneArena(); } }, haelt ? "Hält an …" : "Anhalten"))));
+        await ladeDatensaetze(); zeichneArena(); } }, haelt ? "Hält an …" : "Anhalten")), liveTeil(job)));
+}
+
+/* Was gerade passiert: Tempo, Trefferquote des aktuellen Modells, Verlauf der letzten Antworten, letzte Antwort */
+function liveTeil(job) {
+  const lv = job.live; if (!lv || lv.modell !== job.modell) return "";
+  if (!lv.n) return el("div", { class: "al-live" }, el("div", { class: "al-laedt lade" }, `${name(lv.modell)} wird in den Grafikspeicher geladen – die erste Antwort dauert etwas länger …`));
+  const l = lv.letzte || {}, mitOk = lv.verlauf.filter((v) => v != null).length;
+  const wert = (titel, haupt, neben, tip) => el("div", { class: "al-wert", title: tip || "" }, el("small", {}, titel), el("b", {}, haupt), neben ? el("span", {}, neben) : "");
+  return el("div", { class: "al-live" },
+    el("div", { class: "al-werte" },
+      wert("Tempo", l.tok_s ? zahl(l.tok_s, 0) + " Tok/s" : "–", lv.gen ? "Ø " + zahl(lv.tok / lv.gen, 0) : "", "Erzeugte Token pro Sekunde bei der letzten Antwort, daneben der Schnitt dieses Modells"),
+      wert("Richtig", mitOk ? pz(lv.richtig / mitOk) : "–", mitOk ? `${lv.richtig} von ${mitOk}` : "", `Trefferquote von ${name(lv.modell)} in diesem Lauf bisher`),
+      wert("Zeit pro Antwort", zahl(lv.sek / lv.n) + " s", l.sek != null ? "zuletzt " + zahl(l.sek) + " s" : ""),
+      wert("Token", tokText(job.tok_lauf || 0), lv.n ? "Ø " + tokText(lv.tok / lv.n) + "/Antw." : "", "In diesem Lauf insgesamt erzeugte Token, daneben der Schnitt pro Antwort des aktuellen Modells")),
+    el("div", { class: "al-verlauf", title: "Die letzten Antworten von links nach rechts: grün = richtig, rot = falsch" },
+      lv.verlauf.map((v) => el("i", { class: v == null ? "" : v ? "ja" : "nein" })), el("small", {}, `letzte ${lv.verlauf.length}`)),
+    el("div", { class: "al-letzte" },
+      el("span", { class: "zeichen " + (l.ok ? "ja" : l.ok === false ? "nein" : "") }, l.ok ? "✓" : l.ok === false ? "✗" : "•"),
+      el("span", { class: "txt", title: l.titel }, l.titel, l.extra ? el("span", { style: "color:var(--ink-3)" }, " · " + l.extra) : ""),
+      el("span", { class: "meta" }, [l.sek != null ? zahl(l.sek) + " s" : null, l.tok ? tokText(l.tok) + " Token" : null].filter(Boolean).join(" · "))));
 }
 
 /* Gesamt-Rangliste über mehrere Datensätze: je Datensatz die Trefferquote, dazu der Durchschnitt */

@@ -359,6 +359,28 @@ def _pruefe_laden(fehler, folge: list) -> None:
         raise Ladefehler(str(fehler))
 
 
+def _live_start(tag: str):
+    """Live-Werte für die Fortschrittsanzeige: was das aktuelle Modell gerade tut und wie es läuft."""
+    JOB["live"] = {"modell": tag, "phase": "laedt", "n": 0, "richtig": 0, "tok": 0, "gen": 0.0, "sek": 0.0, "verlauf": [], "letzte": None}
+
+
+def _live(r: dict, ok: bool | None, titel: str, extra: str = ""):
+    """Nach jeder Antwort: letzte Antwort, Tempo, Trefferquote des Modells, Verlauf (letzte 40), Token des Laufs."""
+    lv = JOB.get("live") or {}
+    tok, gen, sek = r.get("tokens_aus") or 0, r.get("gen_s") or 0, r.get("sekunden") or 0
+    lv["phase"] = "antwortet"
+    lv["n"] = lv.get("n", 0) + 1
+    lv["richtig"] = lv.get("richtig", 0) + bool(ok)
+    lv["tok"] = lv.get("tok", 0) + tok
+    lv["gen"] = lv.get("gen", 0) + gen
+    lv["sek"] = lv.get("sek", 0) + sek
+    lv["verlauf"] = (lv.get("verlauf") or [])[-39:] + [None if ok is None else bool(ok)]
+    lv["letzte"] = {"titel": " ".join(str(titel or "").split())[:140], "ok": ok, "gueltig": bool(r.get("gueltig")), "sek": round(sek, 1), "tok": tok,
+                    "tok_s": round(tok / gen, 1) if tok and gen else None, "extra": extra}
+    JOB["live"] = lv
+    JOB["tok_lauf"] = JOB.get("tok_lauf", 0) + tok
+
+
 def _speichere(ds: str, tag: str, d: dict):
     p = datei(ds, tag)
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -372,6 +394,7 @@ def _lauf(ds: str, tag: str, modi: tuple, eintraege: list[dict]):
     d = json.loads(p.read_text(encoding="utf8")) if p.exists() else {"modell": tag, "datensatz": ds, "laeufe": {}, "loesungen": {}}
     d["gestartet"] = d.get("gestartet") or datetime.now().isoformat(timespec="seconds")
     JOB.update(modell=tag, modus=None)
+    _live_start(tag)
     kern.entlade_alle()
     time.sleep(2)
     grund = _vram_belegt()
@@ -420,6 +443,9 @@ def _lauf(ds: str, tag: str, modi: tuple, eintraege: list[dict]):
                     r = {"gueltig": False, "roh": f"FEHLER: {fehler}", "sekunden": round(time.time() - t, 2)}
                 folge.clear()
                 lauf[e["id"]] = {k: r.get(k) for k in ("gueltig", "punkte", "note", "note_modell", "feedback", "tipp", "sekunden", "abbildung", "tokens_aus", "tokens_ein", "gen_s") if k != "abbildung" or r.get(k)}
+                ref = (e.get("lehrkraft") or {}).get("note")
+                _live(r, (r.get("note") == ref) if r.get("gueltig") and ref is not None else (False if not r.get("gueltig") else None),
+                      e.get("aufgabe_text") or e.get("aufgabe") or e["id"], f"Note {r.get('note')} · Referenz {ref}" if r.get("gueltig") else "ungültige Antwort")
                 JOB["i"] += 1
                 jetzt = _vram_belegt()
                 if grund is not None and jetzt is not None:
@@ -448,6 +474,7 @@ def _lauf_fragen(ds: str, tag: str, liste: list[dict], ordner: Path, modi: tuple
     d = json.loads(p.read_text(encoding="utf8")) if p.exists() else {"modell": tag, "datensatz": ds, "laeufe": {}}
     d["gestartet"] = d.get("gestartet") or datetime.now().isoformat(timespec="seconds")
     JOB.update(modell=tag, modus=modi[0])
+    _live_start(tag)
     kern.entlade_alle()
     time.sleep(2)
     vision = kern.kann_bilder(tag)
@@ -479,6 +506,7 @@ def _lauf_fragen(ds: str, tag: str, liste: list[dict], ordner: Path, modi: tuple
                     r = {"gueltig": False, "antwort": f"FEHLER: {fehler}", "richtig": False, "sekunden": 0}
                 folge.clear()
                 lauf[f["id"]] = {k: r.get(k) for k in ("gueltig", "antwort", "richtig", "wertung", "erklaerung", "geschaetzt", "sekunden", "rechnungen", "hinweis", "tokens_aus", "tokens_ein", "gen_s") if k in r}
+                _live(r, bool(r.get("richtig")), f.get("frage") or f["id"], ("Antwort: " + " ".join(str(r.get("antwort") or "").split())[:60]) if r.get("gueltig") else "ungültige Antwort")
                 JOB["i"] += 1
                 if (v := _vram_belegt()) is None:
                     v = _vram_modell(tag)
@@ -644,7 +672,7 @@ def auswerten(d: dict, eintraege: list[dict]) -> dict:
 
 
 def status() -> dict:
-    j = {k: JOB.get(k) for k in ("laeuft", "stoppt", "datensatz", "datensaetze", "ds_nr", "modelle", "modi", "nr", "modell", "modus", "i", "n", "fehler")}
+    j = {k: JOB.get(k) for k in ("laeuft", "stoppt", "live", "tok_lauf", "datensatz", "datensaetze", "ds_nr", "modelle", "modi", "nr", "modell", "modus", "i", "n", "fehler")}
     if JOB.get("laeuft") and JOB.get("i", 0) > JOB.get("start_i", 0):
         pro = (time.time() - JOB["start"]) / (JOB["i"] - JOB["start_i"])
         j["rest_s"] = round(pro * (JOB["n"] - JOB["i"]))
