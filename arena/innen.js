@@ -6,7 +6,8 @@
 (() => {
   const T = (s) => (window.SPRACHE ? window.SPRACHE.t(s) : s);
   const V = { seq: 0, aufbau: {}, laedt: {}, modell: null, tokens: [], antwort: null, letzte: null, pulse: [], offset: 0, timer: null, raf: 0, box: null,
-              canvas: null, strip: null, spark: null, kopf: null, statistik: null, phase: "warten", wertung: null, prompt: null, sichtbar: false, tokS: null };
+              canvas: null, strip: null, spark: null, kopf: null, statistik: null, phase: "warten", wertung: null, prompt: null, sichtbar: false, tokS: null,
+              wahl: null, fest: false, insp: null };   // wahl: Schicht-Inspektor (Index, "ein" = Einbettung, "aus" = Ausgabe)
   const VERZ = 0.7;   // s: Wiedergabe-Verzögerung, damit die Token eines Abrufs im echten Abstand laufen
   const FARBE = { attention: "#4da3ff", lokal: "#38c5d8", linear: "#a07cff", ssm: "#c76cf0", ffn: "#2fcf8a", moe: "#2fcf8a", denken: "#b48cff" };
   const TYP_NAME = { attention: "volle Attention", lokal: "Sliding-Window-Attention", linear: "lineare Attention (rekurrent)", ssm: "Mamba / Zustandsraum" };
@@ -23,13 +24,15 @@
     if (!box || V.box === box) return;
     V.box = box;
     V.kopf = el("div", { class: "in-kopf" });
-    V.canvas = el("canvas", { class: "in-netz", "aria-label": "Schichten des Modells mit den Token, die gerade hindurchlaufen" });
+    V.canvas = el("canvas", { class: "in-netz", tabindex: 0, "aria-label": "Schichten des Modells mit den Token, die gerade hindurchlaufen – Pfeiltasten zeigen die Daten einer Schicht" });
+    V.insp = el("div", { class: "in-insp", hidden: true, role: "dialog", "aria-live": "polite" });
+    inspektorEreignisse();
     V.kandidaten = el("div", { class: "in-kand" });
     V.strip = el("div", { class: "in-strip", translate: "no" });
     V.spark = el("canvas", { class: "in-spark", height: 56 });
     V.statistik = el("div", { class: "in-stat" });
     box.replaceChildren(el("div", { class: "in-karte" }, V.kopf,
-      el("div", { class: "in-buehne" }, V.canvas, V.kandidaten),
+      el("div", { class: "in-buehne" }, el("div", { class: "in-netz-rahmen" }, V.canvas, V.insp), V.kandidaten),
       el("div", { class: "in-unten" },
         el("div", { class: "in-block" }, el("small", {}, "Token dieser Antwort · Farbe = Wahrscheinlichkeit, mit der das Modell es gewählt hat"), V.strip),
         el("div", { class: "in-block" }, el("small", {}, "Sicherheit je Token (Linie) und Unsicherheit über die Top-8-Kandidaten (Fläche)"), V.spark, V.statistik)),
@@ -48,7 +51,7 @@
   async function aufbauHolen(tag) {
     if (V.aufbau[tag] || V.laedt[tag]) return;
     V.laedt[tag] = true;
-    try { V.aufbau[tag] = await api("api/innen/aufbau?modell=" + encodeURIComponent(tag)); kopfZeichnen(); } catch { V.laedt[tag] = false; }
+    try { V.aufbau[tag] = await api("api/innen/aufbau?modell=" + encodeURIComponent(tag)); kopfZeichnen(); if (V.wahl != null) inspektorZeichnen(); } catch { V.laedt[tag] = false; }
   }
 
   function kopfZeichnen() {
@@ -92,7 +95,7 @@
       aufbauHolen(e.modell);
       const ans = { modell: e.modell, titel: e.titel, start: tz, tokens: [], denken: e.denken, prompt: { start: tz }, wertung: null };
       V.eingang = ans;   // neue Token gehören ab jetzt zu dieser Antwort – angezeigt wird sie erst zu ihrem Zeitpunkt
-      planen(tz, () => { V.aktuell = ans; V.modell = ans.modell; V.tokens = ans.tokens; V.prompt = ans.prompt; V.wertung = null; V.phase = "laedt";
+      planen(tz, () => { if (V.modell !== ans.modell) { V.wahl = null; V.fest = false; inspektorZeichnen(); } V.aktuell = ans; V.modell = ans.modell; V.tokens = ans.tokens; V.prompt = ans.prompt; V.wertung = null; V.phase = "laedt";
         V.strip.replaceChildren(); kopfZeichnen(); sparkZeichnen(); statistikZeichnen(); });
     } else if (e.typ === "t") {
       const ans = V.eingang; if (!ans) return;
@@ -180,15 +183,19 @@
     netz(jetzt);
     V.raf = requestAnimationFrame(rahmen);
   }
+  // Lage der Schichten im Canvas – fürs Zeichnen und für den Inspektor (Treffer unter der Maus)
+  function lage(a, w, h, d) {
+    const n = a.schichten.length, links = 70 * d, rechts = w - 56 * d, oben = 26 * d, unten = h - 24 * d, H = unten - oben;
+    const sp = (rechts - links) / n, bw = Math.max(2 * d, Math.min(sp * 0.62, 22 * d));
+    return { n, links, rechts, oben, unten, H, sp, bw, lx: (i) => links + sp * (i + 0.5), ein: 36 * d, aus: w - 30 * d };
+  }
   function netz(jetzt) {
     const c = V.canvas, x = c.getContext("2d"), d = window.devicePixelRatio || 1, w = c.width, h = c.height;
     x.clearRect(0, 0, w, h);
     const a = V.aufbau[V.modell];
     if (!a) { x.fillStyle = "rgba(255,255,255,.5)"; x.font = `${13 * d}px system-ui`; x.fillText(T(V.modell ? "lese den Aufbau des Modells …" : "wartet auf die erste Antwort …"), 16 * d, h / 2); return; }
-    const n = a.schichten.length, links = 70 * d, rechts = w - 56 * d, oben = 26 * d, unten = h - 24 * d, H = unten - oben;
-    const sp = (rechts - links) / n, bw = Math.max(2 * d, Math.min(sp * 0.62, 22 * d));
+    const { n, oben, unten, H, bw, lx } = lage(a, w, h, d);
     const maxP = Math.max(...a.schichten.map((s) => Object.values(s.parameter).reduce((p, q) => p + q, 0)));
-    const lx = (i) => links + sp * (i + 0.5);
     // Laufposition aller Impulse: Token k läuft im Zeitraum [tz, tz + dauer] von der Einbettung bis zur Ausgabe
     const aktiv = [];
     V.pulse = V.pulse.filter((t) => t.tz + t.dauer + 0.6 > jetzt);
@@ -224,6 +231,11 @@
       x.globalAlpha = 1;
       if (n <= 64 && (i % Math.ceil(n / 16) === 0 || i === n - 1)) { x.fillStyle = "rgba(255,255,255,.45)"; x.font = `${9 * d}px system-ui`; x.textAlign = "center"; x.fillText(String(i + 1), lx(i), unten + 14 * d); }
     }
+    // Inspektor-Auswahl hervorheben
+    if (V.wahl != null) {
+      const rand = V.wahl === "ein" || V.wahl === "aus", xx = V.wahl === "ein" ? 36 * d : V.wahl === "aus" ? w - 30 * d : lx(V.wahl), b = rand ? 14 * d : bw;
+      x.strokeStyle = "#ffd36b"; x.lineWidth = 2 * d; x.beginPath(); x.roundRect(xx - b / 2 - 3 * d, oben - 4 * d, b + 6 * d, H + 8 * d, 5 * d); x.stroke();
+    }
     // Impulse: Punkt im Residual-Strom, Farbe nach Wahrscheinlichkeit (Denk-Token violett)
     for (const [t, f] of aktiv) {
       const xx = 36 * d + (w - 66 * d) * Math.min(1, Math.max(0, f)), alpha = f > 1 ? Math.max(0, 1 - (f - 1) * 4) : 1;
@@ -236,6 +248,114 @@
     for (const k of [...typen, a.experten ? "moe" : "ffn"]) { x.fillStyle = FARBE[k]; x.fillRect(lx2, 8 * d, 9 * d, 9 * d); x.fillStyle = "rgba(255,255,255,.7)";
       const t = T(k === "moe" ? `Experten (${a.experten_aktiv} von ${a.experten} je Token)` : k === "ffn" ? "Feed-Forward" : TYP_NAME[k] || k); x.fillText(t, lx2 + 13 * d, 16.5 * d); lx2 += x.measureText(t).width + 30 * d; }
     if (liest) { x.fillStyle = "rgba(255,210,140,.9)"; x.textAlign = "right"; x.fillText(T("liest den Prompt – alle Schichten gleichzeitig"), w - 12 * d, 16.5 * d); }
+  }
+
+  // ---- Schicht-Inspektor: echte Daten der Modelldatei zur Schicht unter der Maus / per Pfeiltaste / per Tippen
+  const ERKL = {
+    attention: "Jedes Token schaut per Attention auf alle bisherigen Token im Kontext und holt sich von dort Informationen.",
+    lokal: "Attention nur über ein Fenster der letzten Token (Sliding Window) – spart Speicher, sieht dafür nicht den ganzen Kontext.",
+    linear: "Statt jedes frühere Token einzeln anzuschauen, fasst die Schicht den bisherigen Text in einem festen Zustand zusammen und aktualisiert ihn mit jedem Token.",
+    ssm: "Zustandsraum-Schicht ohne Attention: trägt einen komprimierten Zustand des bisherigen Textes weiter und aktualisiert ihn mit jedem Token.",
+  };
+  // Namen nach der allgemeinen llama.cpp-Konvention (gilt für jede GGUF-Datei), nicht je Modell eingetragen
+  const TENSOR = [[/^attn_qkv$/, "Query, Key und Value zusammen"], [/^attn_q$/, "Query"], [/^attn_k$/, "Key"], [/^attn_v$/, "Value"], [/^attn_output$/, "Attention-Ausgabe"],
+    [/^attn_gate$/, "Attention-Gate"], [/^ffn_gate_inp$/, "Router (wählt die Experten)"], [/^ffn_(up|gate|down)_exps$/, "Experten"], [/^ffn_(up|gate|down)_shexp$/, "geteilter Experte"],
+    [/^ffn_up$/, "Feed-Forward hoch"], [/^ffn_gate$/, "Feed-Forward-Gate"], [/^ffn_down$/, "Feed-Forward runter"], [/^ssm_in$/, "Zustand: Eingang"], [/^ssm_out$/, "Zustand: Ausgang"],
+    [/^ssm_conv1d$/, "Zustand: Faltung"], [/^ssm_(alpha|beta)$/, "Zustand: Gates"], [/^ssm_/, "Zustand"], [/^token_embd$/, "Einbettungs-Matrix"], [/^output$/, "Ausgabe-Matrix"]];
+  const tensorName = (n) => (TENSOR.find(([re]) => re.test(n.replace(/\.(weight|bias)$/, ""))) || [, ""])[1];
+  const form = (f) => (f || []).map((z) => zahlDe(z)).join(" × ");
+  const GRUPPE = { attention: "Attention", ssm: "Zustand (SSM)", ffn: "Feed-Forward", norm: "Normierung", sonst: "Sonstiges" };
+
+  function trefferBei(ev) {
+    const a = V.aufbau[V.modell]; if (!a) return null;
+    const c = V.canvas, d = window.devicePixelRatio || 1, r = c.getBoundingClientRect();
+    const px = (ev.clientX - r.left) * (c.width / r.width), py = (ev.clientY - r.top) * (c.height / r.height);
+    const L = lage(a, c.width, c.height, d);
+    if (py < L.oben - 8 * d || py > L.unten + 18 * d) return null;
+    if (Math.abs(px - L.ein) <= 14 * d) return "ein";
+    if (Math.abs(px - L.aus) <= 14 * d) return "aus";
+    const i = Math.round((px - L.links) / L.sp - 0.5);
+    return i >= 0 && i < L.n && Math.abs(px - L.lx(i)) <= Math.max(L.sp / 2, 4 * d) ? i : null;
+  }
+  function waehle(w, fest = V.fest) {
+    V.fest = w != null && fest;
+    if (w === V.wahl) return;
+    V.wahl = w;
+    inspektorZeichnen();
+  }
+  function inspektorEreignisse() {
+    const c = V.canvas;
+    c.addEventListener("pointermove", (ev) => { if (ev.pointerType === "mouse" && !V.fest) waehle(trefferBei(ev)); });
+    c.addEventListener("pointerleave", (ev) => { if (ev.pointerType === "mouse" && !V.fest) waehle(null); });
+    c.addEventListener("click", (ev) => { const t = trefferBei(ev); if (t == null || (V.fest && t === V.wahl)) waehle(null, false); else waehle(t, true); });
+    c.addEventListener("keydown", (ev) => {
+      const a = V.aufbau[V.modell]; if (!a) return;
+      const folge = ["ein", ...a.schichten.map((_, i) => i), "aus"], pos = V.wahl == null ? -1 : folge.indexOf(V.wahl);
+      let neu;
+      if (ev.key === "ArrowRight" || ev.key === "ArrowDown") neu = folge[Math.min(folge.length - 1, pos + 1)];
+      else if (ev.key === "ArrowLeft" || ev.key === "ArrowUp") neu = folge[Math.max(0, pos < 0 ? 0 : pos - 1)];
+      else if (ev.key === "Home") neu = folge[0];
+      else if (ev.key === "End") neu = folge[folge.length - 1];
+      else if (ev.key === "Escape") { if (V.wahl != null) { waehle(null, false); ev.preventDefault(); } return; }
+      else return;
+      ev.preventDefault(); waehle(neu, true);
+    });
+  }
+  const zeile = (k, v) => el("div", { class: "in-i-z" }, el("span", {}, k), el("b", {}, v));
+  function tensorTabelle(ts) {
+    return el("div", { class: "in-i-tabrahmen" }, el("table", { class: "in-i-tab" },
+      el("tr", {}, el("th", {}, "Gewichte"), el("th", {}, "Form"), el("th", {}, "Typ"), el("th", {}, "Parameter")),
+      ts.map((t) => el("tr", {}, el("td", { title: t.name }, el("code", { translate: "no" }, t.name.replace(/\.(weight|bias)$/, "")), tensorName(t.name) ? el("small", {}, tensorName(t.name)) : null),
+        el("td", { translate: "no" }, form(t.form)), el("td", { translate: "no" }, t.typ || "?"), el("td", {}, gross(t.parameter))))));
+  }
+  function inspektorZeichnen() {
+    const box = V.insp, a = V.aufbau[V.modell];
+    if (!box) return;
+    if (V.wahl == null || !a) { box.hidden = true; box.replaceChildren(); return; }
+    const schliessen = el("button", { class: "in-i-zu", title: "Schließen (Esc)", "aria-label": "Schließen", onclick: () => { waehle(null, false); V.canvas.focus(); } }, "×");
+    let teile;
+    if (V.wahl === "ein" || V.wahl === "aus") {
+      const t = V.wahl === "ein" ? a.einbettung : a.ausgabe, gebunden = V.wahl === "aus" && !!a.ausgabe?.gebunden;
+      teile = [el("div", { class: "in-i-kopf" }, el("b", {}, V.wahl === "ein" ? "Einbettung" : "Ausgabe"), schliessen),
+        el("p", {}, V.wahl === "ein" ? "Jedes Token wird hier in einen Vektor übersetzt – eine Zeile dieser Matrix pro Token im Wortschatz."
+          : "Am Ende wird der Vektor mit dieser Matrix in einen Wert für jedes Token im Wortschatz umgerechnet – daraus entstehen die Wahrscheinlichkeiten der Kandidaten."),
+        el("div", { class: "in-i-fakten" },
+          a.wortschatz ? zeile("Wortschatz", zahlDe(a.wortschatz) + " Token") : null,
+          a.breite ? zeile("Breite", zahlDe(a.breite)) : null,
+          V.wahl === "aus" ? zeile("Eigene Matrix", gebunden ? "nein – dieselbe wie die Einbettung (gebunden)" : "ja") : null),
+        t ? tensorTabelle([t]) : el("p", {}, "Keine Gewichte in der Modelldatei gefunden.")];
+    } else {
+      const s = a.schichten[V.wahl], p = s.parameter || {}, summe = Object.values(p).reduce((x, y) => x + y, 0);
+      // Kopfgröße aus der echten Form der Key-Matrix (Spalten ÷ Key/Value-Köpfe); die Query-Matrix enthält bei manchen Modellen noch ein Gate
+      const k = (s.tensoren || []).find((t) => /^attn_k(\.weight)?$/.test(t.name));
+      const kopfDim = k && s.kv_koepfe ? Math.round((k.form?.[1] || 0) / s.kv_koepfe) : s.koepfe ? a.kopf_dim : null;
+      const erkl = [ERKL[s.typ] || ""];
+      if (s.typ === "lokal" && a.sliding_window) erkl.push(`Fenster: ${zahlDe(a.sliding_window)} Token.`);
+      if (s.moe && a.experten) {
+        erkl.push(`Danach wählt ein Router je Token ${a.experten_aktiv} von ${a.experten} Experten-Netzen.`);
+        if (s.geteilter_experte) erkl.push("Dazu rechnet immer ein geteilter Experte.");
+        erkl.push("Welche Experten gewählt werden, gibt Ollama nicht heraus.");
+      } else erkl.push("Danach verarbeitet ein Feed-Forward-Netz jedes Token einzeln.");
+      teile = [el("div", { class: "in-i-kopf" }, el("b", {}, `Schicht ${V.wahl + 1} von ${a.schichten.length}`),
+          el("span", { class: "in-i-typ", style: `--f:${FARBE[s.typ] || FARBE.attention}` }, TYP_NAME[s.typ] || s.typ), schliessen),
+        el("p", {}, erkl.filter(Boolean).flatMap((t, i) => (i ? [" ", t] : [t]))),
+        el("div", { class: "in-i-fakten" },
+          s.koepfe ? zeile("Attention-Köpfe", String(s.koepfe)) : null,
+          s.kv_koepfe ? zeile("Key/Value-Köpfe", String(s.kv_koepfe)) : null,
+          kopfDim ? zeile("Kopfgröße", zahlDe(kopfDim)) : null,
+          s.moe && a.experten ? zeile("Experten", `${a.experten_aktiv} von ${a.experten} je Token`) : null,
+          ...Object.entries(p).filter(([, v]) => v).sort((x, y) => y[1] - x[1]).map(([k, v]) => zeile(GRUPPE[k] || k, `${gross(v)} · ${s.quant?.[k] || "?"}`)),
+          zeile("Parameter gesamt", gross(summe))),
+        tensorTabelle((s.tensoren || []).filter((t) => !/norm|output_scale/.test(t.name))),
+        p.norm ? el("small", { class: "in-i-fuss" }, `Normierungs-Vektoren (${zahlDe(p.norm)} Werte) nicht einzeln aufgeführt.`) : null];
+    }
+    box.replaceChildren(...teile.filter(Boolean));
+    // neben die Spalte legen: rechts davon, in der rechten Hälfte links davon (schmale Breite: volle Breite)
+    const c = V.canvas, d = window.devicePixelRatio || 1, L = lage(a, c.width, c.height, d), r = c.getBoundingClientRect();
+    const xPx = (V.wahl === "ein" ? L.ein : V.wahl === "aus" ? L.aus : L.lx(V.wahl)) * r.width / c.width;
+    box.hidden = false;
+    box.classList.toggle("links", xPx > r.width / 2);
+    box.style.setProperty("--x", Math.round(xPx) + "px");
   }
 
   // ---- von außen: bei jedem Neuzeichnen des Fortschritts
