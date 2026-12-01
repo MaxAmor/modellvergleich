@@ -798,19 +798,20 @@ def alte_laeufe_rekonstruieren():
         return 0
     gruppen = {}
     for p, d in _ergebnisdateien():
-        tag_ = str(d.get("gestartet") or "")[:10] or "unbekannt"
+        # Tag: Start der Ergebnisdatei, sonst ihre letzte Änderung
+        tag_ = str(d.get("gestartet") or "")[:10] or datetime.fromtimestamp(p.stat().st_mtime).strftime("%Y-%m-%d")
         lid = "alt-" + tag_
         neu = 0
         for modus, lauf in (d.get("laeufe") or {}).items():
             for v in (lauf or {}).values():
-                if isinstance(v, dict) and not v.get("lauf"):
+                if isinstance(v, dict) and (not v.get("lauf") or v.get("lauf") == "alt-unbekannt"):   # „alt-unbekannt“: frühere Zuordnung ohne Datum
                     v["lauf"] = lid
                     neu += 1
                     g = gruppen.setdefault(lid, {"tag": tag_, "ds": set(), "modelle": set(), "modi": set(), "n": 0, "start": None, "ende": None})
                     g["ds"].add(d.get("datensatz") or p.parent.name); g["modelle"].add(d.get("modell")); g["modi"].add(modus); g["n"] += 1
         if neu:
             g = gruppen["alt-" + tag_]
-            st, fe = d.get("gestartet"), d.get("fertig")
+            st, fe = d.get("gestartet") or tag_ + "T00:00:00", d.get("fertig")
             g["start"] = min(filter(None, [g["start"], st])) if st else g["start"]
             g["ende"] = max(filter(None, [g["ende"], fe])) if fe else g["ende"]
             p.with_suffix(".tmp").write_text(json.dumps(d, ensure_ascii=False), encoding="utf8")
@@ -818,7 +819,7 @@ def alte_laeufe_rekonstruieren():
     if not gruppen:
         return 0
     with _laeufe_sperre:
-        liste = _laeufe_lesen()
+        liste = [x for x in _laeufe_lesen() if x.get("id") != "alt-unbekannt"]
         vorhanden = {x.get("id"): x for x in liste}
         for lid, g in gruppen.items():
             x = vorhanden.get(lid) or {"id": lid, "rekonstruiert": True, "ende": "fertig", "start": g["start"] or g["tag"] + "T00:00:00",
