@@ -412,8 +412,8 @@ def post_setup_gpu_status(request: Request) -> dict:
         raise HttpError(400, "Ungültige Adresse")
     try:
         with urllib.request.urlopen(url, timeout=4) as response:
-            now = json.load(response)["jetzt"]
-        return {"ok": True, "name": now["name"], "vram_max_gb": now["vram_max_gb"], "utilization": now["auslastung"]}
+            now = hardware.normalize_gpu_status(json.load(response))["now"]
+        return {"ok": True, "name": now["name"], "vram_max_gb": now["vram_max_gb"], "utilization": now["utilization"]}
     except urllib.error.HTTPError as error:
         error.close()
         return {"ok": False, "error": f"HTTP {error.code}"}

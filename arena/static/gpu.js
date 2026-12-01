@@ -8,7 +8,7 @@ async function loadGpu() {
   try {
     const r = await fetch("api/gpu", { cache: "no-store" });
     if (!r.ok) { $("#gpu").hidden = true; gpuPausedUntil = Date.now() + 30000; return; }   // no utilization available: retry in 30 s
-    // the GPU status sampler (arena/gpu_status.py) still answers with German keys: jetzt/auslastung/verlauf
+    // older GPU status samplers answer with German keys (jetzt/auslastung/verlauf) – accept both
     const j = await r.json(), now = j.now || j.jetzt, hist = j.history || j.verlauf || [];
     now.utilization ??= now.auslastung;
     $("#gpu").hidden = false;

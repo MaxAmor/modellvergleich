@@ -71,6 +71,19 @@ _remote_status = _TimedCache(GPU_STATUS_CACHE_S)
 _sampler = gpu_sampler.Sampler()
 
 
+
+def normalize_gpu_status(status: dict | None) -> dict | None:
+    """Accept both wire formats of the GPU status sampler: English (now/history/utilization) and the older German one."""
+    if not status:
+        return status
+    now = status.get("now") or status.get("jetzt")
+    if now is not None and "utilization" not in now and "auslastung" in now:
+        now = {**now, "utilization": now["auslastung"]}
+    rest = {k: v for k, v in status.items() if k not in ("jetzt", "verlauf")}
+    if now is not None:
+        now = {k: v for k, v in now.items() if k != "auslastung"}
+    return {**rest, "now": now, "history": status.get("history") or status.get("verlauf") or []}
+
 def _short_name(name: str) -> str:
     return name.replace("NVIDIA ", "").replace("GeForce ", "")
 
@@ -86,10 +99,10 @@ def _remote_gpu_status(url: str) -> dict | None:
 
 def gpu_status() -> dict | None:
     """Load: configured GPU server (gpu_status_url) > nvidia-smi in the container > nothing.
-    Wire format of the GPU server: {"jetzt": {...}, "verlauf": [...]} (see gpu_status.py)."""
+    Wire format of the GPU server: {"now": {...}, "history": [...]} (see gpu_status.py); older samplers send jetzt/verlauf."""
     url = settings.get("gpu_status_url")
     if url:
-        return _remote_status.get(lambda: _remote_gpu_status(url) or {}) or None
+        return normalize_gpu_status(_remote_status.get(lambda: _remote_gpu_status(url) or {}) or None)
     return _sampler.status() if gpu_sampler.available() else None
 
 
@@ -167,8 +180,9 @@ def _amd_card(fallback_name: str | None) -> dict | None:
 
 def _graphics_card() -> dict:
     status = gpu_status()
-    if status and status.get("jetzt"):
-        now = status["jetzt"]
+    status = normalize_gpu_status(status)
+    if status and status.get("now"):
+        now = status["now"]
         return {"name": _short_name(now["name"]), "vram_gb": round(now["vram_max_gb"]), "estimated": False, "vendor": "nvidia",
                 "source": "server" if settings.get("gpu_status_url") else "nvidia-smi"}
     name = os.environ.get("GPU_NAME") or None

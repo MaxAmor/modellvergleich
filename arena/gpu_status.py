@@ -7,7 +7,8 @@ On a GPU server in the network: copy this one file and start it, then enter the 
     python3 gpu_status.py --host 0.0.0.0 --port 11435      → http://<server>:11435/gpu
 
 Response (a wire format shared with older copies on GPU servers – field names stay as they are):
-{"jetzt": {"name", "auslastung", "vram_gb", "vram_max_gb", "watt", "temp", "t"}, "verlauf": [[t, auslastung, vram_gb, watt], …]}
+{"now": {"name", "utilization", "vram_gb", "vram_max_gb", "watt", "temp", "t"}, "history": [[t, utilization, vram_gb, watt], …]}
+(Older versions sent German keys: jetzt/auslastung/verlauf – the app still reads both.)
 Only hands out measurements, accepts no commands. Open the port only in a trusted network (e.g. VPN).
 """
 from __future__ import annotations
@@ -38,7 +39,7 @@ def measure() -> dict | None:
     except (OSError, subprocess.SubprocessError, IndexError, ValueError):
         return None
     number = lambda text: float(text) if text.replace(".", "", 1).isdigit() else 0.0
-    return {"name": name, "auslastung": number(load), "vram_gb": round(number(used) / 1024, 2), "vram_max_gb": round(number(total) / 1024, 1),
+    return {"name": name, "utilization": number(load), "vram_gb": round(number(used) / 1024, 2), "vram_max_gb": round(number(total) / 1024, 1),
             "watt": number(watt), "temp": number(temperature), "t": time.time()}
 
 
@@ -59,7 +60,7 @@ class Sampler:
             if sample:
                 with self._lock:
                     self.now = sample
-                    self.history.append([round(sample["t"], 1), sample["auslastung"], sample["vram_gb"], sample["watt"]])
+                    self.history.append([round(sample["t"], 1), sample["utilization"], sample["vram_gb"], sample["watt"]])
             time.sleep(SAMPLE_INTERVAL_S)
         self._thread = None
 
@@ -71,7 +72,7 @@ class Sampler:
             if self.now is None:
                 time.sleep(FIRST_SAMPLE_WAIT_S)
         with self._lock:
-            return {"jetzt": self.now, "verlauf": list(self.history)} if self.now else None
+            return {"now": self.now, "history": list(self.history)} if self.now else None
 
 
 if __name__ == "__main__":
