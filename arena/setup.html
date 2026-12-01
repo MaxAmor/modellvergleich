@@ -2,6 +2,7 @@
 <html lang="de">
 <head>
 <meta charset="utf-8">
+<script src="/static/migrate_storage.js"></script>
 <script src="/i18n.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Einrichtung · Modellvergleich</title>
@@ -10,15 +11,15 @@
 </head>
 <body>
 <div class="wrap">
-  <div class="kopf">
+  <div class="header">
     <div class="logo"><svg viewBox="0 0 24 24"><path d="M5 19v-6M10 19V8M15 19v-9M20 19V4"/></svg></div>
-    <div><h1 id="titel">Einrichtung</h1><p>Modellvergleich · Benchmark für lokale Modelle</p></div>
-    <a class="knopf klein" href="/" id="zum-dashboard" hidden>Zur App</a>
-    <button class="zu-x" id="zu-x" title="Schließen (Esc)" aria-label="Schließen" hidden><svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    <div><h1 id="page-title">Einrichtung</h1><p>Modellvergleich · Benchmark für lokale Modelle</p></div>
+    <a class="btn small" href="/" id="to-dashboard" hidden>Zur App</a>
+    <button class="close-x" id="close-x" title="Schließen (Esc)" aria-label="Schließen" hidden><svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
   </div>
-  <div id="rahmen">
-    <nav class="schritte glas" id="schritte"></nav>
-    <main class="karte glas" id="karte"></main>
+  <div id="frame">
+    <nav class="steps glass" id="steps"></nav>
+    <main class="card glass" id="step-card"></main>
   </div>
 </div>
 <script src="/static/setup.js"></script>

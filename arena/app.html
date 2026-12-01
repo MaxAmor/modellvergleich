@@ -2,6 +2,7 @@
 <html lang="de">
 <head>
 <meta charset="utf-8">
+<script src="static/migrate_storage.js"></script>
 <script src="i18n.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Modellvergleich</title>
@@ -11,48 +12,55 @@
 <script src="vendor/katex/katex.min.js"></script>
 </head>
 <body>
-<header><div class="wrap leiste">
-  <a class="titel" href="/" title="Modellvergleich"><span class="logo"><svg viewBox="0 0 24 24"><path d="M5 19v-6M10 19V8M15 19v-9M20 19V4"/></svg></span><h1>Modellvergleich</h1></a>
-  <div class="tabs glas" role="tablist" id="tabs"></div>
-  <div class="rechts">
-    <div class="gruppe glas sys" id="status" title="Verbindung zu Ollama und Grafikkarte">
-      <span class="punkt"></span><span id="status-text">verbinde …</span>
-      <span class="gpu" id="gpu" hidden><span class="trenner"></span><svg viewBox="0 0 120 26" preserveAspectRatio="none"><path class="fl"/><path class="ln"/><path class="vr"/></svg><span id="gpu-text"></span></span>
+<header><div class="wrap toolbar">
+  <a class="title" href="/" title="Modellvergleich"><span class="logo"><svg viewBox="0 0 24 24"><path d="M5 19v-6M10 19V8M15 19v-9M20 19V4"/></svg></span><h1>Modellvergleich</h1></a>
+  <div class="tabs glass" role="tablist" id="tabs"></div>
+  <div class="right">
+    <div class="group glass sys" id="status" title="Verbindung zu Ollama und Grafikkarte">
+      <span class="dot"></span><span id="status-text">verbinde …</span>
+      <span class="gpu" id="gpu" hidden><span class="divider"></span><svg viewBox="0 0 120 26" preserveAspectRatio="none"><path class="fl"/><path class="ln"/><path class="vr"/></svg><span id="gpu-text"></span></span>
     </div>
     <div class="dl-wrap" id="dl-wrap" hidden>
-      <button class="rund glas dl-knopf" id="dl-knopf" title="Downloads" aria-label="Downloads"><span class="dl-ring" id="dl-ring"></span><span class="dl-pfeil" data-i="runter"></span><span class="dl-zahl" id="dl-zahl" hidden></span></button>
-      <div class="dl-panel glas" id="dl-panel" hidden></div>
+      <button class="round glass dl-btn" id="dl-button" title="Downloads" aria-label="Downloads"><span class="dl-ring" id="dl-ring"></span><span class="dl-arrow" data-icon="download"></span><span class="dl-count" id="dl-count" hidden></span></button>
+      <div class="dl-panel glass" id="dl-panel" hidden></div>
     </div>
-    <a class="rund glas" href="/einrichtung" id="zahnrad" title="Einstellungen: Ollama, Hardware, Modelle, Prüfer, Sicherheit"><span data-i="zahnrad"></span></a>
+    <a class="round glass" href="/setup" id="settings-button" title="Einstellungen: Ollama, Hardware, Modelle, Prüfer, Sicherheit"><span data-icon="gear"></span></a>
   </div>
 </div></header>
 <main class="wrap">
-  <section class="seite" id="s-vergleich" data-titel="Benchmark">
-    <div class="zwei"><div class="panel glas" id="ar-links"></div><div class="ar-rechts"><div id="ar-lauf" hidden></div><div id="ar-innen" hidden></div><div class="panel glas" id="ar-rang" style="overflow-x:auto"></div></div></div>
+  <section class="page" id="tab-benchmark" data-title="Benchmark">
+    <div class="two-cols"><div class="panel glass" id="bench-side"></div><div class="bench-main"><div id="bench-progress" hidden></div><div id="bench-model-view" hidden></div><div class="panel glass" id="bench-ranking" style="overflow-x:auto"></div></div></div>
   </section>
-  <section class="seite" id="s-chat" data-titel="Chat">
-    <div class="drei">
-      <div class="panel glas links" id="ch-links"></div>
-      <div class="chat glas">
-        <div class="verlauf" id="verlauf"></div>
-        <div class="eingabe">
-          <div class="zeile"><textarea id="text" rows="1" placeholder="Nachricht an das Modell …"></textarea><button class="knopf primaer" id="senden" title="Senden (Enter)"><span data-i="pfeil"></span></button><button class="knopf" id="stopp" hidden>Stopp</button></div>
-          <div class="zeile" id="ch-optionen"></div>
-          <textarea id="system" rows="3" hidden placeholder="System-Prompt"></textarea>
+  <section class="page" id="tab-chat" data-title="Chat">
+    <div class="three-cols">
+      <div class="panel glass left" id="chat-side"></div>
+      <div class="chat glass">
+        <div class="history" id="chat-history"></div>
+        <div class="input">
+          <div class="row"><textarea id="chat-input" rows="1" placeholder="Nachricht an das Modell …"></textarea><button class="btn primary" id="chat-send" title="Senden (Enter)"><span data-icon="arrow"></span></button><button class="btn" id="chat-stop" hidden>Stopp</button></div>
+          <div class="row" id="chat-options"></div>
+          <textarea id="chat-system-prompt" rows="3" hidden placeholder="System-Prompt"></textarea>
         </div>
       </div>
-      <div class="panel glas ablauf" id="ablauf"></div>
+      <div class="panel glass flow-panel" id="chat-flow"></div>
     </div>
   </section>
-  <section class="seite" id="s-modelle" data-titel="Modelle">
-    <div class="panel glas"><div id="md-kopf" class="md-kopf"></div><div id="md-downloads" class="md-downloads" hidden></div><div id="md-liste" class="md-liste"></div></div>
+  <section class="page" id="tab-models" data-title="Modelle">
+    <div class="panel glass"><div id="models-header" class="models-header"></div><div id="models-downloads" class="models-downloads" hidden></div><div id="models-list" class="models-list"></div></div>
   </section>
-  <section class="seite" id="s-daten" data-titel="Daten">
-    <div class="zwei"><div class="panel glas" id="dt-links"></div><div class="panel glas" id="dt-rechts"></div></div>
+  <section class="page" id="tab-data" data-title="Daten">
+    <div class="two-cols"><div class="panel glass" id="data-side"></div><div class="panel glass" id="data-main"></div></div>
   </section>
 </main>
-<dialog id="fenster" class="fenster" aria-labelledby="fenster-titel"></dialog>
-<script src="static/app.js"></script>
+<dialog id="dialog" class="window" aria-labelledby="dialog-title"></dialog>
+<script src="static/core.js"></script>
+<script src="static/benchmark.js"></script>
+<script src="static/models.js"></script>
+<script src="static/chat.js"></script>
+<script src="static/gpu.js"></script>
+<script src="static/data.js"></script>
+<script src="static/markdown.js"></script>
+<script src="static/main.js"></script>
 <script src="model_view.js"></script>
 </body>
 </html>
