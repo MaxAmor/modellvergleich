@@ -154,7 +154,7 @@ Für den Datenbank-Import und das Add-on SymPy dann zusätzlich `pip install "ps
   dann kurz begrenzt (3 s, 512 MB, keine weiteren Prozesse), aber mit den Rechten der App. Nur mit Datensätzen aus vertrauenswürdiger Quelle einschalten.
 - Die Modelle laufen lokal in Ollama. **Ausnahme Prüfer:** Ist er eingerichtet, gehen Aufgabe, Musterlösung und Antworten an den eingestellten
   Cloud-Anbieter. Keine echten personenbezogenen Daten verwenden.
-- API-Schlüssel (Prüfer, Kaggle) bleiben auf dem Server (`/data/einstellungen.json`, nur für die App lesbar) und werden nie an den Browser gegeben.
+- API-Schlüssel (Prüfer, Kaggle) bleiben auf dem Server (`/data/settings.json`, nur für die App lesbar) und werden nie an den Browser gegeben.
   Der Prüfer-Schlüssel gilt nur für die eingestellte Adresse.
 
 ## Lizenz
