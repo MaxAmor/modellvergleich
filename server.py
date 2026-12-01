@@ -703,7 +703,7 @@ class Handler(BaseHTTPRequestHandler):
         if pfad == "/api/modell/pruefen":   # kann Ollama das Modell laden? (z. B. nach einem Ollama-Update)
             from arena import herausforderer as hf
             if hf.JOB.get("laeuft"):
-                return self._json(409, {"fehler": "Während ein Vergleich läuft, wird nicht geprüft."})
+                return self._json(409, {"fehler": "Während ein Benchmark läuft, wird nicht geprüft."})
             erg = ladepruefung.pruefe(modell)
             status_neu()
             return self._json(200, {"ladefehler": erg, "ollama": ladepruefung.info()})

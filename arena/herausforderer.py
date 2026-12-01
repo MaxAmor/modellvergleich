@@ -224,7 +224,7 @@ def loesche_eintraege(ds: str, ids: list) -> dict:
     if ds == "demo":
         raise ValueError("Der Demo-Datensatz bleibt unverändert.")
     if JOB.get("laeuft") and ds in (JOB.get("datensaetze") or [JOB.get("datensatz")]):
-        raise RuntimeError("Gerade läuft ein Vergleich auf diesem Datensatz – erst danach lassen sich Einträge löschen.")
+        raise RuntimeError("Gerade läuft ein Benchmark auf diesem Datensatz – erst danach lassen sich Einträge löschen.")
     ordner, weg = ordner_von(ds), {str(i) for i in ids}
     if not weg:
         raise ValueError("Nichts ausgewählt.")
@@ -799,7 +799,7 @@ def aufgaben_liste(ds: str) -> list[dict]:
 def alles_loeschen():
     """Gesamt-Reset: eigene Datensätze, Ergebnisse und Papierkorb löschen. Modelle in Ollama bleiben."""
     if JOB.get("laeuft"):
-        raise RuntimeError("Gerade läuft ein Vergleich – erst anhalten, dann zurücksetzen.")
+        raise RuntimeError("Gerade läuft ein Benchmark – erst anhalten, dann zurücksetzen.")
     for ordner in (DATENSAETZE, ORDNER, PAPIERKORB):
         shutil.rmtree(ordner, ignore_errors=True)
     _cache.clear()

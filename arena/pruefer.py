@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import re
 import time
+import urllib.error
 import urllib.request
 
 from arena import einstellungen
@@ -148,13 +149,33 @@ def urteil_frage(f: dict, ist: str) -> dict:
     k = schluessel()
     if not k:
         raise RuntimeError("Kein API-Schlüssel für den Prüfer hinterlegt")
+    if not str(ist or "").strip():
+        return {"richtig": False, "begruendung": "Keine Antwort (leer)"}   # kein Prüfer-Aufruf nötig
     text = (f"FRAGE:\n{f['frage'][:3000]}\n\n" + (f"KONTEXT:\n{f['kontext'][:3000]}\n\n" if f.get("kontext") else "")
             + f"SOLL-ANTWORT:\n{f['antwort'][:2000]}\n\nANTWORT DES MODELLS:\n{str(ist)[:3000]}\n\n"
             'Stimmt die Antwort des Modells inhaltlich mit der Soll-Antwort überein? Andere Formulierungen sind erlaubt, '
             'fehlende Kernaussagen oder Fehler nicht. Gib genau dieses JSON zurück: {"richtig": true|false, "begruendung": "<1 kurzer Satz>"}')
-    body = {"model": modell(), "messages": [{"role": "system", "content": "Du bist ein strenger, fairer Gutachter. Antworte nur mit JSON."},
-                                            {"role": "user", "content": text}], "temperature": 0, "max_tokens": 2000}
-    antwort = _anfrage(body, k)
-    roh = antwort["choices"][0]["message"].get("content") or ""
-    m = re.search(r"\{.*\}", roh, re.S)
-    return json.loads(m.group(0) if m else roh)
+    msgs = [{"role": "system", "content": "Du bist ein strenger, fairer Gutachter. Antworte nur mit JSON."}, {"role": "user", "content": text}]
+    letzter = None
+    for versuch in range(3):
+        # 1. normal · 2. ohne Nachdenken (leere Antwort = Budget fürs Nachdenken verbraucht) · 3. nochmal nach Pause
+        body = {"model": modell(), "messages": msgs, "temperature": 0, "max_tokens": 6000}
+        if versuch:
+            body["reasoning"] = {"enabled": False}
+        try:
+            antwort = _anfrage(body, k)
+        except urllib.error.HTTPError as fehler:   # 403/429/5xx: Anbieter-Limit oder Störung → kurz warten, nochmal
+            letzter = f"HTTP {fehler.code}: {fehler.read().decode(errors='replace')[:120]}"
+            time.sleep(3 * (versuch + 1) ** 2)
+            continue
+        roh = antwort["choices"][0]["message"].get("content") or ""
+        m = re.search(r"\{.*\}", roh, re.S)
+        try:
+            return json.loads(m.group(0) if m else roh)
+        except (json.JSONDecodeError, TypeError):
+            r = re.search(r'"richtig"\s*:\s*(true|false)', roh)   # kaputtes JSON, Urteil aber lesbar
+            if r:
+                b2 = re.search(r'"begruendung"\s*:\s*"([^"]*)', roh)
+                return {"richtig": r.group(1) == "true", "begruendung": b2.group(1) if b2 else "Prüfer-KI"}
+            letzter = "leere Antwort" if not roh.strip() else "ungültiges JSON"
+    raise RuntimeError(letzter or "keine Antwort")

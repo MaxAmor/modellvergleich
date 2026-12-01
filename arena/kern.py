@@ -273,7 +273,13 @@ def chat(modell: str, nachrichten: list[dict], schema: dict | None = None, think
         body["format"] = schema
     t = time.time()
     try:
-        r = _post("/api/chat", body)
+        try:
+            r = _post("/api/chat", body)
+        except (TimeoutError, OSError) as fehler:
+            if isinstance(fehler, urllib.error.HTTPError) or "timed out" not in str(fehler):
+                raise
+            t = time.time()   # Zeitüberschreitung (z. B. Ollama noch mit einer abgebrochenen Anfrage beschäftigt) → einmal neu
+            r = _post("/api/chat", body)
     except urllib.error.HTTPError as fehler:
         text = fehler.read().decode(errors="replace")
         if "think" in text.lower():  # Modell kennt keinen Thinking-Schalter → ohne versuchen

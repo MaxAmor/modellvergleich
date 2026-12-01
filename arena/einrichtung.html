@@ -30,14 +30,20 @@ button,select,textarea,input{font:inherit;color:inherit}
 h1{font-size:26px;margin:0;letter-spacing:-.02em}
 .kopf p{margin:0;color:var(--ink-2);font-size:15px}
 .kopf a{margin-left:auto}
+/* Modell-Liste: dasselbe Zeilenformat wie das Modelle-Fenster der App */
 .mw-inhalt{display:flex;flex-direction:column;gap:10px;margin-top:12px}
 .mw-abschnitt{display:flex;align-items:center;gap:8px;margin-top:6px}.mw-abschnitt b{font-size:15px}
-.mw-raster{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px}
-.mw-karte{display:flex;flex-direction:column;gap:8px;padding:14px;border-radius:16px;background:#fff;border:1px solid var(--linie);box-shadow:0 1px 3px rgba(30,40,80,.05);transition:box-shadow .12s,transform .12s}
-.mw-karte:hover{box-shadow:0 6px 18px rgba(30,40,80,.10);transform:translateY(-1px)}
-.mw-karte.da{opacity:.75}
+.mw-raster{display:flex;flex-direction:column;gap:8px}
+.mw-karte{display:grid;grid-template-columns:minmax(0,1fr) 140px;grid-template-areas:"kopf fuss" "meta fuss" "text fuss";column-gap:16px;row-gap:4px;align-items:center;padding:12px 14px;border-radius:16px;background:#fff;border:1px solid var(--linie);box-shadow:0 1px 3px rgba(30,40,80,.05);transition:box-shadow .12s}
+.mw-karte:hover{box-shadow:0 6px 18px rgba(30,40,80,.10)}
+.mw-karte > .mw-kopf{grid-area:kopf}.mw-karte > .mw-meta{grid-area:meta;padding-left:46px}.mw-karte > p{grid-area:text;padding-left:46px}.mw-karte > .mw-fuss{grid-area:fuss;margin-top:0}
+@media (max-width:560px){.mw-karte{grid-template-columns:1fr;grid-template-areas:"kopf" "meta" "text" "fuss";row-gap:8px}.mw-karte > .mw-meta,.mw-karte > p{padding-left:0}}
+.mw-karte.da > .mw-kopf,.mw-karte.da > .mw-meta,.mw-karte.da > p{opacity:.7}
 .mw-kopf{display:flex;align-items:center;gap:10px}
-.mw-av{width:36px;height:36px;border-radius:11px;display:grid;place-items:center;font-size:13px;font-weight:800;color:#fff;background:var(--farbe);flex:none}
+.mw-av{width:36px;height:36px;border-radius:11px;display:grid;place-items:center;font-size:13px;font-weight:800;color:#fff;background:var(--farbe);flex:none;position:relative;overflow:hidden}
+.mw-av img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#fff;padding:3px;box-sizing:border-box;opacity:0}
+.mw-av img.da{opacity:1}
+.mit-logo{color:transparent!important;background:#fff!important;box-shadow:inset 0 0 0 1px var(--linie)}
 .mw-name{display:flex;flex-direction:column;min-width:0;flex:1}
 .mw-name b{font-size:15px;line-height:1.2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mw-name small{font-size:12px;color:var(--ink-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -45,9 +51,10 @@ h1{font-size:26px;margin:0;letter-spacing:-.02em}
 .mw-meta{display:flex;flex-wrap:wrap;gap:4px}
 .mw-meta span{font-size:11.5px;padding:2px 8px;border-radius:999px;background:rgba(20,30,60,.06);color:var(--ink-2)}
 .mw-meta .mw-ampel.ok{background:var(--good-bg);color:#0b7a44}.mw-meta .mw-ampel.warn{background:var(--warn-bg);color:#7a5200}
-.mw-karte p{margin:0;font-size:13px;line-height:1.45;color:var(--ink-2);flex:1}
+.mw-karte p{margin:0;font-size:13px;line-height:1.45;color:var(--ink-2)}
 .mw-fuss{margin-top:auto}
-.knopf.mw-los{width:100%;justify-content:center;padding:8px}
+.mw-los{width:100%;border:1.5px solid var(--ink);background:#fff;color:var(--ink);border-radius:11px;padding:8px;font-weight:700;font-size:14px;cursor:pointer}
+.mw-los:hover{background:var(--ink);color:#fff}.mw-los:disabled{opacity:.5;cursor:default}
 .mw-da{display:block;text-align:center;font-size:13.5px;font-weight:700;color:#0b7a44;padding:8px}
 .mw-prozent small{font-size:12.5px;color:var(--ink-2);font-variant-numeric:tabular-nums}
 .fortschritt.wartet i{width:30% !important;background:rgba(42,120,214,.35);animation:dl-warte 1.6s ease-in-out infinite}
@@ -290,7 +297,7 @@ function start(k) {
   k.append(el("h2", {}, E.eingerichtet ? "Einstellungen" : "Willkommen"),
     el("p", { class: "unter" }, "Vergleiche lokale Sprachmodelle auf deinen eigenen Daten – Fragen aus jedem Thema oder Bewertungsaufgaben. Zum Ausprobieren sind Demo-Daten dabei."),
     el("div", { class: "tour" },
-      el("div", {}, el("b", {}, "Vergleich"), el("small", {}, "Beliebig viele Modelle treten auf demselben Datensatz an. Die Rangliste zeigt, welches am häufigsten richtig liegt.")),
+      el("div", {}, el("b", {}, "Benchmark"), el("small", {}, "Beliebig viele Modelle treten auf demselben Datensatz an. Die Rangliste zeigt, welches am häufigsten richtig liegt.")),
       el("div", {}, el("b", {}, "Chat"), el("small", {}, "Frei mit den Modellen chatten oder eine Aufgabe aus dem Datensatz bewerten lassen – mehrere Modelle nebeneinander.")),
       el("div", {}, el("b", {}, "Daten"), el("small", {}, "Eigene Fragen als Datei (CSV, Excel, JSON …) oder direkt aus Hugging Face, Kaggle, einem Link oder einer Datenbank."))),
     el("p", { class: "leer", style: "margin:16px 0 0;font-size:15px" }, "Die Einrichtung dauert 2–5 Minuten plus Download der Modelle. Alles lässt sich später über das Zahnrad oben rechts ändern."));
@@ -482,6 +489,24 @@ function hardware(k) {
 
 /* ---------- 4 Modelle ---------- */
 const maxGb = () => E.vram_gb ? Math.max(E.vram_gb - 1.5, 1.5) : 6;
+// Hersteller-Logos wie in der App (über den eigenen Server von Hugging Face, zwischengespeichert); ohne Internet bleiben die Buchstaben
+const FAMILIE_ORG = [[/qwen|qwq/i, "Qwen"], [/gemma|codegemma/i, "google"], [/llama/i, "meta-llama"], [/mistral|ministral|magistral|devstral|mixtral|codestral/i, "mistralai"],
+  [/\bphi/i, "microsoft"], [/deepseek|\br1\b/i, "deepseek-ai"], [/granite/i, "ibm-granite"], [/lfm/i, "LiquidAI"], [/smollm/i, "HuggingFaceTB"], [/olmo/i, "allenai"],
+  [/nemotron/i, "nvidia"], [/glm/i, "zai-org"], [/exaone/i, "LGAI-EXAONE"], [/falcon/i, "tiiuae"], [/gpt-oss/i, "openai"], [/hermes/i, "NousResearch"]];
+const HF_ORG_NAME = { alibaba: "Qwen", google: "google", meta: "meta-llama", microsoft: "microsoft", mistral: "mistralai", ibm: "ibm-granite", deepseek: "deepseek-ai", nvidia: "nvidia" };
+const logoOrg = (...texte) => {
+  const t = texte.filter(Boolean).join(" ");
+  for (const [re, org] of FAMILIE_ORG) if (re.test(t)) return org;
+  const m = t.match(/(?:hf\.co\/)?([A-Za-z0-9][\w.-]*)\/[\w.-]+/); if (m) return m[1];
+  return HF_ORG_NAME[(texte[texte.length - 1] || "").toLowerCase().split(/[ ·]/)[0]] || null;
+};
+const mitLogo = (span, org) => {
+  if (!org) return span;
+  span.append(el("img", { src: "/api/logo?org=" + encodeURIComponent(org), alt: "",
+    onload: function () { this.classList.add("da"); span.classList.add("mit-logo"); }, onerror: function () { this.remove(); } }));
+  return span;
+};
+
 function modelle(k) {
   const verbunden = aktuell()?.ok;
   k.append(el("h2", {}, "Modelle installieren"),
@@ -495,12 +520,12 @@ function modelle(k) {
   /* eine Karte wie im Modelle-Fenster der App: Basismodell (Ollama-Bibliothek) oder Hugging Face */
   const FARBEN = ["#2a78d6", "#eb6834", "#1baf7a", "#e09b00", "#e87ba4", "#6250d6", "#3b9fbf", "#9a6b2f"];
   const farbeVon = (t) => FARBEN[[...String(t)].reduce((a, c) => a + c.charCodeAt(0), 0) % FARBEN.length];
-  const avatar = (text, f) => el("span", { class: "mw-av", style: `--farbe:${f}` }, (text || "?").replace(/[^A-Za-zÄÖÜ]/g, "").slice(0, 2).toUpperCase() || "KI");
+  const avatar = (text, f, org) => mitLogo(el("span", { class: "mw-av", style: `--farbe:${f}` }, (text || "?").replace(/[^A-Za-zÄÖÜ]/g, "").slice(0, 2).toUpperCase() || "KI"), org);
   const zeile = (r) => {
     const da = istDa(r), passt = r.passt !== false;
     const fuss = el("div", { class: "mw-fuss" });
     let fehler = null;
-    const knopf = el("button", { class: "knopf install mw-los", onclick: async () => {
+    const knopf = el("button", { class: "mw-los", onclick: async () => {
       knopf.disabled = true; fehler = null;
       try {
         let quant = r.quant;
@@ -522,9 +547,9 @@ function modelle(k) {
     const hoer = () => { if (!fuss.isConnected && fuss.dataset.gesehen) DLW.hoerer.delete(hoer); else { if (fuss.isConnected) fuss.dataset.gesehen = 1; aktualisiere(); } };
     DLW.hoerer.add(hoer); aktualisiere();
     karte = el("div", { class: "mw-karte" + (da ? " da" : "") },
-      el("div", { class: "mw-kopf" }, avatar(r.hersteller || r.titel, farbeVon(r.id)),
+      el("div", { class: "mw-kopf" }, avatar(r.hersteller || r.titel, farbeVon(r.id), logoOrg(r.id, r.titel, r.hersteller)),
         el("div", { class: "mw-name" }, el("b", {}, r.titel), el("small", {}, r.hersteller || r.id)),
-        r.basis ? el("span", { class: "mw-marke" }, "Im Vergleich") : ""),
+        r.basis ? el("span", { class: "mw-marke" }, "Im Benchmark") : ""),
       el("div", { class: "mw-meta" }, ...(r.meta || []).map((m) => el("span", {}, m)),
         el("span", { class: "mw-ampel " + (passt ? "ok" : "warn") }, passt ? (vram ? "passt auf deine Karte" : "läuft auch ohne Grafikkarte") : (vram ? "zu groß – langsam" : "ohne Grafikkarte langsam"))),
       r.warum ? el("p", {}, r.warum) : "", fuss);
@@ -539,7 +564,7 @@ function modelle(k) {
   const raster = (karten) => el("div", { class: "mw-raster" }, karten);
   let vorschlaege = null;
   const gruppe = (titel) => el("div", { class: "mw-abschnitt" }, el("b", {}, titel));
-  const zeigeStart = () => liste.replaceChildren(gruppe("Die Modelle aus dem Vergleich"), raster(basis.map(zeile)), gruppe("Vorschläge von Hugging Face"),
+  const zeigeStart = () => liste.replaceChildren(gruppe("Die Basismodelle des Benchmarks"), raster(basis.map(zeile)), gruppe("Vorschläge von Hugging Face"),
     vorschlaege == null ? lade("lade Vorschläge …", false) : vorschlaege.length ? raster(vorschlaege.map(zeile)) : el("p", { class: "klein" }, "Keine Vorschläge, die auf deine Karte passen."));
   const q = el("input", { placeholder: "Hugging Face durchsuchen, z. B. llama, mistral, phi …", style: "flex:1;padding:10px 13px;border-radius:12px;border:1px solid var(--linie);background:#fff" });
   const suche = async () => {
@@ -724,7 +749,7 @@ function fertig(k) {
   const zeile = (stand, titel, text) => el("div", { class: "status" }, el("i", { class: "p " + stand }), el("b", {}, titel), el("span", {}, text));
   const gpuText = TEST ? (TEST.anteil_gpu >= 0.99 ? "Modelle laufen auf der Grafikkarte" : TEST.anteil_gpu > 0 ? "Modelle laufen teilweise auf der CPU" : "Modelle laufen auf der CPU (langsam)") : "noch nicht getestet";
   k.append(el("h2", {}, ok ? "Alles bereit" : "Bereit – ohne Live-Funktionen"),
-    el("p", { class: "unter" }, ok ? "So ist dein Modellvergleich eingerichtet:" : "Ollama ist nicht verbunden. Du kannst Daten ansehen; Vergleich und Chat brauchen Ollama."),
+    el("p", { class: "unter" }, ok ? "So ist dein Modellvergleich eingerichtet:" : "Ollama ist nicht verbunden. Du kannst Daten ansehen; Benchmark und Chat brauchen Ollama."),
     el("div", { class: "status-liste" },
       zeile(ok ? "ok" : "warn", "Ollama", ok ? `verbunden · Version ${o.version}` : "nicht verbunden"),
       zeile(E.vram_gb ? "ok" : "", "Grafikkarte", (E.gpu_name || er.name || (E.vram_gb ? "Grafikkarte" : "keine")) + (E.vram_gb ? ` · ${zahl(E.vram_gb, 0)} GB` : "") + " · " + gpuText),
@@ -734,7 +759,7 @@ function fertig(k) {
     el("div", { class: "abschnitt" }, "Als Nächstes"),
     el("div", { class: "weiter-karten" },
       karte(1, "Daten wählen", "Demo-Daten nutzen oder eigene Fragen laden – als Datei oder aus Hugging Face, Kaggle, Link oder Datenbank.", "Daten öffnen", "/#daten"),
-      karte(2, "Modelle vergleichen", "Im Tab „Vergleich“ Modelle auswählen und starten – die Rangliste zeigt, welches am besten bewertet.", "Vergleich öffnen", "/#vergleich", !ok),
+      karte(2, "Modelle vergleichen", "Im Tab „Benchmark“ Modelle auswählen und starten – die Rangliste zeigt, welches am besten bewertet.", "Benchmark öffnen", "/#vergleich", !ok),
       karte(3, "Chatten und testen", "Einzelne Aufgaben bewerten lassen oder frei chatten, mehrere Modelle nebeneinander.", "Chat öffnen", "/#chat", !ok)),
     el("p", { class: "leer", style: "font-size:14px;margin:14px 0 0" }, "Alle Einstellungen öffnest du jederzeit über das Zahnrad oben rechts."));
   unten(k, { weiter: "Los geht's", beiWeiter: async () => { await speichere({ eingerichtet: true }); history.replaceState(null, "", "/einrichtung"); zurApp("/"); return false; } });

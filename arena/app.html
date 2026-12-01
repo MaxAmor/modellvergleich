@@ -691,7 +691,7 @@ tr.lade-weg td{opacity:.75}
   </div>
 </div></header>
 <main class="wrap">
-  <section class="seite" id="s-vergleich" data-titel="Vergleich">
+  <section class="seite" id="s-vergleich" data-titel="Benchmark">
     <div class="zwei"><div class="panel glas" id="ar-links"></div><div class="ar-rechts"><div id="ar-lauf" hidden></div><div class="panel glas" id="ar-rang" style="overflow-x:auto"></div></div></div>
   </section>
   <section class="seite" id="s-chat" data-titel="Chat">
@@ -917,7 +917,7 @@ function zeichneArena() {
   if (job.laeuft) AR.letzterJob = job;
   if (AR.haelt && !job.laeuft) {   // Anhalten ist durch → Rückmeldung
     const j = AR.letzterJob || {};
-    toast(`Vergleich angehalten · ${(j.i || 0).toLocaleString("de-DE")} von ${(j.n || 0).toLocaleString("de-DE")} Antworten gespeichert. Beim nächsten Start geht es dort weiter.`);
+    toast(`Benchmark angehalten · ${(j.i || 0).toLocaleString("de-DE")} von ${(j.n || 0).toLocaleString("de-DE")} Antworten gespeichert. Beim nächsten Start geht es dort weiter.`);
     AR.haelt = false;
   }
   if (job.laeuft) AR.timer = setTimeout(async () => { await ladeDatensaetze(); AR.mehr.alt = true; if (S.tab === "s-vergleich") zeichneArena(); }, job.stoppt || AR.haelt ? 1000 : 3000);
@@ -1059,7 +1059,7 @@ function zeichneLauf(job) {
   tausche(box, el("div", { class: "al-karte glas" + (haelt ? " haelt" : "") },
     el("div", { class: "al-kopf" },
       el("span", { class: "al-puls" }),
-      el("div", { class: "al-titel" }, el("b", {}, haelt ? "Wird angehalten …" : "Vergleich läuft"),
+      el("div", { class: "al-titel" }, el("b", {}, haelt ? "Wird angehalten …" : "Benchmark läuft"),
         el("span", {}, haelt ? `${name(job.modell)} rechnet noch die aktuelle Antwort fertig – danach ist Schluss, alles bisher Gerechnete bleibt gespeichert.` : `${name(job.modell)} · ${job.modus ? MODI[job.modus].name : "startet …"}`)),
       el("div", { class: "al-prozent" }, el("b", {}, Math.floor(p * 100) + " %"), el("small", {}, job.rest_s ? restText(job.rest_s) : "Restzeit wird berechnet …"))),
     el("div", { class: "fortschritt al-balken" }, el("i", { style: `width:${p * 100}%` })),
@@ -1364,7 +1364,7 @@ async function zeichneModelleTab() {
           m.experten ? `MoE ${m.experten_aktiv || "?"}/${m.experten}` : null].filter(Boolean).join(" · "))),
       el("div", { class: "md-aktionen" },
         aktion("chat", "Im Chat testen", () => { CH.modus = "eins"; CH.modell = m.tag; localStorage.setItem("mv-chatmodell", m.tag); zeige("s-chat"); }),
-        aktion("pokal", "Im Vergleich auswählen", () => { AR.auswahl.add(m.tag); localStorage.setItem("mv-auswahl", JSON.stringify([...AR.auswahl])); zeige("s-vergleich"); }),
+        aktion("pokal", "Im Benchmark auswählen", () => { AR.auswahl.add(m.tag); localStorage.setItem("mv-auswahl", JSON.stringify([...AR.auswahl])); zeige("s-vergleich"); }),
         S.einst.modelle_verwalten ? aktion("muell", "Löschen", async () => {
           if (!confirm(`${name(m.tag)} löschen? Die Modelldatei wird aus Ollama entfernt.`)) return;
           try { await api("api/modell/loeschen", { modell: m.tag }); await ladeStatus(); zeichneModelleTab(); } catch (err) { alert(err.message); } }, "weg") : null));
@@ -1447,7 +1447,7 @@ function modellFenster() {
     return el("div", { class: "mw-karte" + (da ? " da" : "") },
       el("div", { class: "mw-kopf" }, avatar(r.hersteller || r.titel, r.farbe || "#2a78d6", logoOrg(r.id, r.titel, r.hersteller)),
         el("div", { class: "mw-name" }, el("b", {}, r.titel), el("small", {}, r.hersteller || r.id)),
-        r.basis ? el("span", { class: "mw-marke" }, "Im Vergleich") : null),
+        r.basis ? el("span", { class: "mw-marke" }, "Im Benchmark") : null),
       el("div", { class: "mw-meta" }, ...(r.meta || []).map((m) => typeof m === "string" ? el("span", {}, m) : el("span", { class: m.cls, title: m.title }, m.text)),
         el("span", { class: "mw-ampel " + (passt ? "ok" : "warn") }, passt ? "passt auf deine Karte" : "zu groß – langsam")),
       r.warum ? el("p", {}, r.warum) : null, fuss);
