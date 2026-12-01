@@ -366,6 +366,7 @@
     "Ein Cloud-Modell vergleicht jede Antwort mit der Soll-Lösung – genau, kostet beim Anbieter.": "A cloud model compares every answer with the reference solution – accurate, costs money at the provider.",
     "Nur geschätzt über Wortüberlappung mit der Soll-Lösung – kostenlos, bei Rechenwegen ungenau.": "Only estimated via word overlap with the reference solution – free, inaccurate for worked solutions.",
     "Freie Antworten werden in diesem Lauf ohne Prüfer-KI nur geschätzt": "Free answers are only estimated without AI grader in this run",
+    "braucht Prüfer": "needs grader", "Kein Prüfer-Schlüssel hinterlegt.": "No grader key stored.",
     "Keine Antwort (leer)": "No answer (empty)",
     " – älteres Modell, neuere sind meist besser": " – older model, newer ones are usually better", "Modell hat keinen Reasoning-Modus": "Model has no reasoning mode", "Modell kann keine Bilder lesen": "Model can’t read images",
   };
@@ -479,6 +480,9 @@
     [/^(.+) (hat|haben) Fragen ohne feste Antwortform\.$/, "$1 contain(s) questions without a fixed answer format."],
     [/^noch \$(.+) von \$(.+)$/, "$$1 of $$2 left"], [/^bisher \$(.+) verbraucht$/, "$$1 used so far"],
     [/^Limit des Schlüssels aufgebraucht \((.+) von (.+) \$\)$/, "The key’s limit is used up ($1 of $2 $)"],
+    [/^(?:(\d+) von (\d+) Fragen haben eine freie Antwort|Der Datensatz hat Fragen mit freier Antwort) – sicher bewerten kann sie nur die Prüfer-KI\. ?(Gerade nicht verfügbar, ohne Prüfer wird nur geschätzt\. )?(.*)$/,
+      "$1/$2 questions have a free answer – only the AI grader can grade them reliably. $3$4", true],
+    [/^Gerade nicht verfügbar, ohne Prüfer wird nur geschätzt\. $/, "Currently unavailable – without grader answers are only estimated. "],
     [/^Bewertungen · (.+)$/, "gradings · $1"], [/^· ([\d.,]+) Antworten$/, "· $1 answers"], [/^(.+) Mrd\. Parameter$/, "$1 B parameters"],
     [/^(.+) · (\d+) P\. · (\d+) Antworten$/, "$1 · $2 pts. · $3 answers"], [/^Restzeit: (.+)$/, "Time left: $1"],
   ];

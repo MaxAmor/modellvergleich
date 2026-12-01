@@ -443,6 +443,8 @@ main{padding-bottom:20px}
 .in-stat{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:rgba(232,237,248,.7)}.in-stat b{color:#fff}.in-stat code{color:#fff}
 .in-echt{margin:10px 0 0;font-size:11px;color:rgba(232,237,248,.45);line-height:1.4}
 @media (max-width:900px){.in-buehne,.in-unten{grid-template-columns:1fr}.in-netz{height:220px}}
+.pruefer-marke{background:rgba(42,120,214,.12)!important;color:#1d5fae!important;cursor:help;white-space:nowrap}
+.pruefer-marke.warn{background:var(--warn-bg)!important;color:#7a5200!important}
 .pw{margin-top:14px;padding:12px;border-radius:14px;border:1px solid var(--linie);background:rgba(255,255,255,.55);display:flex;flex-direction:column;gap:7px}
 .pw.warn{border-color:rgba(232,162,0,.45)}
 .pw-kopf{display:flex;flex-direction:column}.pw-kopf b{font-size:14px}.pw-kopf small{font-size:12px;color:var(--ink-3)}
@@ -979,6 +981,18 @@ function prueferStand(frisch) {
   api("api/pruefer/stand" + (frisch ? "?frisch=1" : "")).then((d) => { const neu = JSON.stringify(d) !== JSON.stringify(AR.pst); AR.pst = d; if (neu && S.tab === "s-vergleich") { $("#ar-links")._html = null; zeichneArena(); } }).catch(() => {});
 }
 const prueferNutzbar = () => !!(AR.pst?.gesetzt && !AR.pst?.gesperrt);
+// Markierung an Datensätzen mit freien Antworten: brauchen den Prüfer (gelb, wenn er gerade nicht verfügbar ist)
+const brauchtPruefer = (d) => istFragen(d) && (d.wertungen || []).includes("ki");
+function prueferMarke(d) {
+  if (!brauchtPruefer(d)) return null;
+  prueferStand(false);
+  const ok = prueferNutzbar(), n = d.frei;
+  const grund = !AR.pst ? "" : !AR.pst.gesetzt ? "Kein Prüfer-Schlüssel hinterlegt." : AR.pst.gesperrt || "";
+  return el("span", { class: "ma-stand pruefer-marke" + (AR.pst && !ok ? " warn" : ""),
+    title: (n ? `${n} von ${d.aufgaben} Fragen haben eine freie Antwort` : "Der Datensatz hat Fragen mit freier Antwort") +
+      " – sicher bewerten kann sie nur die Prüfer-KI. " + (AR.pst && !ok ? "Gerade nicht verfügbar, ohne Prüfer wird nur geschätzt. " + grund : "") },
+    AR.pst && !ok ? "braucht Prüfer" : "Prüfer");
+}
 const prueferAn = () => AR.pruefer && prueferNutzbar();
 function prueferWahl(mitKi) {
   prueferStand(false);
@@ -1123,7 +1137,7 @@ function zeichneArena() {
       el("span", { class: "ma-av ds-av" + (fr ? "" : " bew"), html: ic(fr ? "liste" : "stift") }),
       el("span", { class: "ma-text" }, el("b", {}, d.name),
         el("small", {}, fr ? `${d.aufgaben} Fragen · ${(d.wertungen || []).map((w) => WERTUNG_TEXT[w]).join(", ")}` : `${d.aufgaben} Aufgaben · ${d.antworten} Antworten`)),
-      laeuftHier ? el("span", { class: "ma-stand" }, "läuft") : d.id === "demo" ? el("span", { class: "ma-stand" }, "Demo") : "");
+      prueferMarke(d), laeuftHier ? el("span", { class: "ma-stand" }, "läuft") : d.id === "demo" ? el("span", { class: "ma-stand" }, "Demo") : "");
   })));
   const mitBew = gewDs.some((d) => !istFragen(d));
   const mitFragen = gewDs.some((d) => istFragen(d));
@@ -2399,7 +2413,7 @@ async function zeichneDaten() {
     S.einst.demo ? null : el("button", { class: "ma-neu", style: "width:100%;margin-top:8px", onclick: () => setzeDemo(true) }, el("span", {}, "+"), "Demo-Datensatz laden"),
     el("div", { class: "etikett" }, "Datensätze"),
     sicht.length ? el("div", { class: "ds-karten", style: "grid-template-columns:1fr" }, sicht.map((d) => el("div", { class: "ds-k" + (d.id === S.ds ? " an" : ""), onclick: async () => { S.ds = d.id; localStorage.setItem("mv-ds", S.ds); await ladeDatensaetze(); zeichneDaten(); } },
-      el("div", { style: "display:flex;align-items:center;gap:8px" }, el("b", {}, d.name), d.eigen ? el("button", { class: "ds-weg", title: "Datensatz entfernen", "aria-label": "Datensatz entfernen", html: ic("muell"),
+      el("div", { style: "display:flex;align-items:center;gap:8px" }, el("b", {}, d.name), prueferMarke(d), d.eigen ? el("button", { class: "ds-weg", title: "Datensatz entfernen", "aria-label": "Datensatz entfernen", html: ic("muell"),
         onclick: (ev) => { ev.stopPropagation(); datensatzEntfernen(d); } })
         : [el("span", { class: "badge", style: "margin-left:auto" }, "mitgeliefert"),
            el("button", { class: "ds-weg", style: "margin-left:4px", title: "Demo-Datensatz entfernen (lässt sich jederzeit wieder laden)", "aria-label": "Demo-Datensatz entfernen", html: ic("muell"),

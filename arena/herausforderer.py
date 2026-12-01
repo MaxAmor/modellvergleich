@@ -88,7 +88,8 @@ def _beschreibe_neu(ordner: Path) -> dict:
             return {"typ": "fragen", "faecher": [], "aufgaben": 0, "antworten": 0, "fehler": str(fehler)[:200]}
         themen = sorted({x["thema"] for x in f if x.get("thema")})
         return {"typ": "fragen", "faecher": themen or ["allgemein"], "aufgaben": len(f), "antworten": len(f),
-                "wertungen": sorted({x["wertung"] for x in f}), "bilder": sum(1 for x in f if x.get("bild"))}
+                "wertungen": sorted({x["wertung"] for x in f}), "bilder": sum(1 for x in f if x.get("bild")),
+                "frei": sum(1 for x in f if x.get("wertung") == "ki")}   # Fragen, die nur ein Prüfer sicher bewerten kann
     try:
         e = kern.lade_eintraege(ordner)
     except Exception as fehler:
