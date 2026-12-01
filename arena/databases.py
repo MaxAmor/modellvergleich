@@ -1,373 +1,394 @@
-"""Datenbanken als Datenquelle: nur lesend, höchstens MAX_ZEILEN Zeilen, der Zugang wird nicht gespeichert.
+"""Databases as a data source: read-only, at most MAX_ROWS rows, credentials are never stored.
 
-SQL über Treiber (PostgreSQL-Familie, MySQL-Familie, SQL Server, Oracle), MongoDB über pymongo,
-alles mit HTTP-Schnittstelle (ClickHouse, Elasticsearch/OpenSearch, CouchDB, Neo4j, Snowflake) nur mit der Standardbibliothek.
-Die Oberfläche baut ihr Formular aus ARTEN – neue Datenbanken brauchen nur einen Eintrag hier und eine Lesefunktion.
+SQL via drivers (PostgreSQL family, MySQL family, SQL Server, Oracle), MongoDB via pymongo,
+everything with an HTTP interface (ClickHouse, Elasticsearch/OpenSearch, CouchDB, Neo4j, Snowflake) with the standard library only.
+The UI builds its form from KINDS (id, name, group, family, port, fields, labels, placeholders, hint, ssl) – a new database needs only an entry here and a reader function.
 """
+from __future__ import annotations
+
 import base64
 import datetime as dt
 import decimal
 import json
 import os
 import re
-import ssl as ssl_mod
+import ssl
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from collections.abc import Callable
 
-MAX_ZEILEN = 5000
-CA = "/etc/ssl/certs/ca-certificates.crt"
+MAX_ROWS = 5000
+CA_FILE = "/etc/ssl/certs/ca-certificates.crt"
+CONNECT_TIMEOUT_S = 10
+QUERY_TIMEOUT_S = 30
+HTTP_TIMEOUT_S = 40
+MAX_RESPONSE_BYTES = 50 * 1024 * 1024
+SNOWFLAKE_WAIT_S = 40
+ERROR_TEXT_LENGTH = 300
 
-SQL_FELDER = ["host", "port", "datenbank", "nutzer", "passwort", "ssl", "abfrage"]
-# Jede Art: id, Name, Gruppe (Abschnitt im Auswahlfeld), Familie (Lesefunktion), Standard-Port, Felder, Beschriftungen, Platzhalter, Hinweis
-ARTEN = [
-    # PostgreSQL und alles, was dasselbe Protokoll spricht
-    {"id": "postgres", "name": "PostgreSQL", "gruppe": "SQL", "familie": "postgres", "port": 5432, "felder": SQL_FELDER},
-    {"id": "supabase", "name": "Supabase", "gruppe": "SQL", "familie": "postgres", "port": 5432, "felder": SQL_FELDER, "ssl": True,
-     "hinweis": "Server und Zugang unter Project Settings → Database (Connection string)."},
-    {"id": "neon", "name": "Neon", "gruppe": "SQL", "familie": "postgres", "port": 5432, "felder": SQL_FELDER, "ssl": True},
-    {"id": "cockroach", "name": "CockroachDB", "gruppe": "SQL", "familie": "postgres", "port": 26257, "felder": SQL_FELDER},
-    {"id": "timescale", "name": "TimescaleDB", "gruppe": "SQL", "familie": "postgres", "port": 5432, "felder": SQL_FELDER},
-    {"id": "yugabyte", "name": "YugabyteDB", "gruppe": "SQL", "familie": "postgres", "port": 5433, "felder": SQL_FELDER},
-    {"id": "redshift", "name": "Amazon Redshift", "gruppe": "SQL", "familie": "postgres", "port": 5439, "felder": SQL_FELDER, "ssl": True},
-    # MySQL-Protokoll
-    {"id": "mysql", "name": "MySQL", "gruppe": "SQL", "familie": "mysql", "port": 3306, "felder": SQL_FELDER},
-    {"id": "mariadb", "name": "MariaDB", "gruppe": "SQL", "familie": "mysql", "port": 3306, "felder": SQL_FELDER},
-    {"id": "tidb", "name": "TiDB", "gruppe": "SQL", "familie": "mysql", "port": 4000, "felder": SQL_FELDER},
-    {"id": "planetscale", "name": "PlanetScale", "gruppe": "SQL", "familie": "mysql", "port": 3306, "felder": SQL_FELDER, "ssl": True},
-    {"id": "singlestore", "name": "SingleStore", "gruppe": "SQL", "familie": "mysql", "port": 3306, "felder": SQL_FELDER},
-    # weitere SQL-Datenbanken
-    {"id": "mssql", "name": "Microsoft SQL Server / Azure SQL", "gruppe": "SQL", "familie": "mssql", "port": 1433, "felder": SQL_FELDER[:5] + ["abfrage"],
-     "platzhalter": {"abfrage": "SELECT TOP 500 frage, antwort, thema FROM quiz"}},
-    {"id": "oracle", "name": "Oracle", "gruppe": "SQL", "familie": "oracle", "port": 1521, "felder": SQL_FELDER[:5] + ["abfrage"],
-     "beschriftung": {"datenbank": "Service-Name"}, "platzhalter": {"datenbank": "FREEPDB1", "abfrage": "SELECT frage, antwort, thema FROM quiz"}},
-    {"id": "clickhouse", "name": "ClickHouse", "gruppe": "SQL", "familie": "clickhouse", "port": 8123, "felder": SQL_FELDER,
-     "hinweis": "HTTP-Schnittstelle (8123, mit SSL meist 8443)."},
-    {"id": "sqlite", "name": "SQLite-Datei", "gruppe": "SQL", "familie": "datei", "felder": [],
-     "hinweis": "SQLite ist eine Datei – zieh sie einfach links ins Feld „Dateien hierher ziehen“."},
-    # Cloud-Data-Warehouse
-    {"id": "snowflake", "name": "Snowflake", "gruppe": "Cloud", "familie": "snowflake",
-     "felder": ["account", "token", "warehouse", "datenbank", "schema", "rolle", "abfrage"],
-     "hinweis": "Anmeldung mit einem Programmatic Access Token (Snowsight → Profil → Settings → Authentication). "
+SQL_FIELDS = ["host", "port", "database", "user", "password", "ssl", "query"]
+# Every kind: id, name, group (section in the select box), family (reader), default port, fields, labels, placeholders, hint
+KINDS = [
+    # PostgreSQL and everything speaking the same protocol
+    {"id": "postgres", "name": "PostgreSQL", "group": "SQL", "family": "postgres", "port": 5432, "fields": SQL_FIELDS},
+    {"id": "supabase", "name": "Supabase", "group": "SQL", "family": "postgres", "port": 5432, "fields": SQL_FIELDS, "ssl": True,
+     "hint": "Server und Zugang unter Project Settings → Database (Connection string)."},
+    {"id": "neon", "name": "Neon", "group": "SQL", "family": "postgres", "port": 5432, "fields": SQL_FIELDS, "ssl": True},
+    {"id": "cockroach", "name": "CockroachDB", "group": "SQL", "family": "postgres", "port": 26257, "fields": SQL_FIELDS},
+    {"id": "timescale", "name": "TimescaleDB", "group": "SQL", "family": "postgres", "port": 5432, "fields": SQL_FIELDS},
+    {"id": "yugabyte", "name": "YugabyteDB", "group": "SQL", "family": "postgres", "port": 5433, "fields": SQL_FIELDS},
+    {"id": "redshift", "name": "Amazon Redshift", "group": "SQL", "family": "postgres", "port": 5439, "fields": SQL_FIELDS, "ssl": True},
+    # MySQL protocol
+    {"id": "mysql", "name": "MySQL", "group": "SQL", "family": "mysql", "port": 3306, "fields": SQL_FIELDS},
+    {"id": "mariadb", "name": "MariaDB", "group": "SQL", "family": "mysql", "port": 3306, "fields": SQL_FIELDS},
+    {"id": "tidb", "name": "TiDB", "group": "SQL", "family": "mysql", "port": 4000, "fields": SQL_FIELDS},
+    {"id": "planetscale", "name": "PlanetScale", "group": "SQL", "family": "mysql", "port": 3306, "fields": SQL_FIELDS, "ssl": True},
+    {"id": "singlestore", "name": "SingleStore", "group": "SQL", "family": "mysql", "port": 3306, "fields": SQL_FIELDS},
+    # further SQL databases
+    {"id": "mssql", "name": "Microsoft SQL Server / Azure SQL", "group": "SQL", "family": "mssql", "port": 1433, "fields": SQL_FIELDS[:5] + ["query"],
+     "placeholders": {"query": "SELECT TOP 500 frage, antwort, thema FROM quiz"}},
+    {"id": "oracle", "name": "Oracle", "group": "SQL", "family": "oracle", "port": 1521, "fields": SQL_FIELDS[:5] + ["query"],
+     "labels": {"database": "Service-Name"}, "placeholders": {"database": "FREEPDB1", "query": "SELECT frage, antwort, thema FROM quiz"}},
+    {"id": "clickhouse", "name": "ClickHouse", "group": "SQL", "family": "clickhouse", "port": 8123, "fields": SQL_FIELDS,
+     "hint": "HTTP-Schnittstelle (8123, mit SSL meist 8443)."},
+    {"id": "sqlite", "name": "SQLite-Datei", "group": "SQL", "family": "datei", "fields": [],
+     "hint": "SQLite ist eine Datei – zieh sie einfach links ins Feld „Dateien hierher ziehen“."},
+    # cloud data warehouse
+    {"id": "snowflake", "name": "Snowflake", "group": "Cloud", "family": "snowflake",
+     "fields": ["account", "token", "warehouse", "database", "schema", "role", "query"],
+     "hint": "Anmeldung mit einem Programmatic Access Token (Snowsight → Profil → Settings → Authentication). "
                 "Account-Kennung wie in der Adresse: <kennung>.snowflakecomputing.com."},
     # NoSQL
-    {"id": "mongodb", "name": "MongoDB / Atlas", "gruppe": "NoSQL", "familie": "mongodb", "port": 27017,
-     "felder": ["uri", "host", "port", "nutzer", "passwort", "ssl", "datenbank", "sammlung", "abfrage"],
-     "beschriftung": {"sammlung": "Collection", "abfrage": "Filter (JSON, optional)"}, "platzhalter": {"abfrage": '{"fach": "Mathe"}'},
-     "hinweis": "Für Atlas reicht die Verbindungs-URI (mongodb+srv://…) – Server und Port bleiben dann leer."},
-    {"id": "elasticsearch", "name": "Elasticsearch", "gruppe": "NoSQL", "familie": "elastic", "felder": ["url", "nutzer", "passwort", "token", "sammlung", "abfrage"],
-     "beschriftung": {"sammlung": "Index", "token": "API-Key (statt Benutzer/Passwort)", "abfrage": "Query (JSON, optional)"},
-     "platzhalter": {"url": "http://host.docker.internal:9200", "abfrage": '{"match": {"fach": "Mathe"}}'}},
-    {"id": "opensearch", "name": "OpenSearch", "gruppe": "NoSQL", "familie": "elastic", "felder": ["url", "nutzer", "passwort", "sammlung", "abfrage"],
-     "beschriftung": {"sammlung": "Index", "abfrage": "Query (JSON, optional)"},
-     "platzhalter": {"url": "https://host.docker.internal:9200", "abfrage": '{"match": {"fach": "Mathe"}}'}},
-    {"id": "couchdb", "name": "CouchDB", "gruppe": "NoSQL", "familie": "couchdb", "felder": ["url", "nutzer", "passwort", "datenbank", "abfrage"],
-     "beschriftung": {"abfrage": "Selector (JSON, optional)"}, "platzhalter": {"url": "http://host.docker.internal:5984", "abfrage": '{"fach": "Mathe"}'}},
-    {"id": "neo4j", "name": "Neo4j", "gruppe": "NoSQL", "familie": "neo4j", "felder": ["url", "nutzer", "passwort", "datenbank", "abfrage"],
-     "beschriftung": {"abfrage": "Cypher-Abfrage (nur lesend)"},
-     "platzhalter": {"url": "http://host.docker.internal:7474", "datenbank": "neo4j", "abfrage": "MATCH (f:Frage) RETURN f.frage AS frage, f.antwort AS antwort"}},
+    {"id": "mongodb", "name": "MongoDB / Atlas", "group": "NoSQL", "family": "mongodb", "port": 27017,
+     "fields": ["uri", "host", "port", "user", "password", "ssl", "database", "collection", "query"],
+     "labels": {"collection": "Collection", "query": "Filter (JSON, optional)"}, "placeholders": {"query": '{"fach": "Mathe"}'},
+     "hint": "Für Atlas reicht die Verbindungs-URI (mongodb+srv://…) – Server und Port bleiben dann leer."},
+    {"id": "elasticsearch", "name": "Elasticsearch", "group": "NoSQL", "family": "elastic", "fields": ["url", "user", "password", "token", "collection", "query"],
+     "labels": {"collection": "Index", "token": "API-Key (statt Benutzer/Passwort)", "query": "Query (JSON, optional)"},
+     "placeholders": {"url": "http://host.docker.internal:9200", "query": '{"match": {"fach": "Mathe"}}'}},
+    {"id": "opensearch", "name": "OpenSearch", "group": "NoSQL", "family": "elastic", "fields": ["url", "user", "password", "collection", "query"],
+     "labels": {"collection": "Index", "query": "Query (JSON, optional)"},
+     "placeholders": {"url": "https://host.docker.internal:9200", "query": '{"match": {"fach": "Mathe"}}'}},
+    {"id": "couchdb", "name": "CouchDB", "group": "NoSQL", "family": "couchdb", "fields": ["url", "user", "password", "database", "query"],
+     "labels": {"query": "Selector (JSON, optional)"}, "placeholders": {"url": "http://host.docker.internal:5984", "query": '{"fach": "Mathe"}'}},
+    {"id": "neo4j", "name": "Neo4j", "group": "NoSQL", "family": "neo4j", "fields": ["url", "user", "password", "database", "query"],
+     "labels": {"query": "Cypher-Abfrage (nur lesend)"},
+     "placeholders": {"url": "http://host.docker.internal:7474", "database": "neo4j", "query": "MATCH (f:Frage) RETURN f.frage AS frage, f.antwort AS antwort"}},
 ]
-ART = {a["id"]: a for a in ARTEN}
+KIND_BY_ID = {kind["id"]: kind for kind in KINDS}
 
 
-def oeffentlich() -> list[dict]:
-    return ARTEN
+def public() -> list[dict]:
+    return KINDS
 
 
-# ---------------------------------------------------------------- Hilfen
-def _sauber(v):
-    """Werte aus Treibern in JSON-taugliche Form (Zahlen, Text, Datum als ISO, verschachtelt als JSON-Text)."""
-    if v is None or isinstance(v, (str, bool, int, float)):
-        return v
-    if isinstance(v, decimal.Decimal):
-        return int(v) if v == v.to_integral_value() else float(v)
-    if isinstance(v, (bytes, bytearray, memoryview)):
-        return bytes(v).decode(errors="replace")
-    if isinstance(v, (dt.datetime, dt.date, dt.time)):
-        return v.isoformat()
-    if isinstance(v, (dict, list, tuple)):
-        return json.dumps(v, ensure_ascii=False, default=str)
-    return str(v)   # ObjectId, UUID, …
+# ---------------------------------------------------------------- helpers
+def _clean(value):
+    """Driver values in JSON form (numbers, text, dates as ISO, nested as JSON text)."""
+    if value is None or isinstance(value, (str, bool, int, float)):
+        return value
+    if isinstance(value, decimal.Decimal):
+        return int(value) if value == value.to_integral_value() else float(value)
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return bytes(value).decode(errors="replace")
+    if isinstance(value, (dt.datetime, dt.date, dt.time)):
+        return value.isoformat()
+    if isinstance(value, (dict, list, tuple)):
+        return json.dumps(value, ensure_ascii=False, default=str)
+    return str(value)   # ObjectId, UUID, …
 
 
-def _zeilen(liste) -> list[dict]:
-    return [{str(k): _sauber(v) for k, v in z.items()} for z in liste[:MAX_ZEILEN]]
+def _rows(items) -> list[dict]:
+    return [{str(key): _clean(value) for key, value in row.items()} for row in items[:MAX_ROWS]]
 
 
-VERBOTEN_SQL = re.compile(r"(?i)\b(insert|update|delete|drop|alter|create|attach|detach|pragma|grant|revoke|truncate|copy|call|exec|execute|"
-                          r"into|outfile|dumpfile|load_file|load_extension|dblink|pg_terminate_backend|pg_cancel_backend|pg_read_file|pg_ls_dir|lo_import|"
-                          r"lo_export|sleep|benchmark|pg_sleep|waitfor|xp_\w+|sp_\w+|openrowset|opendatasource|bulk|undrop)\b")
+FORBIDDEN_SQL = re.compile(r"(?i)\b(insert|update|delete|drop|alter|create|attach|detach|pragma|grant|revoke|truncate|copy|call|exec|execute|"
+                           r"into|outfile|dumpfile|load_file|load_extension|dblink|pg_terminate_backend|pg_cancel_backend|pg_read_file|pg_ls_dir|lo_import|"
+                           r"lo_export|sleep|benchmark|pg_sleep|waitfor|xp_\w+|sp_\w+|openrowset|opendatasource|bulk|undrop)\b")
+FORBIDDEN_CYPHER = re.compile(r"(?i)\b(create|merge|delete|detach|set|remove|drop|load\s+csv|call|foreach|alter|grant|deny|revoke|start|stop|terminate)\b")
 
 
-def nur_lesen(sql: str) -> str:
+def read_only(sql: str) -> str:
     sql = (sql or "").strip().rstrip(";").strip()
     if not sql:
         raise ValueError("Bitte eine Abfrage eintragen.")
     if ";" in sql or not re.match(r"(?is)^(select|with)\b", sql):
         raise ValueError("Nur eine einzelne SELECT-Abfrage ist erlaubt.")
-    if VERBOTEN_SQL.search(re.sub(r"'(?:[^']|'')*'", "''", sql)):   # Wörter in Text-Literalen zählen nicht
+    if FORBIDDEN_SQL.search(re.sub(r"'(?:[^']|'')*'", "''", sql)):   # words inside string literals don't count
         raise ValueError("Nur lesende Abfragen sind erlaubt.")
     return sql
 
 
-def _mit_limit(sql: str) -> str:
-    return sql if re.search(r"(?i)\blimit\s+\d+", sql) else f"{sql} LIMIT {MAX_ZEILEN}"
+def _with_limit(sql: str) -> str:
+    return sql if re.search(r"(?i)\blimit\s+\d+", sql) else f"{sql} LIMIT {MAX_ROWS}"
 
 
-def _json_feld(text: str, name: str):
+def _json_field(text: str, name: str):
     text = (text or "").strip()
     if not text:
         return None
     try:
-        wert = json.loads(text)
-    except ValueError as f:
-        raise ValueError(f"{name}: kein gültiges JSON ({f.msg}, Zeile {f.lineno}).") from None
-    if not isinstance(wert, dict):
+        value = json.loads(text)
+    except ValueError as error:
+        raise ValueError(f"{name}: kein gültiges JSON ({error.msg}, Zeile {error.lineno}).") from None
+    if not isinstance(value, dict):
         raise ValueError(f"{name}: erwartet ein JSON-Objekt {{…}}.")
-    if re.search(r'"\$(where|function|accumulator|out|merge)"', json.dumps(wert)):
+    if re.search(r'"\$(where|function|accumulator|out|merge)"', json.dumps(value)):
         raise ValueError(f"{name}: serverseitiger Code und Schreib-Stufen sind nicht erlaubt.")
-    return wert
+    return value
 
 
-def _ssl_kontext():
-    k = ssl_mod.create_default_context(cafile=CA if os.path.exists(CA) else None)
-    return k
+def _ssl_context() -> ssl.SSLContext:
+    return ssl.create_default_context(cafile=CA_FILE if os.path.exists(CA_FILE) else None)
 
 
-def _http(url: str, daten=None, kopf=None, nutzer="", passwort="", timeout=40):
+def _error_text(raw: str) -> str:
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        return raw
+    if not isinstance(parsed, dict):
+        return raw
+    error = parsed.get("error")
+    return parsed.get("message") or parsed.get("reason") or (error if isinstance(error, str) else json.dumps(error)[:ERROR_TEXT_LENGTH]) or raw
+
+
+def _http(url: str, body=None, headers=None, user: str = "", password: str = "", timeout: float = HTTP_TIMEOUT_S) -> tuple[int, bytes]:
     if not re.match(r"(?i)^https?://[^\s/]+", url or ""):
         raise ValueError("Adresse muss mit http:// oder https:// beginnen.")
-    kopf = dict(kopf or {})
-    if nutzer or passwort:
-        kopf["Authorization"] = "Basic " + base64.b64encode(f"{nutzer}:{passwort}".encode()).decode()
-    if isinstance(daten, (dict, list)):
-        daten = json.dumps(daten).encode()
-        kopf.setdefault("Content-Type", "application/json")
-    elif isinstance(daten, str):
-        daten = daten.encode()
-    req = urllib.request.Request(url, data=daten, headers=kopf, method="POST" if daten is not None else "GET")
+    headers = dict(headers or {})
+    if user or password:
+        headers["Authorization"] = "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
+    if isinstance(body, (dict, list)):
+        body = json.dumps(body).encode()
+        headers.setdefault("Content-Type", "application/json")
+    elif isinstance(body, str):
+        body = body.encode()
+    request = urllib.request.Request(url, data=body, headers=headers, method="POST" if body is not None else "GET")
     try:
-        with urllib.request.urlopen(req, timeout=timeout, context=_ssl_kontext() if url.lower().startswith("https") else None) as r:
-            return r.status, r.read(50 * 1024 * 1024)
-    except urllib.error.HTTPError as f:
-        text = f.read(2000).decode(errors="replace")
-        try:
-            j = json.loads(text)
-            text = j.get("message") or j.get("reason") or (j.get("error") if isinstance(j.get("error"), str) else json.dumps(j.get("error"))[:300]) or text
-        except ValueError:
-            pass
-        if f.code in (401, 403):
-            raise ValueError(f"Kein Zugriff ({f.code}) – Benutzer, Passwort bzw. Token prüfen. {text[:200]}") from None
-        raise ValueError(f"Fehler {f.code}: {text[:300]}") from None
-    except urllib.error.URLError as f:
-        raise ValueError(f"Nicht erreichbar: {f.reason}") from None
+        with urllib.request.urlopen(request, timeout=timeout, context=_ssl_context() if url.lower().startswith("https") else None) as response:
+            return response.status, response.read(MAX_RESPONSE_BYTES)
+    except urllib.error.HTTPError as error:
+        with error:
+            text = _error_text(error.read(2000).decode(errors="replace"))
+        if error.code in (401, 403):
+            raise ValueError(f"Kein Zugriff ({error.code}) – Benutzer, Passwort bzw. Token prüfen. {text[:200]}") from None
+        raise ValueError(f"Fehler {error.code}: {text[:ERROR_TEXT_LENGTH]}") from None
+    except urllib.error.URLError as error:
+        raise ValueError(f"Nicht erreichbar: {error.reason}") from None
 
 
-def _treiber(modul: str, paket: str):
+def _driver(module: str, package: str):
     try:
-        return __import__(modul)
+        return __import__(module)
     except ImportError:
-        raise ValueError(f"Treiber fehlt (im Docker-Image enthalten, sonst: pip install {paket}).") from None
+        raise ValueError(f"Treiber fehlt (im Docker-Image enthalten, sonst: pip install {package}).") from None
 
 
-# ---------------------------------------------------------------- Lesefunktionen je Familie
-def _postgres(a, d):
-    psycopg = _treiber("psycopg", "psycopg[binary]")
-    sql = _mit_limit(nur_lesen(d.get("abfrage")))
-    with psycopg.connect(host=d["host"], port=d["port"] or a["port"], dbname=d["datenbank"] or None, user=d["nutzer"] or None,
-                         password=d["passwort"] or None, connect_timeout=10, sslmode="require" if d["ssl"] else "prefer", autocommit=True) as con:
+# ---------------------------------------------------------------- readers per family
+def _postgres(kind: dict, form: dict) -> list[dict]:
+    psycopg = _driver("psycopg", "psycopg[binary]")
+    sql = _with_limit(read_only(form.get("query")))
+    with psycopg.connect(host=form["host"], port=form["port"] or kind["port"], dbname=form["database"] or None, user=form["user"] or None,
+                         password=form["password"] or None, connect_timeout=CONNECT_TIMEOUT_S, sslmode="require" if form["ssl"] else "prefer",
+                         autocommit=True) as connection:
         try:
-            con.execute("SET statement_timeout = '30s'")
-        except Exception:
-            pass
-        con.autocommit = False
-        con.read_only = True   # BEGIN READ ONLY – auch auf Redshift/CockroachDB
-        with con.cursor() as cur:
-            cur.execute(sql)
-            namen = [c.name for c in cur.description]
-            return [dict(zip(namen, r)) for r in cur.fetchmany(MAX_ZEILEN)]
+            connection.execute(f"SET statement_timeout = '{QUERY_TIMEOUT_S}s'")
+        except psycopg.Error:
+            pass   # not supported everywhere (e.g. some Redshift setups) – the read-only transaction still applies
+        connection.autocommit = False
+        connection.read_only = True   # BEGIN READ ONLY – also on Redshift/CockroachDB
+        with connection.cursor() as cursor:
+            cursor.execute(sql)
+            names = [column.name for column in cursor.description]
+            return [dict(zip(names, row)) for row in cursor.fetchmany(MAX_ROWS)]
 
 
-def _mysql(a, d):
-    pymysql = _treiber("pymysql", "pymysql")
+def _mysql(kind: dict, form: dict) -> list[dict]:
+    pymysql = _driver("pymysql", "pymysql")
     import pymysql.cursors
-    sql = _mit_limit(nur_lesen(d.get("abfrage")))
-    extra = {"ssl": {"ca": CA} if os.path.exists(CA) else {"check_hostname": False}} if d["ssl"] else {}
-    con = pymysql.connect(host=d["host"], port=d["port"] or a["port"], database=d["datenbank"] or None, user=d["nutzer"] or None,
-                          password=d["passwort"] or "", connect_timeout=10, read_timeout=30, cursorclass=pymysql.cursors.DictCursor, **extra)
+    sql = _with_limit(read_only(form.get("query")))
+    extra = {"ssl": {"ca": CA_FILE} if os.path.exists(CA_FILE) else {"check_hostname": False}} if form["ssl"] else {}
+    connection = pymysql.connect(host=form["host"], port=form["port"] or kind["port"], database=form["database"] or None, user=form["user"] or None,
+                                 password=form["password"] or "", connect_timeout=CONNECT_TIMEOUT_S, read_timeout=QUERY_TIMEOUT_S,
+                                 cursorclass=pymysql.cursors.DictCursor, **extra)
     try:
-        with con.cursor() as cur:
+        with connection.cursor() as cursor:
             try:
-                cur.execute("START TRANSACTION READ ONLY")
-            except Exception:
-                pass
-            cur.execute(sql)
-            return list(cur.fetchmany(MAX_ZEILEN))
+                cursor.execute("START TRANSACTION READ ONLY")
+            except pymysql.Error:
+                pass   # older servers without read-only transactions – the statement check above still applies
+            cursor.execute(sql)
+            return list(cursor.fetchmany(MAX_ROWS))
     finally:
-        con.close()
+        connection.close()
 
 
-def _mssql(a, d):
-    pymssql = _treiber("pymssql", "pymssql")
-    sql = nur_lesen(d.get("abfrage"))
-    con = pymssql.connect(server=d["host"], port=str(d["port"] or a["port"]), user=d["nutzer"], password=d["passwort"], database=d["datenbank"] or "",
-                          login_timeout=10, timeout=30, as_dict=True)
+def _mssql(kind: dict, form: dict) -> list[dict]:
+    pymssql = _driver("pymssql", "pymssql")
+    sql = read_only(form.get("query"))
+    connection = pymssql.connect(server=form["host"], port=str(form["port"] or kind["port"]), user=form["user"], password=form["password"],
+                                 database=form["database"] or "", login_timeout=CONNECT_TIMEOUT_S, timeout=QUERY_TIMEOUT_S, as_dict=True)
     try:
-        cur = con.cursor()
-        cur.execute(sql)
-        return list(cur.fetchmany(MAX_ZEILEN))
+        cursor = connection.cursor()
+        cursor.execute(sql)
+        return list(cursor.fetchmany(MAX_ROWS))
     finally:
-        con.close()
+        connection.close()
 
 
-def _oracle(a, d):
-    oracledb = _treiber("oracledb", "oracledb")
-    sql = nur_lesen(d.get("abfrage"))
-    con = oracledb.connect(user=d["nutzer"], password=d["passwort"], dsn=f"{d['host']}:{d['port'] or a['port']}/{d['datenbank']}", tcp_connect_timeout=10)
+def _oracle(kind: dict, form: dict) -> list[dict]:
+    oracledb = _driver("oracledb", "oracledb")
+    sql = read_only(form.get("query"))
+    connection = oracledb.connect(user=form["user"], password=form["password"], dsn=f"{form['host']}:{form['port'] or kind['port']}/{form['database']}",
+                                  tcp_connect_timeout=CONNECT_TIMEOUT_S)
     try:
-        con.call_timeout = 30000
-        cur = con.cursor()
-        cur.execute("SET TRANSACTION READ ONLY")
-        cur.execute(sql)
-        namen = [c[0] for c in cur.description]
-        return [dict(zip(namen, [x.read() if hasattr(x, "read") else x for x in r])) for r in cur.fetchmany(MAX_ZEILEN)]
+        connection.call_timeout = QUERY_TIMEOUT_S * 1000
+        cursor = connection.cursor()
+        cursor.execute("SET TRANSACTION READ ONLY")
+        cursor.execute(sql)
+        names = [column[0] for column in cursor.description]
+        return [dict(zip(names, [cell.read() if hasattr(cell, "read") else cell for cell in row])) for row in cursor.fetchmany(MAX_ROWS)]
     finally:
-        con.close()
+        connection.close()
 
 
-def _clickhouse(a, d):
-    sql = _mit_limit(nur_lesen(d.get("abfrage")))
-    url = f"{'https' if d['ssl'] else 'http'}://{d['host']}:{d['port'] or (8443 if d['ssl'] else a['port'])}/?" + urllib.parse.urlencode(
-        {"database": d["datenbank"] or "default", "readonly": 1, "max_result_rows": MAX_ZEILEN, "result_overflow_mode": "break", "max_execution_time": 30})
-    kopf = {"X-ClickHouse-User": d["nutzer"] or "default", "X-ClickHouse-Key": d["passwort"] or ""}
-    _, roh = _http(url, sql + " FORMAT JSONEachRow", kopf)
-    return [json.loads(z) for z in roh.decode().splitlines() if z.strip()]
+def _clickhouse(kind: dict, form: dict) -> list[dict]:
+    sql = _with_limit(read_only(form.get("query")))
+    port = form["port"] or (8443 if form["ssl"] else kind["port"])
+    url = f"{'https' if form['ssl'] else 'http'}://{form['host']}:{port}/?" + urllib.parse.urlencode(
+        {"database": form["database"] or "default", "readonly": 1, "max_result_rows": MAX_ROWS, "result_overflow_mode": "break",
+         "max_execution_time": QUERY_TIMEOUT_S})
+    headers = {"X-ClickHouse-User": form["user"] or "default", "X-ClickHouse-Key": form["password"] or ""}
+    _, raw = _http(url, sql + " FORMAT JSONEachRow", headers)
+    return [json.loads(line) for line in raw.decode().splitlines() if line.strip()]
 
 
-def _mongodb(a, d):
-    pymongo = _treiber("pymongo", "pymongo")
-    filt = _json_feld(d.get("abfrage"), "Filter") or {}
-    if not d["sammlung"]:
+def _mongodb(kind: dict, form: dict) -> list[dict]:
+    pymongo = _driver("pymongo", "pymongo")
+    query = _json_field(form.get("query"), "Filter") or {}
+    if not form["collection"]:
         raise ValueError("Bitte die Collection angeben.")
-    opt = {"serverSelectionTimeoutMS": 10000, "connectTimeoutMS": 10000, "socketTimeoutMS": 30000}
-    if d["uri"]:
-        if not re.match(r"^mongodb(\+srv)?://", d["uri"]):
+    options = {"serverSelectionTimeoutMS": CONNECT_TIMEOUT_S * 1000, "connectTimeoutMS": CONNECT_TIMEOUT_S * 1000, "socketTimeoutMS": QUERY_TIMEOUT_S * 1000}
+    if form["uri"]:
+        if not re.match(r"^mongodb(\+srv)?://", form["uri"]):
             raise ValueError("Die URI beginnt mit mongodb:// oder mongodb+srv://.")
-        client = pymongo.MongoClient(d["uri"], **opt)
+        client = pymongo.MongoClient(form["uri"], **options)
     else:
-        client = pymongo.MongoClient(host=d["host"], port=d["port"] or a["port"], username=d["nutzer"] or None, password=d["passwort"] or None,
-                                     tls=bool(d["ssl"]), **opt)
+        client = pymongo.MongoClient(host=form["host"], port=form["port"] or kind["port"], username=form["user"] or None,
+                                     password=form["password"] or None, tls=bool(form["ssl"]), **options)
     try:
-        db = client[d["datenbank"]] if d["datenbank"] else client.get_default_database()
-        return list(db[d["sammlung"]].find(filt, limit=MAX_ZEILEN, max_time_ms=30000))
-    except pymongo.errors.ConfigurationError as f:
-        raise ValueError(f"MongoDB: {f} – Datenbank angeben.") from None
-    except pymongo.errors.PyMongoError as f:
-        raise ValueError(f"MongoDB: {str(f)[:300]}") from None
+        database = client[form["database"]] if form["database"] else client.get_default_database()
+        return list(database[form["collection"]].find(query, limit=MAX_ROWS, max_time_ms=QUERY_TIMEOUT_S * 1000))
+    except pymongo.errors.ConfigurationError as error:
+        raise ValueError(f"MongoDB: {error} – Datenbank angeben.") from None
+    except pymongo.errors.PyMongoError as error:
+        raise ValueError(f"MongoDB: {str(error)[:ERROR_TEXT_LENGTH]}") from None
     finally:
         client.close()
 
 
-def _elastic(a, d):
-    if not re.fullmatch(r"[\w.*,-]+", d["sammlung"] or ""):
+def _elastic(kind: dict, form: dict) -> list[dict]:
+    if not re.fullmatch(r"[\w.*,-]+", form["collection"] or ""):
         raise ValueError("Bitte einen Index angeben (Buchstaben, Ziffern, . _ - * ,).")
-    q = _json_feld(d.get("abfrage"), "Query") or {"match_all": {}}
-    kopf = {"Authorization": "ApiKey " + d["token"]} if d.get("token") else {}
-    _, roh = _http(f"{d['url'].rstrip('/')}/{d['sammlung']}/_search", {"size": min(MAX_ZEILEN, 10000), "query": q, "timeout": "30s"}, kopf,
-                   "" if d.get("token") else d["nutzer"], "" if d.get("token") else d["passwort"])
-    return [{"_id": h.get("_id"), **(h.get("_source") or {})} for h in json.loads(roh).get("hits", {}).get("hits", [])]
+    query = _json_field(form.get("query"), "Query") or {"match_all": {}}
+    headers = {"Authorization": "ApiKey " + form["token"]} if form.get("token") else {}
+    _, raw = _http(f"{form['url'].rstrip('/')}/{form['collection']}/_search", {"size": min(MAX_ROWS, 10000), "query": query, "timeout": f"{QUERY_TIMEOUT_S}s"},
+                   headers, "" if form.get("token") else form["user"], "" if form.get("token") else form["password"])
+    return [{"_id": hit.get("_id"), **(hit.get("_source") or {})} for hit in json.loads(raw).get("hits", {}).get("hits", [])]
 
 
-def _couchdb(a, d):
-    if not re.fullmatch(r"[a-z][a-z0-9_$()+/-]*", d["datenbank"] or ""):
+def _couchdb(kind: dict, form: dict) -> list[dict]:
+    if not re.fullmatch(r"[a-z][a-z0-9_$()+/-]*", form["database"] or ""):
         raise ValueError("Bitte den Namen der Datenbank angeben.")
-    sel = _json_feld(d.get("abfrage"), "Selector") or {"_id": {"$gt": None}}
-    _, roh = _http(f"{d['url'].rstrip('/')}/{urllib.parse.quote(d['datenbank'], safe='')}/_find", {"selector": sel, "limit": MAX_ZEILEN},
-                   nutzer=d["nutzer"], passwort=d["passwort"])
-    return [{k: v for k, v in doc.items() if k != "_rev"} for doc in json.loads(roh).get("docs", [])]
+    selector = _json_field(form.get("query"), "Selector") or {"_id": {"$gt": None}}
+    _, raw = _http(f"{form['url'].rstrip('/')}/{urllib.parse.quote(form['database'], safe='')}/_find", {"selector": selector, "limit": MAX_ROWS},
+                   user=form["user"], password=form["password"])
+    return [{key: value for key, value in document.items() if key != "_rev"} for document in json.loads(raw).get("docs", [])]
 
 
-CYPHER_SCHREIBEN = re.compile(r"(?i)\b(create|merge|delete|detach|set|remove|drop|load\s+csv|call|foreach|alter|grant|deny|revoke|start|stop|terminate)\b")
-
-
-def _neo4j(a, d):
-    cy = (d.get("abfrage") or "").strip().rstrip(";")
-    if not cy:
+def _neo4j(kind: dict, form: dict) -> list[dict]:
+    cypher = (form.get("query") or "").strip().rstrip(";")
+    if not cypher:
         raise ValueError("Bitte eine Cypher-Abfrage eintragen.")
-    if ";" in cy or CYPHER_SCHREIBEN.search(re.sub(r"'[^']*'|\"[^\"]*\"", "''", cy)):
+    if ";" in cypher or FORBIDDEN_CYPHER.search(re.sub(r"'[^']*'|\"[^\"]*\"", "''", cypher)):
         raise ValueError("Nur eine einzelne lesende Abfrage (MATCH … RETURN …) ist erlaubt.")
-    if not re.search(r"(?i)\blimit\s+\d+", cy):
-        cy += f" LIMIT {MAX_ZEILEN}"
-    db = d["datenbank"] or "neo4j"
-    if not re.fullmatch(r"[\w.-]+", db):
+    if not re.search(r"(?i)\blimit\s+\d+", cypher):
+        cypher += f" LIMIT {MAX_ROWS}"
+    database = form["database"] or "neo4j"
+    if not re.fullmatch(r"[\w.-]+", database):
         raise ValueError("Ungültiger Datenbankname.")
-    _, roh = _http(f"{d['url'].rstrip('/')}/db/{db}/tx/commit", {"statements": [{"statement": cy}]}, {"access-mode": "READ", "Accept": "application/json"},
-                   d["nutzer"], d["passwort"])
-    j = json.loads(roh)
-    if j.get("errors"):
-        raise ValueError("Neo4j: " + j["errors"][0].get("message", "Fehler")[:300])
-    if not j.get("results"):
+    _, raw = _http(f"{form['url'].rstrip('/')}/db/{database}/tx/commit", {"statements": [{"statement": cypher}]},
+                   {"access-mode": "READ", "Accept": "application/json"}, form["user"], form["password"])
+    response = json.loads(raw)
+    if response.get("errors"):
+        raise ValueError("Neo4j: " + response["errors"][0].get("message", "Fehler")[:ERROR_TEXT_LENGTH])
+    if not response.get("results"):
         return []
-    r = j["results"][0]
-    return [dict(zip(r["columns"], z["row"])) for z in r.get("data", [])]
+    result = response["results"][0]
+    return [dict(zip(result["columns"], item["row"])) for item in result.get("data", [])]
 
 
-def _snowflake(a, d):
-    konto = (d.get("account") or "").strip().lower().replace(".snowflakecomputing.com", "").removeprefix("https://")
-    if not re.fullmatch(r"[a-z0-9._-]+", konto):
+def _snowflake(kind: dict, form: dict) -> list[dict]:
+    account = (form.get("account") or "").strip().lower().replace(".snowflakecomputing.com", "").removeprefix("https://")
+    if not re.fullmatch(r"[a-z0-9._-]+", account):
         raise ValueError("Bitte die Account-Kennung angeben (z. B. abc12345.eu-central-1 oder orgname-kontoname).")
-    if not d.get("token"):
+    if not form.get("token"):
         raise ValueError("Bitte ein Programmatic Access Token eintragen.")
-    sql = _mit_limit(nur_lesen(d.get("abfrage")))
-    basis = f"https://{konto}.snowflakecomputing.com"
-    kopf = {"Authorization": "Bearer " + d["token"].strip(), "X-Snowflake-Authorization-Token-Type": "PROGRAMMATIC_ACCESS_TOKEN",
-            "Accept": "application/json", "User-Agent": "modellvergleich/1.0"}
-    koerper = {"statement": sql, "timeout": 30, **{k: d[f].strip().upper() for k, f in (("warehouse", "warehouse"), ("database", "datenbank"),
-                                                                                       ("schema", "schema"), ("role", "rolle")) if d.get(f)}}
-    status, roh = _http(f"{basis}/api/v2/statements?requestId={uuid.uuid4()}", koerper, kopf)
-    j = json.loads(roh)
-    ende = time.time() + 40
-    while status == 202 and time.time() < ende:   # läuft noch – nachfragen
+    sql = _with_limit(read_only(form.get("query")))
+    base = f"https://{account}.snowflakecomputing.com"
+    headers = {"Authorization": "Bearer " + form["token"].strip(), "X-Snowflake-Authorization-Token-Type": "PROGRAMMATIC_ACCESS_TOKEN",
+               "Accept": "application/json", "User-Agent": "modellvergleich/1.0"}
+    context = {api_key: form[field].strip().upper() for api_key, field in (("warehouse", "warehouse"), ("database", "database"),
+                                                                          ("schema", "schema"), ("role", "role")) if form.get(field)}
+    status, raw = _http(f"{base}/api/v2/statements?requestId={uuid.uuid4()}", {"statement": sql, "timeout": QUERY_TIMEOUT_S, **context}, headers)
+    response = json.loads(raw)
+    deadline = time.time() + SNOWFLAKE_WAIT_S
+    while status == 202 and time.time() < deadline:   # still running – ask again
         time.sleep(1)
-        status, roh = _http(basis + j["statementStatusUrl"], None, kopf)
-        j = json.loads(roh)
+        status, raw = _http(base + response["statementStatusUrl"], None, headers)
+        response = json.loads(raw)
     if status == 202:
         raise ValueError("Snowflake: Abfrage dauerte länger als 40 Sekunden.")
-    namen = [c["name"] for c in j["resultSetMetaData"]["rowType"]]
-    reihen = list(j.get("data") or [])
-    teile = j["resultSetMetaData"].get("partitionInfo") or []
-    for n in range(1, len(teile)):
-        if len(reihen) >= MAX_ZEILEN:
+    names = [column["name"] for column in response["resultSetMetaData"]["rowType"]]
+    rows = list(response.get("data") or [])
+    partitions = response["resultSetMetaData"].get("partitionInfo") or []
+    for number in range(1, len(partitions)):
+        if len(rows) >= MAX_ROWS:
             break
-        _, roh = _http(f"{basis}/api/v2/statements/{j['statementHandle']}?partition={n}", None, kopf)
-        reihen += json.loads(roh).get("data") or []
-    return [dict(zip(namen, r)) for r in reihen[:MAX_ZEILEN]]
+        _, raw = _http(f"{base}/api/v2/statements/{response['statementHandle']}?partition={number}", None, headers)
+        rows += json.loads(raw).get("data") or []
+    return [dict(zip(names, row)) for row in rows[:MAX_ROWS]]
 
 
-LESER = {"postgres": _postgres, "mysql": _mysql, "mssql": _mssql, "oracle": _oracle, "clickhouse": _clickhouse, "mongodb": _mongodb,
-         "elastic": _elastic, "couchdb": _couchdb, "neo4j": _neo4j, "snowflake": _snowflake}
-TEXTFELDER = ("host", "datenbank", "nutzer", "passwort", "abfrage", "uri", "url", "account", "token", "warehouse", "schema", "rolle", "sammlung")
+READERS: dict[str, Callable[[dict, dict], list[dict]]] = {
+    "postgres": _postgres, "mysql": _mysql, "mssql": _mssql, "oracle": _oracle, "clickhouse": _clickhouse, "mongodb": _mongodb,
+    "elastic": _elastic, "couchdb": _couchdb, "neo4j": _neo4j, "snowflake": _snowflake}
+LEGACY_FIELDS = {"art": "kind", "datenbank": "database", "nutzer": "user", "passwort": "password", "abfrage": "query",
+                 "sammlung": "collection", "rolle": "role"}   # field names sent by older clients
+TEXT_FIELDS = ("host", "database", "user", "password", "query", "uri", "url", "account", "token", "warehouse", "schema", "role", "collection")
 
 
-def lesen(d: dict) -> list[dict]:
-    """Eingaben aus dem Formular → Zeilen. Wirft ValueError mit verständlicher Meldung."""
-    a = ART.get(str(d.get("art") or ""))
-    if not a or a["familie"] not in LESER:
+def read(request_data: dict) -> list[dict]:
+    """Form input → rows. Raises ValueError with an understandable message."""
+    request_data = {LEGACY_FIELDS.get(key, key): value for key, value in request_data.items()}
+    kind = KIND_BY_ID.get(str(request_data.get("kind") or ""))
+    if not kind or kind["family"] not in READERS:
         raise ValueError("Unbekannte Datenbank.")
-    e = {k: str(d.get(k) or "").strip() if k != "passwort" else str(d.get(k) or "") for k in TEXTFELDER}
-    e["port"] = int(d.get("port") or 0) or None
-    e["ssl"] = bool(d.get("ssl"))
-    if "host" in a["felder"] and not e["host"] and not e["uri"]:
+    form = {key: str(request_data.get(key) or "") if key == "password" else str(request_data.get(key) or "").strip() for key in TEXT_FIELDS}
+    form["port"] = int(request_data.get("port") or 0) or None
+    form["ssl"] = bool(request_data.get("ssl"))
+    if "host" in kind["fields"] and not form["host"] and not form["uri"]:
         raise ValueError("Bitte den Server angeben.")
-    if "url" in a["felder"] and not e["url"]:
+    if "url" in kind["fields"] and not form["url"]:
         raise ValueError("Bitte die Adresse angeben.")
     try:
-        return _zeilen(LESER[a["familie"]](a, e))
+        return _rows(READERS[kind["family"]](kind, form))
     except ValueError:
         raise
-    except Exception as f:   # Treiberfehler (Anmeldung, Netzwerk, SQL) knapp und ohne Zugangsdaten weitergeben
-        text = str(f).replace(e["passwort"], "***") if e["passwort"] else str(f)
-        raise ValueError(f"{a['name']}: {text.strip()[:400]}") from None
-
+    except Exception as error:   # driver errors (login, network, SQL) of any type: pass on briefly and without credentials
+        text = str(error).replace(form["password"], "***") if form["password"] else str(error)
+        raise ValueError(f"{kind['name']}: {text.strip()[:400]}") from None

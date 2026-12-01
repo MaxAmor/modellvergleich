@@ -1,179 +1,218 @@
-"""Modell-Downloads im Hintergrund.
+"""Model downloads in the background.
 
-Der Server holt Modelle über Ollama (/api/pull) in eigenen Threads – unabhängig vom Browser. Fenster schließen,
-Tab wechseln oder neu laden bricht nichts ab. Höchstens zwei Downloads laufen gleichzeitig, weitere warten.
-Die Oberfläche fragt den Stand über liste() ab (Kopfleiste, Tab „Modelle“, Assistent).
+The server pulls models through Ollama (/api/pull) in its own threads – independent of the browser. Closing a window,
+switching tabs or reloading cancels nothing. At most two downloads run at once, more wait.
+The UI polls the state via list_downloads() (header, "Models" tab, wizard). The status values
+wartet/laeuft/fertig/fehler/abgebrochen are compared by the UI and keep their names.
 """
 from __future__ import annotations
 
 import json
 import threading
 import time
+import urllib.error
 import urllib.request
+from collections.abc import Callable
 
-from arena import kern
+from arena import ollama
 
 PARALLEL = 2
-_platz = threading.Semaphore(PARALLEL)
-_sperre = threading.Lock()
-_alle: dict[str, dict] = {}          # Modellname → Stand
-_nach_fertig = []                    # Rückrufe (z. B. Status-Cache leeren)
+ATTEMPTS = 3                      # network hiccups: two more attempts, Ollama resumes started parts
+KEEP_FINISHED_S = 600             # finished downloads stay in the list for 10 minutes
+MANIFEST_TIMEOUT_S = 8
+PULL_TIMEOUT_S = 3600
+MANIFEST_LIMIT_BYTES = 1_000_000
+SPEED_SMOOTHING = 0.8
+
+WAITING, RUNNING, FINISHED, FAILED, CANCELLED = "wartet", "laeuft", "fertig", "fehler", "abgebrochen"
+ACTIVE = (WAITING, RUNNING)
+
+_slots = threading.Semaphore(PARALLEL)
+_lock = threading.Lock()
+_downloads: dict[str, dict] = {}                     # model name → state
+ON_FINISHED: list[Callable[[str], None]] = []        # callbacks (e.g. clear the status cache)
 
 
-def _neu(name: str, titel: str) -> dict:
-    return {"modell": name, "titel": titel or name, "status": "wartet", "completed": 0, "total": 0, "teile": {},
-            "fehler": None, "gestartet": time.time(), "ende": None, "abbrechen": False, "tempo": 0.0, "_t": None, "_c": 0, "voll": 0}
+def _new_state(name: str, title: str) -> dict:
+    return {"model": name, "title": title or name, "status": WAITING, "completed": 0, "total": 0, "parts": {},
+            "error": None, "started_at": time.time(), "ended_at": None, "cancel": False, "speed": 0.0,
+            "speed_time": None, "speed_completed": 0, "full_size": 0}
 
 
-def starte(name: str, titel: str = "") -> dict:
-    """Download anstoßen (oder den laufenden zurückgeben)."""
-    with _sperre:
-        alt = _alle.get(name)
-        if alt and alt["status"] in ("wartet", "laeuft"):
-            return oeffentlich(alt)
-        d = _alle[name] = _neu(name, titel)
-    threading.Thread(target=_lauf, args=(d,), daemon=True).start()
-    return oeffentlich(d)
+def start(name: str, title: str = "") -> dict:
+    """Start a download (or return the running one)."""
+    with _lock:
+        existing = _downloads.get(name)
+        if existing and existing["status"] in ACTIVE:
+            return public(existing)
+        state = _downloads[name] = _new_state(name, title)
+    threading.Thread(target=_run, args=(state,), daemon=True).start()
+    return public(state)
 
 
-def abbrechen(name: str) -> bool:
-    with _sperre:
-        d = _alle.get(name)
-        if not d or d["status"] not in ("wartet", "laeuft"):
+def cancel(name: str) -> bool:
+    with _lock:
+        state = _downloads.get(name)
+        if not state or state["status"] not in ACTIVE:
             return False
-        d["abbrechen"] = True
-        if d["status"] == "wartet":
-            d.update(status="abgebrochen", ende=time.time())
+        state["cancel"] = True
+        if state["status"] == WAITING:
+            state.update(status=CANCELLED, ended_at=time.time())
     return True
 
 
-def entfernen(name: str):
-    """Fertige/fehlgeschlagene Einträge aus der Liste nehmen."""
-    with _sperre:
-        d = _alle.get(name)
-        if d and d["status"] not in ("wartet", "laeuft"):
-            _alle.pop(name, None)
+def remove(name: str) -> None:
+    """Take finished/failed entries off the list."""
+    with _lock:
+        state = _downloads.get(name)
+        if state and state["status"] not in ACTIVE:
+            _downloads.pop(name, None)
 
 
-def _gesamtgroesse(name: str) -> int:
-    """Gesamtgröße aller Teile vorab aus dem Manifest der Quelle (Ollama-Registry bzw. Hugging Face).
+def _manifest_url(name: str) -> str | None:
+    base, _, tag = name.partition(":")
+    for prefix in ("hf.co/", "huggingface.co/"):
+        if base.startswith(prefix):
+            return f"https://hf.co/v2/{base[len(prefix):]}/manifests/{tag or 'latest'}"
+    if base.count("/") > 1:   # another registry – don't guess
+        return None
+    return f"https://registry.ollama.ai/v2/{base if '/' in base else 'library/' + base}/manifests/{tag or 'latest'}"
 
-    Ollama meldet die Teile eines Modells nacheinander – ohne diesen Wert würde die Summe unterwegs wachsen
-    und der Balken zurückspringen. Schlägt die Abfrage fehl, bleibt es bei der laufenden Summe."""
+
+def _total_size(name: str) -> int:
+    """Total size of all parts from the source's manifest (Ollama registry or Hugging Face).
+
+    Ollama reports the parts of a model one after the other – without this value the sum would grow on the way
+    and the bar would jump back. If the request fails, the running sum is used."""
+    url = _manifest_url(name)
+    if not url:
+        return 0
     try:
-        basis, _, tag = name.partition(":")
-        for vorsilbe in ("hf.co/", "huggingface.co/"):
-            if basis.startswith(vorsilbe):
-                url = f"https://hf.co/v2/{basis[len(vorsilbe):]}/manifests/{tag or 'latest'}"
-                break
-        else:
-            if basis.count("/") > 1:   # andere Registry – nicht raten
-                return 0
-            url = f"https://registry.ollama.ai/v2/{basis if '/' in basis else 'library/' + basis}/manifests/{tag or 'latest'}"
-        req = urllib.request.Request(url, headers={"Accept": "application/vnd.docker.distribution.manifest.v2+json"})
-        with urllib.request.urlopen(req, timeout=8) as r:
-            j = json.loads(r.read(1_000_000))
-        return sum(int(t.get("size") or 0) for t in j.get("layers") or []) + int((j.get("config") or {}).get("size") or 0)
-    except Exception:
+        request = urllib.request.Request(url, headers={"Accept": "application/vnd.docker.distribution.manifest.v2+json"})
+        with urllib.request.urlopen(request, timeout=MANIFEST_TIMEOUT_S) as response:
+            manifest = json.loads(response.read(MANIFEST_LIMIT_BYTES))
+        return sum(int(layer.get("size") or 0) for layer in manifest.get("layers") or []) + int((manifest.get("config") or {}).get("size") or 0)
+    except (OSError, ValueError):
         return 0
 
 
-NETZ = ("lookup", "dial tcp", "timeout", "timed out", "connection reset", "connection refused", "eof", "tls", "temporary failure",
-        "network is unreachable", "no route to host", "i/o timeout", "remote end closed")
+NETWORK_ERRORS = ("lookup", "dial tcp", "timeout", "timed out", "connection reset", "connection refused", "eof", "tls", "temporary failure",
+                  "network is unreachable", "no route to host", "i/o timeout", "remote end closed")
 
 
-def _verstaendlich(roh: str) -> str:
-    """Rohe Ollama-/Netzwerk-Fehler in einen kurzen Satz übersetzen."""
-    t = roh.lower()
-    if any(k in t for k in NETZ):
+def _readable(raw: str) -> str:
+    """Translate raw Ollama/network errors into one short sentence (German: shown in the UI)."""
+    lowered = raw.lower()
+    if any(marker in lowered for marker in NETWORK_ERRORS):
         return "Keine Verbindung zum Download-Server – Internet prüfen und erneut versuchen."
-    if "no space" in t or "disk full" in t:
+    if "no space" in lowered or "disk full" in lowered:
         return "Kein Speicherplatz mehr frei."
-    if "file does not exist" in t or "not found" in t or "manifest unknown" in t or "404" in t:
+    if "file does not exist" in lowered or "not found" in lowered or "manifest unknown" in lowered or "404" in lowered:
         return "Modell oder Variante nicht gefunden."
-    if "unauthorized" in t or "401" in t or "403" in t:
+    if "unauthorized" in lowered or "401" in lowered or "403" in lowered:
         return "Kein Zugriff – das Modell ist geschützt oder privat."
-    return roh
+    return raw
 
 
-def _lauf(d: dict):
-    # Größe schon in der Warteschlange holen, damit wartende Downloads im Gesamtfortschritt mitzählen
-    d["voll"] = _gesamtgroesse(d["modell"])
-    d["total"] = max(d.get("total") or 0, d["voll"] or 0)
-    with _platz:
-        if d["abbrechen"]:
+def _error_text(error: Exception) -> str:
+    if isinstance(error, urllib.error.HTTPError):
+        return ollama.read_http_error(error)[:300]
+    return str(error)[:300]
+
+
+def _notify_finished(name: str) -> None:
+    for callback in ON_FINISHED:
+        try:
+            callback(name)
+        except Exception as error:   # a failing callback must not mark the finished download as failed
+            print(f"downloads: callback after {name} failed: {error}", flush=True)
+
+
+def _wait_before_retry(state: dict, attempt: int) -> bool:
+    """Wait a little before the next attempt; False if the download was cancelled meanwhile."""
+    for _ in range(5 * (attempt + 1)):
+        if state["cancel"]:
+            state.update(status=CANCELLED, ended_at=time.time())
+            return False
+        time.sleep(1)
+    return True
+
+
+def _run(state: dict) -> None:
+    # fetch the size while still queued, so waiting downloads count in the overall progress
+    state["full_size"] = _total_size(state["model"])
+    state["total"] = max(state.get("total") or 0, state["full_size"] or 0)
+    with _slots:
+        if state["cancel"]:
             return
-        d["status"] = "laeuft"
-        for versuch in range(3):   # Netzaussetzer: bis zu zwei weitere Versuche, Ollama setzt angefangene Teile fort
+        state["status"] = RUNNING
+        for attempt in range(ATTEMPTS):
             try:
-                _hole(d)
-                if d["status"] == "abgebrochen":
+                _pull(state)
+            except (OSError, ValueError, RuntimeError) as error:
+                raw = _error_text(error)
+                if state["cancel"]:
+                    state.update(status=CANCELLED, ended_at=time.time())
                     return
-                d.update(status="fertig", ende=time.time(), completed=d["total"] or d["completed"], fehler=None, detail=None)
-                for f in _nach_fertig:
-                    try:
-                        f(d["modell"])
-                    except Exception:
-                        pass
-                return
-            except Exception as fehler:
-                text = getattr(fehler, "read", None)
-                roh = text().decode(errors="replace")[:300] if text else str(fehler)[:300]
-                if d["abbrechen"]:
-                    d.update(status="abgebrochen", ende=time.time())
-                    return
-                if versuch < 2 and any(k in roh.lower() for k in NETZ):
-                    d["schritt"] = f"Verbindung unterbrochen – neuer Versuch ({versuch + 2}/3) …"
-                    for _ in range(5 * (versuch + 1)):
-                        if d["abbrechen"]:
-                            d.update(status="abgebrochen", ende=time.time())
-                            return
-                        time.sleep(1)
+                if attempt < ATTEMPTS - 1 and any(marker in raw.lower() for marker in NETWORK_ERRORS):
+                    state["step"] = f"Verbindung unterbrochen – neuer Versuch ({attempt + 2}/{ATTEMPTS}) …"
+                    if not _wait_before_retry(state, attempt):
+                        return
                     continue
-                d.update(status="fehler", fehler=_verstaendlich(roh), detail=roh, ende=time.time())
+                state.update(status=FAILED, error=_readable(raw), detail=raw, ended_at=time.time())
                 return
+            if state["status"] == CANCELLED:
+                return
+            state.update(status=FINISHED, ended_at=time.time(), completed=state["total"] or state["completed"], error=None, detail=None)
+            _notify_finished(state["model"])
+            return
 
 
-def _hole(d: dict):
-    req = urllib.request.Request(kern.ollama_url() + "/api/pull", data=json.dumps({"model": d["modell"], "stream": True}).encode(),
-                                 headers={"Content-Type": "application/json"})
-    d["_t"] = None
-    with urllib.request.urlopen(req, timeout=3600) as r:
-        for zeile in r:
-            if d["abbrechen"]:
-                d.update(status="abgebrochen", ende=time.time())
-                return   # Verbindung schließen → Ollama bricht ab; geladene Teile bleiben für einen neuen Versuch
+def _update_speed(state: dict) -> None:
+    """Smoothed speed, so the remaining time and the display don't jump."""
+    now = time.time()
+    if state["speed_time"] is None:
+        state["speed_time"], state["speed_completed"] = now, state["completed"]
+    elif now - state["speed_time"] >= 1:
+        current = max(0.0, (state["completed"] - state["speed_completed"]) / (now - state["speed_time"]))
+        state["speed"] = current if not state["speed"] else SPEED_SMOOTHING * state["speed"] + (1 - SPEED_SMOOTHING) * current
+        state["speed_time"], state["speed_completed"] = now, state["completed"]
+
+
+def _pull(state: dict) -> None:
+    request = urllib.request.Request(ollama.ollama_url() + "/api/pull", data=json.dumps({"model": state["model"], "stream": True}).encode(),
+                                     headers={"Content-Type": "application/json"})
+    state["speed_time"] = None
+    with urllib.request.urlopen(request, timeout=PULL_TIMEOUT_S) as response:
+        for line in response:
+            if state["cancel"]:
+                state.update(status=CANCELLED, ended_at=time.time())
+                return   # closing the connection makes Ollama stop; loaded parts stay for another attempt
             try:
-                j = json.loads(zeile)
+                progress = json.loads(line)
             except ValueError:
                 continue
-            if j.get("error"):
-                raise RuntimeError(j["error"])
-            if j.get("digest") and j.get("total"):
-                d["teile"][j["digest"]] = (j.get("completed") or 0, j["total"])
-                d["completed"] = sum(c for c, _ in d["teile"].values())
-                d["total"] = max(d.get("voll") or 0, sum(t for _, t in d["teile"].values()))
-                jetzt = time.time()   # Tempo geglättet, damit Restzeit und Anzeige nicht springen
-                if d["_t"] is None:
-                    d["_t"], d["_c"] = jetzt, d["completed"]
-                elif jetzt - d["_t"] >= 1:
-                    neu = max(0.0, (d["completed"] - d["_c"]) / (jetzt - d["_t"]))
-                    d["tempo"] = neu if not d["tempo"] else 0.8 * d["tempo"] + 0.2 * neu
-                    d["_t"], d["_c"] = jetzt, d["completed"]
-            d["schritt"] = j.get("status")
+            if progress.get("error"):
+                raise RuntimeError(progress["error"])
+            if progress.get("digest") and progress.get("total"):
+                state["parts"][progress["digest"]] = (progress.get("completed") or 0, progress["total"])
+                state["completed"] = sum(done for done, _ in state["parts"].values())
+                state["total"] = max(state.get("full_size") or 0, sum(size for _, size in state["parts"].values()))
+                _update_speed(state)
+            state["step"] = progress.get("status")
 
 
-def oeffentlich(d: dict) -> dict:
-    rest = (d["total"] - d["completed"]) / d["tempo"] if d["tempo"] > 0 and d["total"] else None
-    return {k: d[k] for k in ("modell", "titel", "status", "completed", "total", "fehler", "gestartet", "ende")} | {"detail": d.get("detail")} | \
-           {"anteil": round(d["completed"] / d["total"], 4) if d["total"] else 0, "tempo": round(d["tempo"]), "rest_s": round(rest) if rest else None,
-            "schritt": d.get("schritt")}
+def public(state: dict) -> dict:
+    remaining = (state["total"] - state["completed"]) / state["speed"] if state["speed"] > 0 and state["total"] else None
+    return {key: state[key] for key in ("model", "title", "status", "completed", "total", "error", "started_at", "ended_at")} | {"detail": state.get("detail")} | \
+           {"fraction": round(state["completed"] / state["total"], 4) if state["total"] else 0, "speed": round(state["speed"]),
+            "seconds_left": round(remaining) if remaining else None, "step": state.get("step")}
 
 
-def liste() -> list[dict]:
-    """Laufende, wartende und in den letzten 10 Minuten beendete Downloads (neueste zuerst)."""
-    jetzt = time.time()
-    with _sperre:
-        for k in [k for k, d in _alle.items() if d["ende"] and jetzt - d["ende"] > 600]:
-            _alle.pop(k)
-        return sorted((oeffentlich(d) for d in _alle.values()), key=lambda x: -x["gestartet"])
+def list_downloads() -> list[dict]:
+    """Running, waiting and in the last 10 minutes finished downloads (newest first)."""
+    now = time.time()
+    with _lock:
+        for name in [name for name, state in _downloads.items() if state["ended_at"] and now - state["ended_at"] > KEEP_FINISHED_S]:
+            _downloads.pop(name)
+        return sorted((public(state) for state in _downloads.values()), key=lambda item: -item["started_at"])

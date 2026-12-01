@@ -1,197 +1,225 @@
-"""Allgemeiner Fragen-Benchmark: beliebige Fragen mit Soll-Antwort, aus CSV, JSONL oder JSON.
+"""General question benchmark: any questions with an expected answer, from CSV, JSONL or JSON.
 
-Die Modelle beantworten jede Frage selbst. Gewertet wird je Frage automatisch:
-  auswahl  – Multiple Choice (Buchstabe oder Text der Option)
-  zahl     – Zahl mit kleiner Toleranz (1 % bzw. 0,01)
-  enthaelt – kurze Soll-Antwort kommt in der Antwort vor
-  ki       – freie Antwort: Prüfer-KI (falls API-Schlüssel), sonst Wortüberlappung als Schätzung
-Nur Standardbibliothek.
+The models answer every question themselves. Each question is scored automatically:
+  choice   – multiple choice (letter or text of the option)
+  number   – number with a small tolerance (1 % or 0.01)
+  contains – the short expected answer appears in the answer
+  exact    – the normalized answer equals the expected answer
+  free     – free answer: AI grader (if an API key is set), otherwise word overlap as an estimate
+Standard library only.
 """
 from __future__ import annotations
 
+import base64
 import csv
 import io
 import json
 import re
 import time
 import unicodedata
+from pathlib import Path
 
-from arena import kern
+from arena import ollama
 
-# erkannte Spaltennamen (klein, ohne Leerzeichen/Unterstriche)
-FRAGE = ("frage", "question", "prompt", "input", "instruction", "q", "query", "aufgabe", "text")
-ANTWORT = ("antwort", "answer", "output", "target", "expected", "erwartet", "solution", "loesung", "lösung", "label", "groundtruth", "soll", "richtig", "correct")
-OPTIONEN = ("optionen", "options", "choices", "auswahl", "antwortmoeglichkeiten", "answers")
-THEMA = ("thema", "topic", "category", "kategorie", "subject", "fach", "bereich", "domain")
-KONTEXT = ("kontext", "context", "passage", "hintergrund", "text_kontext")
-WERTUNG = ("wertung", "bewertung", "scoring", "metric", "typ", "type")
-BILD = ("bild", "image", "bilddatei", "image_path", "datei")
-ID = ("id", "nr", "nummer", "key", "uid")
-BUCHST = "ABCDEFGH"
+# recognised column names (lower case, without spaces/underscores) – German and English headers both occur in uploads
+QUESTION_COLUMNS = ("frage", "question", "prompt", "input", "instruction", "q", "query", "aufgabe", "text")
+ANSWER_COLUMNS = ("antwort", "answer", "output", "target", "expected", "erwartet", "solution", "loesung", "lösung", "label", "groundtruth", "soll", "richtig", "correct")
+ANSWER_COLUMNS_EXTRA = ("answerkey", "correctanswer", "rightanswer", "finalanswer", "goldanswer", "bestanswer", "target")
+OPTION_COLUMNS = ("optionen", "options", "choices", "auswahl", "antwortmoeglichkeiten", "answers")
+TOPIC_COLUMNS = ("thema", "topic", "category", "kategorie", "subject", "fach", "bereich", "domain")
+CONTEXT_COLUMNS = ("kontext", "context", "passage", "hintergrund", "text_kontext")
+IMAGE_COLUMNS = ("bild", "image", "bilddatei", "image_path", "datei")
+ID_COLUMNS = ("id", "nr", "nummer", "key", "uid")
+LETTERS = "ABCDEFGH"
+
+SCORING_KINDS = ("choice", "number", "contains", "exact", "free")
+LEGACY_SCORING = {"auswahl": "choice", "zahl": "number", "enthaelt": "contains", "exakt": "exact", "ki": "free"}
+NUMBER_TOLERANCE = 0.01          # relative tolerance, and absolute minimum
+ESTIMATE_THRESHOLD = 0.5         # word-overlap F1 needed for an estimated "correct"
+MAX_TOOL_ROUNDS = 8
+MAX_TOOL_CALLS_PER_ROUND = 4
+SAMPLE_ROWS = 200                # rows inspected to collect the column names
 
 
-def _schluessel(k: str) -> str:
-    return re.sub(r"[\s_\-]+", "", str(k).strip().lower())
+def normalize_scoring(value) -> str | None:
+    """Scoring kind in English; old German values (stored datasets, older clients) are accepted."""
+    value = LEGACY_SCORING.get(value, value)
+    return value if value in SCORING_KINDS else None
 
 
-# ---------------------------------------------------------------- Einlesen
-def lese(name: str, text: str) -> list[dict]:
-    """Datei (CSV/TSV, JSONL, JSON) → Liste roher Zeilen (dicts)."""
-    t = text.lstrip("﻿").strip()
-    if not t:
+def _column_key(name: str) -> str:
+    return re.sub(r"[\s_\-]+", "", str(name).strip().lower())
+
+
+# ---------------------------------------------------------------- reading
+def read_rows(name: str, text: str) -> list[dict]:
+    """File (CSV/TSV, JSONL, JSON) → list of raw rows (dicts)."""
+    text = text.lstrip("﻿").strip()
+    if not text:
         return []
-    if name.lower().endswith(".jsonl") or (t.startswith("{") and "\n{" in t and not t.rstrip().endswith("]")):
+    if name.lower().endswith(".jsonl") or (text.startswith("{") and "\n{" in text and not text.rstrip().endswith("]")):
         try:
-            return [json.loads(z) for z in t.splitlines() if z.strip()]
+            return [json.loads(line) for line in text.splitlines() if line.strip()]
         except json.JSONDecodeError:
-            pass
-    if t[0] in "[{":
-        d = json.loads(t)
-        if isinstance(d, dict):
-            for k in ("fragen", "questions", "data", "items", "rows", "eintraege", "examples"):
-                if isinstance(d.get(k), list):
-                    return d[k]
-            return [d]
-        return d
-    # CSV / TSV: Trennzeichen erraten
-    try:
-        dialekt = csv.Sniffer().sniff(t[:4000], delimiters=",;\t|")
+            pass   # not JSONL after all – try JSON and CSV below
+    if text[0] in "[{":
+        data = json.loads(text)
+        if isinstance(data, dict):
+            for key in ("questions", "fragen", "data", "items", "rows", "eintraege", "examples"):
+                if isinstance(data.get(key), list):
+                    return data[key]
+            return [data]
+        return data
+    try:   # CSV / TSV: guess the delimiter
+        dialect = csv.Sniffer().sniff(text[:4000], delimiters=",;\t|")
     except csv.Error:
-        dialekt = csv.excel
-    return list(csv.DictReader(io.StringIO(t), dialect=dialekt))
+        dialect = csv.excel
+    return list(csv.DictReader(io.StringIO(text), dialect=dialect))
 
 
-def normalisiere(zeilen: list[dict], quelle: str = "") -> list[dict]:
-    """Rohe Zeilen → einheitliche Fragen, Spalten automatisch erkannt."""
-    spalten = []
-    for z in zeilen[:200]:
-        if isinstance(z, dict):
-            spalten += [k for k in z if k not in spalten]
-    zuordnung = zuordnung_raten(spalten, zeilen[:50])
-    if not zuordnung["frage"] or not zuordnung["antwort"]:
+def normalize(rows: list[dict], source: str = "") -> list[dict]:
+    """Raw rows → uniform questions, columns detected automatically."""
+    columns: list[str] = []
+    for row in rows[:SAMPLE_ROWS]:
+        if isinstance(row, dict):
+            columns += [key for key in row if key not in columns]
+    mapping = guess_mapping(columns, rows[:50])
+    if not mapping["frage"] or not mapping["antwort"]:
         return []
-    return normalisiere_mit([z for z in zeilen if isinstance(z, dict)], zuordnung)
+    return normalize_with([row for row in rows if isinstance(row, dict)], mapping)
 
 
-def wertung_raten(f: dict) -> str:
-    if f.get("optionen"):
-        return "auswahl"
-    if _zahl(f["antwort"]) is not None and len(f["antwort"]) <= 20:
-        return "zahl"
-    if len(f["antwort"]) <= 40 and len(f["antwort"].split()) <= 5:
-        return "enthaelt"
-    return "ki"
+def guess_scoring(question: dict) -> str:
+    answer = question["answer"]
+    if question.get("options"):
+        return "choice"
+    if _number(answer) is not None and len(answer) <= 20:
+        return "number"
+    if len(answer) <= 40 and len(answer.split()) <= 5:
+        return "contains"
+    return "free"
 
 
-# ---------------------------------------------------------------- Wertung
-def _norm(t: str) -> str:
-    t = unicodedata.normalize("NFKC", str(t)).lower().strip()
-    t = re.sub(r"[\"'„“”‚‘’`´.,;:!?()\[\]{}]", " ", t)
-    return re.sub(r"\s+", " ", t).strip()
+# ---------------------------------------------------------------- scoring
+def _normalized(text: str) -> str:
+    text = unicodedata.normalize("NFKC", str(text)).lower().strip()
+    text = re.sub(r"[\"'„“”‚‘’`´.,;:!?()\[\]{}]", " ", text)
+    return re.sub(r"\s+", " ", text).strip()
 
 
-def _zahl(t: str):
-    m = re.search(r"-?\d[\d.\s]*(?:,\d+)?|-?\d+(?:\.\d+)?", str(t))
-    if not m:
+def _number(text: str) -> float | None:
+    match = re.search(r"-?\d[\d.\s]*(?:,\d+)?|-?\d+(?:\.\d+)?", str(text))
+    if not match:
         return None
-    s = m.group(0).replace(" ", "")
-    if "," in s:
-        s = s.replace(".", "").replace(",", ".")
-    elif s.count(".") > 1:
-        s = s.replace(".", "")
+    digits = match.group(0).replace(" ", "")
+    if "," in digits:
+        digits = digits.replace(".", "").replace(",", ".")
+    elif digits.count(".") > 1:
+        digits = digits.replace(".", "")
     try:
-        return float(s)
+        return float(digits)
     except ValueError:
         return None
 
 
-def _f1(a: str, b: str) -> float:
-    x, y = _norm(a).split(), _norm(b).split()
-    if not x or not y:
+def _word_f1(expected: str, answer: str) -> float:
+    expected_words, answer_words = _normalized(expected).split(), _normalized(answer).split()
+    if not expected_words or not answer_words:
         return 0.0
-    gemeinsam = sum(min(x.count(w), y.count(w)) for w in set(x))
-    if not gemeinsam:
+    common = sum(min(expected_words.count(word), answer_words.count(word)) for word in set(expected_words))
+    if not common:
         return 0.0
-    p, r = gemeinsam / len(y), gemeinsam / len(x)
-    return 2 * p * r / (p + r)
+    precision, recall = common / len(answer_words), common / len(expected_words)
+    return 2 * precision * recall / (precision + recall)
 
 
-def gewaehlte_option(ist: str, opt: list[str]) -> str | None:
-    """Buchstabe der gewählten Möglichkeit: „B“, „B)“, „(b)“, „B) Text“ oder der Text einer Möglichkeit.
-    Text: zuerst exakt, sonst die längste Möglichkeit, die als ganze Wörter in der Antwort steht
-    (sonst stecken „rain“ in „train“ oder „24“ in „240“)."""
-    m = re.match(r"^\s*\(?([A-Ha-h])\)?(?:[).:]|\s*$|\s+\S)", ist or "")
-    if m and (len((ist or "").strip()) <= 3 or re.match(r"^\s*\(?[A-Ha-h][).:]", ist)):
-        b = m.group(1).upper()
-        return b if BUCHST.index(b) < max(len(opt), 1) or not opt else None
-    n = _norm(ist)
-    if not n:
+def chosen_option(answer: str, options: list[str]) -> str | None:
+    """Letter of the chosen option: "B", "B)", "(b)", "B) text" or the text of an option.
+    Text: exact first, otherwise the longest option that appears as whole words in the answer
+    (otherwise "rain" would match "train" or "24" would match "240")."""
+    match = re.match(r"^\s*\(?([A-Ha-h])\)?(?:[).:]|\s*$|\s+\S)", answer or "")
+    if match and (len((answer or "").strip()) <= 3 or re.match(r"^\s*\(?[A-Ha-h][).:]", answer)):
+        letter = match.group(1).upper()
+        return letter if LETTERS.index(letter) < max(len(options), 1) or not options else None
+    normalized = _normalized(answer)
+    if not normalized:
         return None
-    for i, o in enumerate(opt):
-        if _norm(o) == n:
-            return BUCHST[i]
-    treffer = [(len(_norm(o)), i) for i, o in enumerate(opt) if _norm(o) and re.search(r"(?<!\w)" + re.escape(_norm(o)) + r"(?!\w)", n)]
-    if len(treffer) == 1 or (treffer and sorted(treffer)[-1][0] > sorted(treffer)[-2][0]):
-        return BUCHST[max(treffer)[1]]
+    for index, option in enumerate(options):
+        if _normalized(option) == normalized:
+            return LETTERS[index]
+    hits = [(len(_normalized(option)), index) for index, option in enumerate(options)
+            if _normalized(option) and re.search(r"(?<!\w)" + re.escape(_normalized(option)) + r"(?!\w)", normalized)]
+    if len(hits) == 1 or (hits and sorted(hits)[-1][0] > sorted(hits)[-2][0]):
+        return LETTERS[max(hits)[1]]
     return None
 
 
-def werte(f: dict, ist: str) -> dict:
-    """→ {richtig: bool|None, wertung, erklaerung, geschaetzt?}"""
-    w, soll = f["wertung"], f["antwort"]
-    if w == "auswahl":
-        opt = f.get("optionen") or []
-        gewaehlt = gewaehlte_option(ist, opt)
-        richtig_b = soll.strip().upper()[:1] if re.fullmatch(r"\(?[A-Ha-h]\)?", soll.strip()) else next((BUCHST[i] for i, o in enumerate(opt) if _norm(o) == _norm(soll)), None)
-        return {"richtig": gewaehlt is not None and gewaehlt == richtig_b, "wertung": w, "erklaerung": f"gewählt {gewaehlt or '–'}, richtig {richtig_b or soll}"}
-    if w == "zahl":
-        a, b = _zahl(ist), _zahl(soll)
-        ok = a is not None and b is not None and abs(a - b) <= max(abs(b) * 0.01, 0.01)
-        return {"richtig": ok, "wertung": w, "erklaerung": f"{a if a is not None else '–'} vs. {b}"}
-    if w == "exakt":
-        return {"richtig": _norm(ist) == _norm(soll), "wertung": w, "erklaerung": "exakter Vergleich"}
-    if w == "enthaelt":
-        return {"richtig": bool(_norm(soll)) and _norm(soll) in _norm(ist), "wertung": w, "erklaerung": f"„{soll}“ in der Antwort?"}
-    # ki: Prüfer, sonst Schätzung über Wortüberlappung
-    from arena import pruefer
-    if MIT_PRUEFER and pruefer.schluessel():
+# Grade free answers with the AI grader? In the benchmark the person starting the run decides; otherwise on (if a key is set)
+USE_GRADER = True
+
+
+def score(question: dict, answer: str) -> dict:
+    """→ {correct, scoring, explanation, estimated?} (explanations are German: shown in the UI)."""
+    kind, expected = normalize_scoring(question.get("scoring")) or "free", question["answer"]
+    if kind == "choice":
+        options = question.get("options") or []
+        chosen = chosen_option(answer, options)
+        expected_letter = (expected.strip().upper()[:1] if re.fullmatch(r"\(?[A-Ha-h]\)?", expected.strip())
+                           else next((LETTERS[i] for i, option in enumerate(options) if _normalized(option) == _normalized(expected)), None))
+        return {"correct": chosen is not None and chosen == expected_letter, "scoring": kind,
+                "explanation": f"gewählt {chosen or '–'}, richtig {expected_letter or expected}"}
+    if kind == "number":
+        given, target = _number(answer), _number(expected)
+        ok = given is not None and target is not None and abs(given - target) <= max(abs(target) * NUMBER_TOLERANCE, NUMBER_TOLERANCE)
+        return {"correct": ok, "scoring": kind, "explanation": f"{given if given is not None else '–'} vs. {target}"}
+    if kind == "exact":
+        return {"correct": _normalized(answer) == _normalized(expected), "scoring": kind, "explanation": "exakter Vergleich"}
+    if kind == "contains":
+        return {"correct": bool(_normalized(expected)) and _normalized(expected) in _normalized(answer), "scoring": kind,
+                "explanation": f"„{expected}“ in der Antwort?"}
+    return _score_free(question, answer)
+
+
+def _score_free(question: dict, answer: str) -> dict:
+    """Free answer: the AI grader if available, otherwise an estimate from word overlap."""
+    from arena import grader
+    if USE_GRADER and grader.api_key():
         try:
-            u = pruefer.urteil_frage(f, ist)
-            return {"richtig": bool(u.get("richtig")), "wertung": w, "erklaerung": u.get("begruendung") or "Prüfer-KI"}
-        except Exception as fehler:
-            erkl = f"Prüfer nicht erreichbar ({str(fehler)[:60]}), geschätzt"
+            verdict = grader.judge_answer(question, answer)
+            return {"correct": bool(verdict["correct"]), "scoring": "free", "explanation": verdict["reason"]}
+        except (RuntimeError, OSError, ValueError) as error:
+            note = f"Prüfer nicht erreichbar ({str(error)[:60]}), geschätzt"
     else:
-        erkl = "ohne Prüfer geschätzt (Wortüberlappung)"
-    s = _f1(soll, ist)
-    return {"richtig": s >= 0.5, "wertung": w, "erklaerung": f"{erkl}: {round(s * 100)} %", "geschaetzt": True}
+        note = "ohne Prüfer geschätzt (Wortüberlappung)"
+    overlap = _word_f1(question["answer"], answer)
+    return {"correct": overlap >= ESTIMATE_THRESHOLD, "scoring": "free", "explanation": f"{note}: {round(overlap * 100)} %", "estimated": True}
 
 
-# ---------------------------------------------------------------- Fragen stellen
-# Freie Antworten mit Prüfer-KI bewerten? Im Benchmark legt das fest, wer den Lauf startet; sonst an (falls Schlüssel da)
-MIT_PRUEFER = True
-
-SYSTEM = "Du beantwortest Fragen korrekt und knapp. Antworte ausschließlich mit JSON."
+# ---------------------------------------------------------------- asking
+SYSTEM_PROMPT = "Du beantwortest Fragen korrekt und knapp. Antworte ausschließlich mit JSON."
+# The model answers in German JSON ({"antwort": …}) – part of the prompt, not a data field.
 SCHEMA = {"type": "object", "properties": {"antwort": {"type": "string"}}, "required": ["antwort"]}
+_ANSWER_RULE = {"choice": "Gib in \"antwort\" nur den Buchstaben der richtigen Möglichkeit an.",
+                "number": "Gib in \"antwort\" nur das Ergebnis als Zahl an (mit Einheit, falls nötig).",
+                "contains": "Gib in \"antwort\" nur die kurze Antwort an, ohne Erklärung.",
+                "exact": "Gib in \"antwort\" nur die Antwort an, ohne Erklärung."}
 
 
-def prompt(f: dict, bild: bool = False) -> list[dict]:
-    teile = []
-    if f.get("kontext"):
-        teile.append("KONTEXT:\n" + f["kontext"])
-    teile.append("FRAGE:\n" + f["frage"])
-    if f.get("optionen"):
-        teile.append("ANTWORTMÖGLICHKEITEN:\n" + "\n".join(f"{BUCHST[i]}) {o}" for i, o in enumerate(f["optionen"])))
-    regel = {"auswahl": "Gib in \"antwort\" nur den Buchstaben der richtigen Möglichkeit an.",
-             "zahl": "Gib in \"antwort\" nur das Ergebnis als Zahl an (mit Einheit, falls nötig).",
-             "enthaelt": "Gib in \"antwort\" nur die kurze Antwort an, ohne Erklärung.",
-             "exakt": "Gib in \"antwort\" nur die Antwort an, ohne Erklärung."}.get(f["wertung"], "Antworte in \"antwort\" in wenigen Sätzen.")
-    if bild:
-        teile.append("Zur Frage gehört das angehängte Bild.")
-    teile.append(regel + ' Format: {"antwort": "…"}')
-    return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": "\n\n".join(teile)}]
+def build_prompt(question: dict, with_image: bool = False) -> list[dict]:
+    parts = []
+    if question.get("context"):
+        parts.append("KONTEXT:\n" + question["context"])
+    parts.append("FRAGE:\n" + question["question"])
+    if question.get("options"):
+        parts.append("ANTWORTMÖGLICHKEITEN:\n" + "\n".join(f"{LETTERS[i]}) {option}" for i, option in enumerate(question["options"])))
+    rule = _ANSWER_RULE.get(normalize_scoring(question.get("scoring")) or "free", "Antworte in \"antwort\" in wenigen Sätzen.")
+    if with_image:
+        parts.append("Zur Frage gehört das angehängte Bild.")
+    parts.append(rule + ' Format: {"antwort": "…"}')
+    return [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": "\n\n".join(parts)}]
 
 
-SYMPY = {"type": "function", "function": {
+SYMPY_TOOL = {"type": "function", "function": {
     "name": "sympy",
     "description": "Computer-Algebra (SymPy): löst Gleichungen und Gleichungssysteme, vereinfacht, faktorisiert, leitet ab, integriert, rechnet exakt. "
                    "Beispiele: aufgabe=loese, ausdruck='2x+3=11'; aufgabe=loese, ausdruck='x+y=10; x-y=2'; aufgabe=ableiten, ausdruck='x^3+2x'.",
@@ -200,179 +228,209 @@ SYMPY = {"type": "function", "function": {
         "ausdruck": {"type": "string", "description": "Ausdruck oder Gleichung(en), Variablen als einzelne Buchstaben"},
         "variable": {"type": "string", "description": "optional: Variable, nach der gelöst/abgeleitet wird"}}, "required": ["aufgabe", "ausdruck"]}}}
 
-RECHNER = [{"type": "function", "function": {
+CALCULATOR_TOOL = {"type": "function", "function": {
     "name": "rechne",
     "description": "Berechnet einen mathematischen Ausdruck exakt, z. B. (16-3-4)*2 oder 2.5*120 oder sqrt(81). "
                    "Erlaubt: Zahlen, + - * / ^ ( ) und sqrt. Nutze das Werkzeug für jede Rechnung, statt im Kopf zu rechnen.",
-    "parameters": {"type": "object", "properties": {"ausdruck": {"type": "string", "description": "der Rechenausdruck"}}, "required": ["ausdruck"]}}}]
+    "parameters": {"type": "object", "properties": {"ausdruck": {"type": "string", "description": "der Rechenausdruck"}}, "required": ["ausdruck"]}}}
+EXPRESSION_LIMIT = 300
 
 
-def _rechne(ausdruck: str) -> str:
-    """Taschenrechner fürs Modell – derselbe abgesicherte Auswerter wie der Rechen-Check (kein Code, keine Namen)."""
-    from arena import werkzeuge as w
-    wert = w._wert(w._normalisiere(str(ausdruck)[:300]), None)
-    if wert is None:
+def _calculate(expression: str) -> str:
+    """Calculator for the model – the same safe evaluator as the calculation check (no code, no names)."""
+    from arena import tools
+    value = tools.evaluate(tools.normalize(str(expression)[:EXPRESSION_LIMIT]), None)
+    if value is None:
         return "Fehler: Ausdruck nicht berechenbar (erlaubt: Zahlen, + - * / ^ ( ) und sqrt)."
-    return str(int(wert)) if wert == int(wert) and abs(wert) < 1e15 else repr(round(wert, 10))
+    return str(int(value)) if value == int(value) and abs(value) < 1e15 else repr(round(value, 10))
 
 
-def aktive_werkzeuge() -> list[dict]:
-    """Werkzeuge der eingeschalteten Add-ons (Zahnrad bzw. Fenster „Werkzeuge“)."""
-    from arena import einstellungen, werkzeuge as w
-    tools = []
-    if einstellungen.get("werkzeug_rechner"):
-        tools += RECHNER
-    if einstellungen.get("werkzeug_sympy") and w.sympy_verfuegbar():
-        tools.append(SYMPY)
-    return tools
+def active_tools() -> list[dict]:
+    """Tools of the enabled add-ons (gear or "tools" window)."""
+    from arena import settings, tools
+    enabled = []
+    if settings.get("tool_calculator"):
+        enabled.append(CALCULATOR_TOOL)
+    if settings.get("tool_sympy") and tools.sympy_available():
+        enabled.append(SYMPY_TOOL)
+    return enabled
 
 
-def _fuehre_aus(name: str, argumente: dict) -> str:
-    from arena import werkzeuge as w
+def _run_tool(name: str, arguments: dict) -> str:
+    from arena import tools
     if name == "rechne":
-        return _rechne(str(argumente.get("ausdruck") or next(iter(argumente.values()), "")))
+        return _calculate(str(arguments.get("ausdruck") or next(iter(arguments.values()), "")))
     if name == "sympy":
-        return w.cas(argumente.get("aufgabe"), argumente.get("ausdruck"), argumente.get("variable"))
+        return tools.cas(arguments.get("aufgabe"), arguments.get("ausdruck"), arguments.get("variable"))
     return "Fehler: unbekanntes Werkzeug"
 
 
-def _mit_rechner(modell: str, msgs: list[dict], think: bool) -> tuple[list[dict], list[dict], float, list[dict]]:
-    """Werkzeug-Schleife: das Modell ruft die Werkzeuge der aktiven Add-ons auf, bis es fertig ist (höchstens 8 Runden)."""
-    tools = aktive_werkzeuge()
+def _tool_arguments(function: dict) -> dict:
+    arguments = function.get("arguments") or {}
+    if isinstance(arguments, str):
+        try:
+            arguments = json.loads(arguments)
+        except json.JSONDecodeError:
+            arguments = {"ausdruck": arguments}
+    return arguments if isinstance(arguments, dict) else {"ausdruck": str(arguments)}
+
+
+def _with_tools(model: str, messages: list[dict]) -> tuple[list[dict], list[dict], float, list[dict]]:
+    """Tool loop: the model calls the tools of the enabled add-ons until it is done (at most MAX_TOOL_ROUNDS rounds).
+    Returns the conversation, the calculations, the seconds spent and the token counts of each call."""
+    tools = active_tools()
     if not tools:
         raise RuntimeError("kein Werkzeug-Add-on eingeschaltet")
-    verlauf, rechnungen, t, aufrufe_tok = [dict(m) for m in msgs], [], time.time(), []
-    namen = " und ".join(f"„{x['function']['name']}“" for x in tools)
-    verlauf[-1]["content"] += f"\n\nDir stehen die Werkzeuge {namen} zur Verfügung. Nutze sie für Rechnungen, bevor du antwortest."
-    for _ in range(8):
-        body = {"model": modell, "messages": verlauf, "tools": tools, "stream": False, "keep_alive": "30m",
-                "options": {**kern.OPTIONEN, "num_predict": kern.GRENZEN["antwort"], "num_ctx": kern.kontext()}}
-        r = kern._post("/api/chat", body, timeout=max(600, kern.GRENZEN["antwort"] * 0.12))
-        aufrufe_tok.append({"tokens_aus": r.get("eval_count"), "tokens_ein": r.get("prompt_eval_count"), "gen_s": (r.get("eval_duration") or 0) / 1e9})
-        m = r.get("message") or {}
-        aufrufe = m.get("tool_calls") or []
-        verlauf.append({"role": "assistant", "content": m.get("content", ""), **({"tool_calls": aufrufe} if aufrufe else {})})
-        if not aufrufe:
+    history, calculations, started, call_tokens = [dict(message) for message in messages], [], time.time(), []
+    names = " und ".join(f"„{tool['function']['name']}“" for tool in tools)
+    history[-1]["content"] += f"\n\nDir stehen die Werkzeuge {names} zur Verfügung. Nutze sie für Rechnungen, bevor du antwortest."
+    limit = ollama.LIMITS["direct"]
+    for _ in range(MAX_TOOL_ROUNDS):
+        body = {"model": model, "messages": history, "tools": tools, "stream": False, "keep_alive": ollama.KEEP_ALIVE,
+                "options": {**ollama.BASE_OPTIONS, "num_predict": limit, "num_ctx": ollama.context_size()}}
+        response = ollama.post("/api/chat", body, timeout=max(ollama.MIN_CHAT_TIMEOUT_S, limit * ollama.SECONDS_PER_TOKEN_BUDGET))
+        call_tokens.append({"tokens_out": response.get("eval_count"), "tokens_in": response.get("prompt_eval_count"),
+                            "gen_s": (response.get("eval_duration") or 0) / 1e9})
+        message = response.get("message") or {}
+        calls = message.get("tool_calls") or []
+        history.append({"role": "assistant", "content": message.get("content", ""), **({"tool_calls": calls} if calls else {})})
+        if not calls:
             break
-        for a in aufrufe[:4]:
-            fn = a.get("function") or {}
-            argumente = fn.get("arguments") or {}
-            if isinstance(argumente, str):
-                try:
-                    argumente = json.loads(argumente)
-                except Exception:
-                    argumente = {"ausdruck": argumente}
-            if not isinstance(argumente, dict):
-                argumente = {"ausdruck": str(argumente)}
-            ergebnis = _fuehre_aus(fn.get("name"), argumente)
-            rechnungen.append({"werkzeug": fn.get("name"), "ausdruck": str(argumente.get("ausdruck", ""))[:120], "ergebnis": ergebnis[:200]})
-            verlauf.append({"role": "tool", "content": ergebnis, "tool_name": fn.get("name")})
-    verlauf.append({"role": "user", "content": 'Gib jetzt nur die endgültige Antwort im Format {"antwort": "…"} an.'})
-    return verlauf, rechnungen, time.time() - t, aufrufe_tok
+        for call in calls[:MAX_TOOL_CALLS_PER_ROUND]:
+            function = call.get("function") or {}
+            arguments = _tool_arguments(function)
+            result = _run_tool(function.get("name"), arguments)
+            calculations.append({"tool": function.get("name"), "expression": str(arguments.get("ausdruck", ""))[:120], "result": result[:200]})
+            history.append({"role": "tool", "content": result, "tool_name": function.get("name")})
+    history.append({"role": "user", "content": 'Gib jetzt nur die endgültige Antwort im Format {"antwort": "…"} an.'})
+    return history, calculations, time.time() - started, call_tokens
 
 
-def beantworte(modell: str, f: dict, bild_datei: str | None = None, think: bool = False, werkzeuge: bool = False) -> dict:
-    msgs = prompt(f, bool(bild_datei))
-    if bild_datei:
-        import base64
-        from pathlib import Path
-        msgs[-1]["images"] = [base64.b64encode(Path(bild_datei).read_bytes()).decode()]
-    t = time.time()
-    rechnungen, extra_s, hinweis, vorher = None, 0.0, None, []
-    if werkzeuge:
+def _tool_problem(error: Exception) -> str:
+    """Short note why the tool loop was skipped (the model then answers without tools)."""
+    import urllib.error
+    text = ollama.read_http_error(error) if isinstance(error, urllib.error.HTTPError) else str(error)
+    if "support" in text.lower() and "tool" in text.lower():
+        return "Modell unterstützt keine Werkzeuge"
+    if "Add-on" in text:
+        return "kein Werkzeug-Add-on eingeschaltet"
+    return f"Werkzeug-Fehler: {text[:120]}"
+
+
+def answer_question(model: str, question: dict, image_file: str | None = None, think: bool = False, use_tools: bool = False) -> dict:
+    messages = build_prompt(question, bool(image_file))
+    if image_file:
+        messages[-1]["images"] = [base64.b64encode(Path(image_file).read_bytes()).decode()]
+    started = time.time()
+    calculations, tool_seconds, note, tool_calls = None, 0.0, None, []
+    if use_tools:
         try:
-            msgs, rechnungen, extra_s, vorher = _mit_rechner(modell, msgs, think)
-        except Exception as fehler:   # Modell ohne Werkzeug-Unterstützung → normal antworten
-            text = fehler.read().decode(errors="replace") if hasattr(fehler, "read") else str(fehler)
-            hinweis = ("Modell unterstützt keine Werkzeuge" if "support" in text.lower() and "tool" in text.lower()
-                       else "kein Werkzeug-Add-on eingeschaltet" if "Add-on" in text else f"Werkzeug-Fehler: {text[:120]}")
-    r = kern.chat(modell, msgs, schema=SCHEMA, think=think)
-    ist, gueltig = lies_antwort(r["text"])
-    w = werte(f, ist)
-    return {"gueltig": gueltig, "antwort": ist, **w, "sekunden": round(r["sekunden"] - r["ladezeit"] + extra_s, 2), **kern.token_summe(vorher + [r]),
-            "dauer_gesamt": round(time.time() - t, 2), **({"rechnungen": rechnungen} if rechnungen is not None else {}), **({"hinweis": hinweis} if hinweis else {}),
-            "grenze": r["grenze"], "grenze_art": r["grenze_art"], **({"abgeschnitten": True} if r.get("abgeschnitten") else {})}
+            messages, calculations, tool_seconds, tool_calls = _with_tools(model, messages)
+        except (RuntimeError, OSError, ValueError) as error:   # model without tool support → answer normally
+            note = _tool_problem(error)
+    response = ollama.chat(model, messages, schema=SCHEMA, think=think)
+    answer, valid = parse_answer(response["text"])
+    return {"valid": valid, "answer": answer, **score(question, answer),
+            "seconds": round(response["seconds"] - response["load_seconds"] + tool_seconds, 2), **ollama.sum_tokens(tool_calls + [response]),
+            "total_seconds": round(time.time() - started, 2), **({"calculations": calculations} if calculations is not None else {}),
+            **({"note": note} if note else {}), "limit": response["limit"], "limit_kind": response["limit_kind"],
+            **({"truncated": True} if response.get("truncated") else {})}
 
 
-def lies_antwort(text: str) -> tuple[str, bool]:
-    """JSON {"antwort": …} → (Antwort, gültig). Kaputtes JSON (z. B. abgeschnitten): Antwort trotzdem herausziehen, aber ungültig."""
+def parse_answer(text: str) -> tuple[str, bool]:
+    """JSON {"antwort": …} → (answer, valid). Broken JSON (e.g. truncated): still extract the answer, but invalid."""
     try:
         return str(json.loads(text).get("antwort", "")).strip(), True
-    except Exception:
+    except (json.JSONDecodeError, AttributeError, TypeError):
         pass
-    m = re.search(r'"antwort"\s*:\s*"((?:[^"\\]|\\.)*)"', text or "")
-    return (m.group(1).strip() if m else (text or "").strip()), False
+    match = re.search(r'"antwort"\s*:\s*"((?:[^"\\]|\\.)*)"', text or "")
+    return (match.group(1).strip() if match else (text or "").strip()), False
 
 
-# ---------------------------------------------------------------- Spaltenzuordnung (für alle Adapter)
-def zuordnung_raten(spalten: list[str], beispiele: list[dict]) -> dict:
-    """Schlägt vor, welche Spalte Frage, Soll-Antwort, Optionen, Thema, Kontext, ID und Bild ist."""
-    def finde(namen):
-        return next((s for s in spalten if _schluessel(s) in namen), None)
-    z = {"frage": finde(FRAGE), "antwort": finde(ANTWORT) or finde(("answerkey", "correctanswer", "rightanswer", "finalanswer", "goldanswer", "bestanswer", "target")),
-         "optionen": finde(OPTIONEN), "thema": finde(THEMA), "kontext": finde(KONTEXT), "id": finde(ID), "bild": finde(BILD)}
-    if not z["optionen"]:
-        buchst = [s for s in spalten if _schluessel(s) in ("a", "b", "c", "d", "e")]
-        if len(buchst) >= 2 and z["antwort"] not in buchst:
-            z["optionen"] = buchst
-    if z["frage"] and z["antwort"] == z["frage"]:
-        z["antwort"] = None
-    return z
+# ---------------------------------------------------------------- column mapping (for all importers)
+# Column mapping of the import dialog: question, answer, options, topic, context, id, image, scoring (column names or,
+# for scoring, a scoring kind). Older clients send the German keys (frage, antwort, …) – mapping_keys() translates them.
+LEGACY_MAPPING_KEYS = {"frage": "question", "antwort": "answer", "optionen": "options", "thema": "topic", "kontext": "context",
+                       "bild": "image", "wertung": "scoring"}
 
 
-def _optionen(wert):
-    if wert in (None, ""):
+def mapping_keys(mapping: dict) -> dict:
+    return {LEGACY_MAPPING_KEYS.get(key, key): value for key, value in (mapping or {}).items()}
+# and are shown in the import dialog; they stay as they are.
+def guess_mapping(columns: list[str], samples: list[dict]) -> dict:
+    """Suggests which column is question, expected answer, options, topic, context, id and image."""
+    def find(names):
+        return next((column for column in columns if _column_key(column) in names), None)
+    mapping = {"question": find(QUESTION_COLUMNS), "answer": find(ANSWER_COLUMNS) or find(ANSWER_COLUMNS_EXTRA),
+               "options": find(OPTION_COLUMNS), "topic": find(TOPIC_COLUMNS), "context": find(CONTEXT_COLUMNS), "id": find(ID_COLUMNS), "image": find(IMAGE_COLUMNS)}
+    if not mapping["options"]:
+        letter_columns = [column for column in columns if _column_key(column) in ("a", "b", "c", "d", "e")]
+        if len(letter_columns) >= 2 and mapping["answer"] not in letter_columns:
+            mapping["options"] = letter_columns
+    if mapping["question"] and mapping["answer"] == mapping["question"]:
+        mapping["answer"] = None
+    return mapping
+
+
+def _options(value) -> list[str] | None:
+    if value in (None, ""):
         return None
-    if isinstance(wert, dict):   # z. B. ARC: {"text": [...], "label": [...]}
-        wert = wert.get("text") or list(wert.values())
-    if isinstance(wert, str):
-        t = wert.strip()
-        if t.startswith("["):
+    if isinstance(value, dict):   # e.g. ARC: {"text": [...], "label": [...]}
+        value = value.get("text") or list(value.values())
+    if isinstance(value, str):
+        text = value.strip()
+        if text.startswith("["):
             try:
-                wert = json.loads(t)
+                value = json.loads(text)
             except json.JSONDecodeError:
-                pass
-        if isinstance(wert, str):
-            wert = [o.strip() for o in re.split(r"\s*[|;\n]\s*", wert) if o.strip()]
-    return [str(o) for o in wert] if isinstance(wert, list) and len(wert) >= 2 else None
+                pass   # not a JSON list – split on separators below
+        if isinstance(value, str):
+            value = [option.strip() for option in re.split(r"\s*[|;\n]\s*", value) if option.strip()]
+    return [str(option) for option in value] if isinstance(value, list) and len(value) >= 2 else None
 
 
-def normalisiere_mit(zeilen: list[dict], zuordnung: dict) -> list[dict]:
-    """Rohe Zeilen + Spaltenzuordnung → einheitliche Fragen (wie normalisiere(), aber mit festen Spalten)."""
-    zf, za = zuordnung.get("frage"), zuordnung.get("antwort")
-    if not zf or not za:
+def _expected_answer(raw, options: list[str] | None) -> str:
+    if isinstance(raw, (list, dict)):
+        raw = raw.get("text", [raw])[0] if isinstance(raw, dict) and raw.get("text") else json.dumps(raw, ensure_ascii=False)
+    expected = str(raw).strip()
+    if options and not re.fullmatch(r"\(?[A-Ha-h]\)?", expected):
+        hit = next((i for i, option in enumerate(options) if _normalized(option) == _normalized(expected)), None)
+        if hit is not None:
+            expected = LETTERS[hit]                        # answer given as option text → letter
+        elif re.fullmatch(r"\d+", expected) and int(expected) < len(options):
+            expected = LETTERS[int(expected)]              # answer given as index (e.g. MMLU) → letter
+    if "####" in expected:                                 # GSM8K: worked solution … #### final result
+        expected = expected.rsplit("####", 1)[1].strip()
+    return expected
+
+
+def normalize_with(rows: list[dict], mapping: dict) -> list[dict]:
+    """Raw rows + column mapping → uniform questions (like normalize(), but with fixed columns)."""
+    mapping = mapping_keys(mapping)
+    question_column, answer_column = mapping.get("question"), mapping.get("answer")
+    if not question_column or not answer_column:
         raise ValueError("Bitte Spalten für Frage und Soll-Antwort wählen.")
-    aus, ids = [], set()
-    for i, z in enumerate(zeilen, 1):
-        frage, soll = z.get(zf), z.get(za)
-        if frage in (None, "") or soll in (None, ""):
+    questions, ids = [], set()
+    for number, row in enumerate(rows, 1):
+        text, raw_answer = row.get(question_column), row.get(answer_column)
+        if text in (None, "") or raw_answer in (None, ""):
             continue
-        zo = zuordnung.get("optionen")
-        optionen = [str(z.get(s)) for s in zo if z.get(s) not in (None, "")] if isinstance(zo, list) else _optionen(z.get(zo)) if zo else None
-        if optionen is not None and len(optionen) < 2:
-            optionen = None
-        if isinstance(soll, (list, dict)):
-            soll = soll.get("text", [soll])[0] if isinstance(soll, dict) and soll.get("text") else json.dumps(soll, ensure_ascii=False)
-        soll = str(soll).strip()
-        if optionen and not re.fullmatch(r"\(?[A-Ha-h]\)?", soll):
-            treffer = next((i for i, o in enumerate(optionen) if _norm(o) == _norm(soll)), None)
-            if treffer is not None:
-                soll = BUCHST[treffer]                   # Antwort als Text einer Option → Buchstabe
-            elif re.fullmatch(r"\d+", soll) and int(soll) < len(optionen):
-                soll = BUCHST[int(soll)]                 # Antwort als Index (z. B. MMLU) → Buchstabe
-        if "####" in soll:                               # GSM8K: Rechenweg … #### Endergebnis
-            soll = soll.rsplit("####", 1)[1].strip()
-        fid = str(z.get(zuordnung.get("id")) or f"f-{i:04d}") if zuordnung.get("id") else f"f-{i:04d}"
-        while fid in ids:
-            fid += "b"
-        ids.add(fid)
-        f = {"id": fid, "frage": str(frage).strip(), "antwort": soll}
-        for feld in ("thema", "kontext", "bild"):
-            if zuordnung.get(feld) and z.get(zuordnung[feld]) not in (None, ""):
-                v = z[zuordnung[feld]]
-                f[feld] = (v.get("src") if isinstance(v, dict) else str(v)).strip() if v else None
-        if optionen:
-            f["optionen"] = optionen
-        f["wertung"] = zuordnung.get("wertung") if zuordnung.get("wertung") in ("exakt", "enthaelt", "zahl", "auswahl", "ki") else wertung_raten(f)
-        aus.append({k: v for k, v in f.items() if v})
-    return aus
+        option_column = mapping.get("options")
+        options = ([str(row.get(column)) for column in option_column if row.get(column) not in (None, "")] if isinstance(option_column, list)
+                   else _options(row.get(option_column)) if option_column else None)
+        if options is not None and len(options) < 2:
+            options = None
+        question_id = str(row.get(mapping["id"]) or f"f-{number:04d}") if mapping.get("id") else f"f-{number:04d}"
+        while question_id in ids:
+            question_id += "b"
+        ids.add(question_id)
+        question = {"id": question_id, "question": str(text).strip(), "answer": _expected_answer(raw_answer, options)}
+        for field in ("topic", "context", "image"):
+            if mapping.get(field) and row.get(mapping[field]) not in (None, ""):
+                value = row[mapping[field]]
+                question[field] = (value.get("src") if isinstance(value, dict) else str(value)).strip() if value else None
+        if options:
+            question["options"] = options
+        question["scoring"] = normalize_scoring(mapping.get("scoring")) or guess_scoring(question)
+        questions.append({key: value for key, value in question.items() if value})
+    return questions

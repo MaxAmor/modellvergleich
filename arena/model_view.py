@@ -1,13 +1,13 @@
-"""Blick ins Modell – nur echte Daten.
+"""Model view ("Blick ins Modell") – real data only.
 
-aufbau(): der tatsächliche Aufbau aus der GGUF-Datei (Ollama /api/show, verbose): Schichten, ihr Typ
-(volle Attention, Sliding-Window, linear/rekurrent, Mamba/SSM), Köpfe, Breiten, Experten und die
-Gewichtsmatrizen jeder Schicht mit Form, Parameterzahl und Quantisierung.
+architecture(): the actual structure from the GGUF file (Ollama /api/show, verbose): layers and their kind
+(full attention, sliding window, linear/recurrent, Mamba/SSM), heads, widths, experts and the weight
+matrices of every layer with shape, parameter count and quantization.
 
-Live: jedes Token, das Ollama während eines Benchmark-Laufs erzeugt – mit der echten Wahrscheinlichkeit
-(logprob), den nächstbesten Kandidaten (top_logprobs), Zeitstempel und ob es ein Denk-Token ist.
-Nicht verfügbar (Ollama gibt es nicht heraus): Aktivierungen einzelner Neuronen, Attention-Gewichte,
-welche Experten ein MoE-Modell gewählt hat.
+Live: every token Ollama produces during a benchmark run – with its real probability (logprob), the next best
+candidates (top_logprobs), a timestamp and whether it is a thinking token.
+Not available (Ollama does not expose it): activations of single neurons, attention weights,
+which experts a MoE model chose.
 """
 from __future__ import annotations
 
@@ -17,176 +17,203 @@ import re
 import threading
 import time
 
-from arena import kern
-
-TOP = 8   # Kandidaten je Token (Ollama: top_logprobs)
-_cache: dict = {}
-_lock = threading.Lock()
-LIVE = {"seq": 0, "eintraege": collections.deque(maxlen=1500), "antwort": None, "aktiv": False, "titel": "", "stopp": None,
-        "boot": f"{time.time():.6f}"}   # boot: neue Kennung nach jedem Serverstart – der Browser fängt dann bei 0 an
-_live_lock = threading.Lock()
-
-
-class Abgebrochen(Exception):
-    """Lauf wurde angehalten, während das Modell noch schrieb – die Antwort zählt nicht und wird später neu gerechnet."""
+TOP_CANDIDATES = 8          # candidates per token (Ollama: top_logprobs)
+BUFFER_SIZE = 1500          # live entries kept in memory
+MAX_ENTRIES_PER_POLL = 600  # entries returned by one poll
+MIN_TENSOR_PARAMETERS = 1024   # smaller tensors (norms, biases) are not listed per layer
+TITLE_LENGTH = 200
+VERDICT_TEXT_LENGTH = 120
+SHOW_TIMEOUT_S = 120
 
 
-# ---------------------------------------------------------------- Aufbau
+class Aborted(Exception):
+    """The run was stopped while the model was still writing – the answer does not count and is recomputed later."""
+
+
+class LiveFeed:
+    """Ring buffer of live entries written by the run thread and read by the HTTP threads."""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.seq = 0
+        self.entries: collections.deque = collections.deque(maxlen=BUFFER_SIZE)
+        self.answer: dict | None = None        # the answer currently being generated
+        self.active = False                    # stream calls (with logprobs) while a benchmark runs
+        self.title = ""                        # question/task shown with the next answer
+        self.stop_event: threading.Event | None = None
+        self.boot = f"{time.time():.6f}"       # new id after every server start – the browser then restarts at 0
+
+    def add(self, entry: dict) -> dict:
+        with self.lock:
+            self.seq += 1
+            entry["seq"] = self.seq
+            self.entries.append(entry)
+        return entry
+
+
+LIVE = LiveFeed()
+
+
+# ---------------------------------------------------------------- architecture
 FILE_TYPE = {0: "F32", 1: "F16", 2: "Q4_0", 3: "Q4_1", 7: "Q8_0", 8: "Q5_0", 9: "Q5_1", 10: "Q2_K", 11: "Q3_K_S", 12: "Q3_K_M", 13: "Q3_K_L",
              14: "Q4_K_S", 15: "Q4_K_M", 16: "Q5_K_S", 17: "Q5_K_M", 18: "Q6_K", 24: "IQ2_XS", 30: "BF16", 32: "BF16"}
+_architectures: dict[str, dict] = {}
+_architecture_lock = threading.Lock()
 
 
-def _anzahl(shape) -> int:
-    return math.prod(int(x) for x in (shape or [0]))
+def _parameter_count(shape) -> int:
+    return math.prod(int(size) for size in (shape or [0]))
 
 
-def _gruppe(name: str) -> str:
-    if "norm" in name or name.startswith("layer_output_scale"):
+def _parameter_group(tensor_name: str) -> str:
+    if "norm" in tensor_name or tensor_name.startswith("layer_output_scale"):
         return "norm"
-    if name.startswith("ssm_"):
+    if tensor_name.startswith("ssm_"):
         return "ssm"
-    if name.startswith(("attn_", "time_mix")):
+    if tensor_name.startswith(("attn_", "time_mix")):
         return "attention"
-    if name.startswith("ffn_"):
+    if tensor_name.startswith("ffn_"):
         return "ffn"
-    return "sonst"
+    return "other"
 
 
-def _liste(v, n, standard=None):
-    if isinstance(v, list):
-        return (v + [standard] * n)[:n]
-    return [v if v is not None else standard] * n
+def _per_layer(value, layer_count: int, default=None) -> list:
+    """GGUF metadata is either one value for all layers or a list per layer."""
+    if isinstance(value, list):
+        return (value + [default] * layer_count)[:layer_count]
+    return [value if value is not None else default] * layer_count
 
 
-def aufbau(tag: str) -> dict:
-    with _lock:
-        if tag in _cache:
-            return _cache[tag]
-    d = kern._post("/api/show", {"model": tag, "verbose": True}, timeout=120)
-    mi, tensoren = d.get("model_info") or {}, d.get("tensors") or []
-    arch = mi.get("general.architecture", "?")
-    g = lambda k, s=None: mi.get(f"{arch}.{k}", s)
-    n = int(g("block_count") or 0)
-    bloecke = collections.defaultdict(list)
-    rest = []
-    for t in tensoren:
-        m = re.match(r"blk\.(\d+)\.(.+?)(?:\.weight|\.bias)?$", t.get("name", ""))
-        x = {"name": (m.group(2) if m else t.get("name", "")), "typ": t.get("type"), "form": t.get("shape"), "parameter": _anzahl(t.get("shape"))}
-        (bloecke[int(m.group(1))] if m else rest).append(x)
-    koepfe = _liste(g("attention.head_count"), n)
-    kv = _liste(g("attention.head_count_kv"), n)
-    rekurrent = _liste(g("attention.recurrent_layers"), n, None)
-    sliding = _liste(g("attention.sliding_window_pattern"), n, None)
-    schichten = []
-    for i in range(n):
-        ts = bloecke.get(i, [])
-        namen = {t["name"] for t in ts}
-        hat_ssm = any(x.startswith("ssm_") for x in namen)
-        hat_attn = any(x.startswith(("attn_q", "attn_k", "attn_qkv")) for x in namen)
-        # Nur aus der Datei abgeleitet (llama.cpp-Namenskonvention), nichts je Modell eingetragen:
-        if rekurrent[i] is True or (hat_ssm and hat_attn):
-            typ = "linear"          # rekurrente/lineare Attention (z. B. Gated DeltaNet: Attention-Projektionen + Zustand)
-        elif hat_ssm:
-            typ = "ssm"             # reine Zustandsraum-Schicht (z. B. Mamba)
-        elif sliding[i] is True:
-            typ = "lokal"           # Sliding-Window-Attention
-        else:
-            typ = "attention"       # volle Attention
-        params = collections.Counter()
-        quant = collections.defaultdict(collections.Counter)
-        for t in ts:
-            gr = _gruppe(t["name"])
-            params[gr] += t["parameter"]
-            quant[gr][t["typ"]] += t["parameter"]
-        moe = any("_exps" in x for x in namen)
-        schichten.append({
-            "nr": i, "typ": typ, "koepfe": koepfe[i] if typ in ("attention", "lokal") else None,
-            "kv_koepfe": kv[i] if typ in ("attention", "lokal") else None,
-            "parameter": dict(params), "quant": {k: v.most_common(1)[0][0] for k, v in quant.items()},
-            "moe": moe, "geteilter_experte": any("shexp" in x for x in namen),
-            "tensoren": [{k: t[k] for k in ("name", "typ", "form", "parameter")} for t in ts if t["parameter"] > 1024],
+def _layer_kind(recurrent, sliding, tensor_names: set[str]) -> str:
+    """Derived from the file only (llama.cpp naming convention) – nothing is configured per model."""
+    has_ssm = any(name.startswith("ssm_") for name in tensor_names)
+    has_attention = any(name.startswith(("attn_q", "attn_k", "attn_qkv")) for name in tensor_names)
+    if recurrent is True or (has_ssm and has_attention):
+        return "linear"       # recurrent/linear attention (e.g. Gated DeltaNet: attention projections + state)
+    if has_ssm:
+        return "ssm"          # pure state-space layer (e.g. Mamba)
+    if sliding is True:
+        return "sliding"      # sliding-window attention
+    return "attention"        # full attention
+
+
+def architecture(model: str) -> dict:
+    with _architecture_lock:
+        if model in _architectures:
+            return _architectures[model]
+    from arena import ollama
+    shown = ollama.post("/api/show", {"model": model, "verbose": True}, timeout=SHOW_TIMEOUT_S)
+    info, tensors = shown.get("model_info") or {}, shown.get("tensors") or []
+    arch = info.get("general.architecture", "?")
+    meta = lambda key, default=None: info.get(f"{arch}.{key}", default)
+    layer_count = int(meta("block_count") or 0)
+    by_layer: dict[int, list] = collections.defaultdict(list)
+    global_tensors = []
+    for tensor in tensors:
+        match = re.match(r"blk\.(\d+)\.(.+?)(?:\.weight|\.bias)?$", tensor.get("name", ""))
+        item = {"name": match.group(2) if match else tensor.get("name", ""), "type": tensor.get("type"), "shape": tensor.get("shape"),
+                "parameters": _parameter_count(tensor.get("shape"))}
+        (by_layer[int(match.group(1))] if match else global_tensors).append(item)
+    heads = _per_layer(meta("attention.head_count"), layer_count)
+    kv_heads = _per_layer(meta("attention.head_count_kv"), layer_count)
+    recurrent = _per_layer(meta("attention.recurrent_layers"), layer_count)
+    sliding = _per_layer(meta("attention.sliding_window_pattern"), layer_count)
+    layers = []
+    for index in range(layer_count):
+        layer_tensors = by_layer.get(index, [])
+        names = {tensor["name"] for tensor in layer_tensors}
+        kind = _layer_kind(recurrent[index], sliding[index], names)
+        parameters: collections.Counter = collections.Counter()
+        quantization: dict = collections.defaultdict(collections.Counter)
+        for tensor in layer_tensors:
+            group = _parameter_group(tensor["name"])
+            parameters[group] += tensor["parameters"]
+            quantization[group][tensor["type"]] += tensor["parameters"]
+        has_heads = kind in ("attention", "sliding")
+        layers.append({
+            "index": index, "kind": kind, "heads": heads[index] if has_heads else None, "kv_heads": kv_heads[index] if has_heads else None,
+            "parameters": dict(parameters), "quant": {group: counts.most_common(1)[0][0] for group, counts in quantization.items()},
+            "moe": any("_exps" in name for name in names), "shared_expert": any("shexp" in name for name in names),
+            "tensors": [tensor for tensor in layer_tensors if tensor["parameters"] > MIN_TENSOR_PARAMETERS],
         })
-    mix = collections.Counter()
-    for t in tensoren:
-        mix[t.get("type")] += _anzahl(t.get("shape"))
-    gesamt = sum(mix.values()) or 1
-    tokens = mi.get("tokenizer.ggml.tokens")
-    wortschatz = len(tokens) if isinstance(tokens, list) else g("vocab_size")
-    emb = next((x for x in rest if x["name"].startswith("token_embd")), None)
-    out = next((x for x in rest if x["name"] in ("output", "output.weight")), None)
-    ergebnis = {
-        "modell": tag, "architektur": arch, "parameter": mi.get("general.parameter_count") or gesamt,
-        "groesse": mi.get("general.size_label"), "quantisierung": FILE_TYPE.get(mi.get("general.file_type"), str(mi.get("general.file_type"))),
-        "quant_mix": {k: round(v / gesamt, 3) for k, v in mix.most_common()},
-        "schichten_anzahl": n, "breite": g("embedding_length"), "ffn_breite": g("feed_forward_length"),
-        "koepfe": koepfe[0] if koepfe else None, "kopf_dim": g("attention.key_length"),
-        "kontext_max": g("context_length"), "wortschatz": wortschatz, "sliding_window": g("attention.sliding_window"),
-        "experten": g("expert_count"), "experten_aktiv": g("expert_used_count"),
-        "ssm": {k: g("ssm." + k) for k in ("state_size", "inner_size", "conv_kernel") if g("ssm." + k)} or None,
-        "full_attention_interval": g("full_attention_interval"),
-        "einbettung": emb, "ausgabe": out or (dict(emb, gebunden=True) if emb else None),
-        "schichten": schichten,
+    mix: collections.Counter = collections.Counter()
+    for tensor in tensors:
+        mix[tensor.get("type")] += _parameter_count(tensor.get("shape"))
+    total = sum(mix.values()) or 1
+    vocabulary_tokens = info.get("tokenizer.ggml.tokens")
+    embedding = next((tensor for tensor in global_tensors if tensor["name"].startswith("token_embd")), None)
+    output = next((tensor for tensor in global_tensors if tensor["name"] in ("output", "output.weight")), None)
+    result = {
+        "model": model, "architecture": arch, "parameters": info.get("general.parameter_count") or total,
+        "size_label": info.get("general.size_label"),
+        "quantization": FILE_TYPE.get(info.get("general.file_type"), str(info.get("general.file_type"))),
+        "quant_mix": {kind: round(count / total, 3) for kind, count in mix.most_common()},
+        "layer_count": layer_count, "width": meta("embedding_length"), "ffn_width": meta("feed_forward_length"),
+        "heads": heads[0] if heads else None, "head_dim": meta("attention.key_length"),
+        "max_context": meta("context_length"),
+        "vocabulary": len(vocabulary_tokens) if isinstance(vocabulary_tokens, list) else meta("vocab_size"),
+        "sliding_window": meta("attention.sliding_window"),
+        "experts": meta("expert_count"), "experts_active": meta("expert_used_count"),
+        "ssm": {key: meta("ssm." + key) for key in ("state_size", "inner_size", "conv_kernel") if meta("ssm." + key)} or None,
+        "full_attention_interval": meta("full_attention_interval"),
+        "embedding": embedding, "output": output or (dict(embedding, tied=True) if embedding else None),
+        "layers": layers,
     }
-    with _lock:
-        _cache[tag] = ergebnis
-    return ergebnis
+    with _architecture_lock:
+        _architectures[model] = result
+    return result
 
 
-# ---------------------------------------------------------------- Live
-def _neu(e: dict):
-    with _live_lock:   # Lauf-Thread schreibt, Server-Threads lesen
-        LIVE["seq"] += 1
-        e["s"] = LIVE["seq"]
-        LIVE["eintraege"].append(e)
+# ---------------------------------------------------------------- live
+def answer_started(model: str, title: str, reasoning: bool) -> None:
+    """A new request to the model begins (the prompt is being read)."""
+    LIVE.answer = {"model": model, "started_at": time.time(), "tokens": 0}
+    LIVE.answer["entry"] = LIVE.add({"kind": "start", "model": model, "title": " ".join(str(title or "").split())[:TITLE_LENGTH],
+                                     "reasoning": bool(reasoning), "time": time.time()})
 
 
-def antwort_start(tag: str, titel: str, think: bool):
-    """Eine neue Anfrage an das Modell beginnt (Prompt wird gelesen)."""
-    LIVE["antwort"] = {"modell": tag, "start": time.time(), "n": 0}
-    _neu({"typ": "start", "modell": tag, "titel": " ".join(str(titel or "").split())[:200], "denken": bool(think), "z": time.time()})
-    LIVE["antwort"]["eintrag"] = LIVE["eintraege"][-1]
-
-
-def token(text: str, logprob, top: list, denken: bool):
-    a = LIVE["antwort"]
-    if not a:
+def token(text: str, logprob, top: list | None, thinking: bool) -> None:
+    answer = LIVE.answer
+    if not answer:
         return
-    a["n"] += 1
-    alt = [[str(x.get("token", "")), round(float(x.get("logprob", -99)), 4)] for x in (top or [])[:TOP]]
-    _neu({"typ": "t", "t": text, "p": round(float(logprob), 4) if logprob is not None else None, "alt": alt, "d": 1 if denken else 0, "z": time.time()})
+    answer["tokens"] += 1
+    alternatives = [[str(item.get("token", "")), round(float(item.get("logprob", -99)), 4)] for item in (top or [])[:TOP_CANDIDATES]]
+    LIVE.add({"kind": "token", "text": text, "logprob": round(float(logprob), 4) if logprob is not None else None,
+              "alternatives": alternatives, "thinking": 1 if thinking else 0, "time": time.time()})
 
 
-def antwort_ende(stats: dict):
-    a, LIVE["antwort"] = LIVE["antwort"], None
-    if not a:
+def answer_finished(stats: dict) -> None:
+    answer, LIVE.answer = LIVE.answer, None
+    if not answer:
         return
-    _neu({"typ": "ende", "z": time.time(), **{k: stats.get(k) for k in ("prompt_eval_count", "prompt_eval_duration", "eval_count", "eval_duration", "load_duration", "done_reason")}})
+    LIVE.add({"kind": "end", "time": time.time(),
+              **{key: stats.get(key) for key in ("prompt_eval_count", "prompt_eval_duration", "eval_count", "eval_duration", "load_duration", "done_reason")}})
 
 
-def wertung(ok, text: str = ""):
-    """Ergebnis der gerade gewerteten Antwort (richtig/falsch) – nach dem Bewerten."""
-    _neu({"typ": "wertung", "ok": ok, "text": str(text or "")[:120], "z": time.time()})
+def verdict(ok, text: str = "") -> None:
+    """Result of the answer that was just scored (correct/wrong)."""
+    LIVE.add({"kind": "verdict", "ok": ok, "text": str(text or "")[:VERDICT_TEXT_LENGTH], "time": time.time()})
 
 
-def live(seit: int, boot: str | None = None) -> dict:
-    """Einträge nach Nummer „seit“ (höchstens die letzten 600). Billig, wenn nichts Neues da ist: von hinten gelesen.
-    Passt „boot“ nicht (Server neu gestartet), gilt seit = 0."""
-    if boot and boot != LIVE["boot"]:
-        seit = 0
-    with _live_lock:
-        seq = LIVE["seq"]
-        ein = []
-        if seit < seq:
-            for e in reversed(LIVE["eintraege"]):
-                if e["s"] <= seit or len(ein) >= 600:
+def live_since(since: int, boot: str | None = None) -> dict:
+    """Entries after number `since` (at most the last MAX_ENTRIES_PER_POLL). Cheap when nothing is new: read from the end.
+    If `boot` does not match (server restarted), since = 0."""
+    if boot and boot != LIVE.boot:
+        since = 0
+    with LIVE.lock:
+        seq = LIVE.seq
+        entries: list[dict] = []
+        if since < seq:
+            for entry in reversed(LIVE.entries):
+                if entry["seq"] <= since or len(entries) >= MAX_ENTRIES_PER_POLL:
                     break
-                ein.append(e)
-            ein.reverse()
-        a = LIVE["antwort"]
-        if a and a.get("eintrag") and (not ein or ein[0]["s"] > a["eintrag"]["s"]) and a["eintrag"]["s"] > seit:
-            # Einstieg mitten in einer (langen) Antwort: ihren Anfang mitliefern, damit die Ansicht sofort weiß, wozu die Token gehören
-            geliefert = sum(1 for e in ein if e["typ"] == "t")
-            ein = [{**a["eintrag"], "verpasst": max(0, a["n"] - geliefert)}] + ein
-    # luecke: zwischen „seit“ und dem ersten gelieferten Eintrag fehlt etwas (Browser war lange weg) – der Anfang der Antwort kann fehlen
-    return {"seq": seq, "boot": LIVE["boot"], "eintraege": ein, "luecke": bool(ein) and ein[0]["s"] > seit + 1,
-            "jetzt": time.time(), "laeuft": LIVE["antwort"] is not None}
+                entries.append(entry)
+            entries.reverse()
+        answer = LIVE.answer
+        if answer and answer.get("entry") and (not entries or entries[0]["seq"] > answer["entry"]["seq"]) and answer["entry"]["seq"] > since:
+            # joining in the middle of a (long) answer: include its start so the view knows what the tokens belong to
+            delivered = sum(1 for entry in entries if entry["kind"] == "token")
+            entries = [{**answer["entry"], "missed": max(0, answer["tokens"] - delivered)}] + entries
+    # gap: something is missing between `since` and the first entry (browser was away) – the answer's start may be missing
+    return {"seq": seq, "boot": LIVE.boot, "entries": entries, "gap": bool(entries) and entries[0]["seq"] > since + 1,
+            "now": time.time(), "running": LIVE.answer is not None}
