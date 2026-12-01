@@ -783,6 +783,82 @@ def lauf_ergebnisse(lid: str) -> dict:
     return {"lauf": info, "datensaetze": aus}
 
 
+def _ergebnisdateien():
+    for p in sorted(ORDNER.glob("*/*.json")) if ORDNER.exists() else []:
+        try:
+            yield p, json.loads(p.read_text(encoding="utf8"))
+        except Exception:
+            continue
+
+
+def alte_laeufe_rekonstruieren():
+    """Einmalig beim Serverstart (kein Lauf aktiv): Antworten ohne Lauf-Kennung – aus der Zeit vor der Lauf-Historie –
+    einem rekonstruierten Lauf je Tag zuordnen (Tag = Start der Ergebnisdatei). Danach gehört jede Antwort zu einem Lauf."""
+    if JOB.get("laeuft"):
+        return 0
+    gruppen = {}
+    for p, d in _ergebnisdateien():
+        tag_ = str(d.get("gestartet") or "")[:10] or "unbekannt"
+        lid = "alt-" + tag_
+        neu = 0
+        for modus, lauf in (d.get("laeufe") or {}).items():
+            for v in (lauf or {}).values():
+                if isinstance(v, dict) and not v.get("lauf"):
+                    v["lauf"] = lid
+                    neu += 1
+                    g = gruppen.setdefault(lid, {"tag": tag_, "ds": set(), "modelle": set(), "modi": set(), "n": 0, "start": None, "ende": None})
+                    g["ds"].add(d.get("datensatz") or p.parent.name); g["modelle"].add(d.get("modell")); g["modi"].add(modus); g["n"] += 1
+        if neu:
+            g = gruppen["alt-" + tag_]
+            st, fe = d.get("gestartet"), d.get("fertig")
+            g["start"] = min(filter(None, [g["start"], st])) if st else g["start"]
+            g["ende"] = max(filter(None, [g["ende"], fe])) if fe else g["ende"]
+            p.with_suffix(".tmp").write_text(json.dumps(d, ensure_ascii=False), encoding="utf8")
+            p.with_suffix(".tmp").replace(p)
+    if not gruppen:
+        return 0
+    with _laeufe_sperre:
+        liste = _laeufe_lesen()
+        vorhanden = {x.get("id"): x for x in liste}
+        for lid, g in gruppen.items():
+            x = vorhanden.get(lid) or {"id": lid, "rekonstruiert": True, "ende": "fertig", "start": g["start"] or g["tag"] + "T00:00:00",
+                                        "ende_zeit": g["ende"], "datensaetze": [], "modelle": [], "modi": [], "i": 0, "vorher": 0}
+            x["datensaetze"] = sorted(set(x["datensaetze"]) | g["ds"]); x["modelle"] = sorted(set(x["modelle"]) | g["modelle"])
+            x["modi"] = sorted(set(x["modi"]) | g["modi"]); x["i"] = x.get("i", 0) + g["n"]
+            if lid not in vorhanden:
+                liste.append(x)
+        liste.sort(key=lambda x: x.get("start") or "", reverse=True)
+        _laeufe_schreiben(liste)
+    return sum(g["n"] for g in gruppen.values())
+
+
+def lauf_loeschen(lid: str) -> dict:
+    """Einen Lauf mit allen seinen Antworten entfernen – sie fehlen danach auch in der Gesamt-Rangliste."""
+    if JOB.get("laeuft"):
+        raise RuntimeError("Während ein Benchmark läuft, werden keine Läufe gelöscht – erst anhalten.")
+    weg = 0
+    for p, d in _ergebnisdateien():
+        geaendert = False
+        for modus, lauf in list((d.get("laeufe") or {}).items()):
+            alt = [k for k, v in (lauf or {}).items() if isinstance(v, dict) and v.get("lauf") == lid]
+            for k in alt:
+                del lauf[k]
+            if alt:
+                weg += len(alt); geaendert = True
+            if not lauf:
+                d["laeufe"].pop(modus, None)
+        if geaendert:
+            d.pop("fertig", None)
+            if any(d.get("laeufe", {}).values()):
+                p.with_suffix(".tmp").write_text(json.dumps(d, ensure_ascii=False), encoding="utf8")
+                p.with_suffix(".tmp").replace(p)
+            else:
+                p.unlink(missing_ok=True)
+    with _laeufe_sperre:
+        _laeufe_schreiben([x for x in _laeufe_lesen() if x.get("id") != lid])
+    return {"geloescht": weg}
+
+
 def stoppe():
     _stopp.set()
     if JOB.get("laeuft"):

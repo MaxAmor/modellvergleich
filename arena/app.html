@@ -696,6 +696,8 @@ select option:has(.opt-av) > span:last-child, select selectedcontent > span:last
 .lauf-sieger small{font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--ink-3);font-weight:700}.lauf-sieger > span:last-child{font-weight:800;color:#0b7a44}
 .lauf-av{display:inline-flex;gap:3px}
 .lauf-zahlen{margin-left:auto;display:flex;gap:14px;font-size:12.5px;color:var(--ink-3)}.lauf-zahlen b{color:var(--ink);font-weight:700}
+.lauf-karte{position:relative}.lauf-weg{position:absolute;right:8px;bottom:8px;opacity:.55}.lauf-weg:hover{opacity:1}.lauf-karte{padding-right:40px}
+.lauf-param .rek{border-style:dashed;color:#7a5200;cursor:help}
 .lauf-param{display:flex;flex-wrap:wrap;gap:4px;margin:7px 0 0 22px}.lauf-param span{font-size:11.5px;padding:1px 8px;border-radius:999px;border:1px solid var(--linie);color:var(--ink-3)}
 .lauf-chip{font-size:11px;padding:1px 7px;border-radius:999px;background:rgba(20,30,60,.06);color:var(--ink-2)}.lauf-chip.modus{background:rgba(42,120,214,.1);color:#1d5fae}
 .lauf-inhalt{margin:10px 0 0 22px}
@@ -1076,12 +1078,13 @@ async function zeichneLaeufe() {
     const [st, cls] = STATUS_LAUF[l.ende || "angehalten"] || [l.ende, ""];
     const offen = AR.laufOffen.has(l.id), dauer = l.ende_zeit ? (new Date(l.ende_zeit) - new Date(l.start)) / 1000 : (Date.now() - new Date(l.start)) / 1000;
     const neu = Math.max(0, (l.i || 0) - (l.vorher || 0)), m = (l.modelle || []).length;
-    const rang = nr < 12 ? laufRang(l) : null, erster = rang?.[0];
+    const rang = laufRang(l), erster = rang?.[0];
     const einst = [
       ...(l.datensaetze || []).map((d) => (S.datensaetze.find((x) => x.id === d) || {}).name || d),
       ...(l.modi || []).map((k) => MODI[k]?.name || k),
       l.grenzen ? `Grenze ${tokText(l.grenzen.antwort)} / ${tokText(l.grenzen.denken)}` : null,
       l.pruefer === false ? "ohne Prüfer" : null, l.neu ? "komplett neu" : null].filter(Boolean);
+    const laeuftJetzt = l.ende === "laeuft" || (job.laeuft && job.lauf_id === l.id);
     return el("div", { class: "lauf-karte " + cls + (offen ? " offen" : "") },
       el("button", { class: "lauf-kopf", "aria-expanded": String(offen), onclick: () => { offen ? AR.laufOffen.delete(l.id) : AR.laufOffen.add(l.id); $("#ar-rang")._html = null; zeichneLaeufe(); } },
         el("span", { class: "lauf-pfeil" }, "›"),
@@ -1092,12 +1095,25 @@ async function zeichneLaeufe() {
         el("span", { class: "lauf-zahlen" },
           el("span", {}, el("b", {}, String(m)), m === 1 ? " Modell" : " Modelle"),
           el("span", {}, el("b", {}, neu.toLocaleString(LOC())), " Antworten"),
-          el("span", {}, el("b", {}, dauerText(dauer))))),
-      el("div", { class: "lauf-param" }, einst.map((t) => el("span", {}, t))),
+          tokL(l, rang) != null ? el("span", { title: "In diesem Lauf erzeugte Token" }, el("b", {}, tokText(tokL(l, rang))), " Token") : null,
+          l.rekonstruiert ? null : el("span", {}, el("b", {}, dauerText(dauer))))),
+      el("button", { class: "weg lauf-weg", html: ic("muell"), disabled: !!job.laeuft,
+        title: job.laeuft ? "Während ein Benchmark läuft, werden keine Läufe gelöscht" : "Lauf löschen – seine Antworten verschwinden auch aus der Gesamt-Rangliste",
+        onclick: async (ev) => {
+          ev.stopPropagation();
+          if (!confirm(`Lauf vom ${datumZeit(l.start)} löschen? Seine ${neu.toLocaleString(LOC())} Antworten werden aus allen Ergebnissen entfernt – auch aus der Gesamt-Rangliste. Das lässt sich nicht rückgängig machen.`)) return;
+          try { const r = await api("api/arena/lauf-loeschen", { id: l.id }); toast(`${(r.geloescht || 0).toLocaleString(LOC())} Antworten gelöscht`); } catch (e) { toast(e.message); }
+          AR.laeufe = null; AR.laufDaten = {}; AR.laufOffen.delete(l.id); AR.mehr.schluessel = ""; $("#ar-rang")._html = null; await ladeDatensaetze(); zeichneArena(); } }),
+      el("div", { class: "lauf-param" }, l.rekonstruiert ? el("span", { class: "rek", title: "Aus der Zeit vor der Lauf-Historie: alle älteren Antworten, deren Ergebnisdatei an diesem Tag begonnen wurde. Hat ein Modell später in derselben Datei weitergerechnet, steht das ebenfalls hier." }, "rekonstruiert") : null,
+        einst.map((t) => el("span", {}, t))),
       offen ? laufTabelle(l) : null, l.fehler ? el("div", { class: "box fehler", style: "margin-top:8px" }, l.fehler) : null);
   });
+  const summe = liste.reduce((a, l) => a + (tokL(l, AR.laufDaten[l.id] ? laufRang(l) : null) || 0), 0);
+  if (summe) kopf.append(el("span", { class: "klein tok-gesamt", title: "Von allen Läufen zusammen erzeugte Token" }, `insgesamt ${tokText(summe)} Token erzeugt`));
   tausche(box, kopf, el("div", { class: "lauf-liste" }, karten));
 }
+// erzeugte Token eines Laufs: aus seinen gespeicherten Antworten, sonst der Zähler des Laufs
+const tokL = (l, rang) => rang ? rang.reduce((a, r) => a + (r.tok || 0), 0) || null : (l.tok || null);
 const vorWann = (iso) => {
   try { const s = (new Date(iso) - Date.now()) / 1000, f = new Intl.RelativeTimeFormat(LOC(), { numeric: "auto" });
     const a = Math.abs(s); return a < 3600 ? f.format(Math.round(s / 60), "minute") : a < 86400 ? f.format(Math.round(s / 3600), "hour") : f.format(Math.round(s / 86400), "day"); } catch { return ""; }

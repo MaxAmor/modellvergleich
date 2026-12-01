@@ -960,6 +960,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, hf.loesche_eintraege(str(d.get("datensatz") or ""), list(d.get("ids") or [])[:20000]))
             if pfad == "/api/arena/eintraege-wiederherstellen":
                 return self._json(200, hf.stelle_wieder_her(str(d.get("datensatz") or ""), str(d.get("token") or "")))
+            if pfad == "/api/arena/lauf-loeschen":
+                return self._json(200, hf.lauf_loeschen(str(d.get("id") or "")))
             if pfad == "/api/arena/ergebnis-loeschen":
                 hf.loesche_ergebnis(str(d.get("datensatz") or ""), str(d.get("modell") or ""))
                 return self._json(200, {"ok": True})
@@ -1305,4 +1307,10 @@ if __name__ == "__main__":
     downloads._nach_fertig.append(status_neu)   # nach jedem fertigen Download die Modellliste neu holen
     downloads._nach_fertig.append(lambda tag: ladepruefung.nachpruefen([tag]))   # … und prüfen, ob Ollama es laden kann
     threading.Thread(target=hardware_erkennen, daemon=True).start()   # Grafikkarte schon beim Start erkennen
+    try:   # Antworten aus der Zeit vor der Lauf-Historie einem rekonstruierten Lauf je Tag zuordnen (einmalig, idempotent)
+        from arena import herausforderer as _hf
+        if (n := _hf.alte_laeufe_rekonstruieren()):
+            print(f"Lauf-Historie: {n} ältere Antworten rekonstruierten Läufen zugeordnet", flush=True)
+    except Exception as fehler:
+        print("Lauf-Historie: Rekonstruktion übersprungen –", fehler, flush=True)
     ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
