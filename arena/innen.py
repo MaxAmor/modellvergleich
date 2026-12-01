@@ -135,14 +135,16 @@ def _neu(e: dict):
 
 def antwort_start(tag: str, titel: str, think: bool):
     """Eine neue Anfrage an das Modell beginnt (Prompt wird gelesen)."""
-    LIVE["antwort"] = {"modell": tag, "start": time.time()}
+    LIVE["antwort"] = {"modell": tag, "start": time.time(), "n": 0}
     _neu({"typ": "start", "modell": tag, "titel": " ".join(str(titel or "").split())[:200], "denken": bool(think), "z": time.time()})
+    LIVE["antwort"]["eintrag"] = LIVE["eintraege"][-1]
 
 
 def token(text: str, logprob, top: list, denken: bool):
     a = LIVE["antwort"]
     if not a:
         return
+    a["n"] += 1
     alt = [[str(x.get("token", "")), round(float(x.get("logprob", -99)), 4)] for x in (top or [])[:TOP]]
     _neu({"typ": "t", "t": text, "p": round(float(logprob), 4) if logprob is not None else None, "alt": alt, "d": 1 if denken else 0, "z": time.time()})
 
@@ -163,4 +165,9 @@ def live(seit: int) -> dict:
     ein = [e for e in list(LIVE["eintraege"]) if e["s"] > seit]
     if len(ein) > 600:
         ein = ein[-600:]
-    return {"seq": LIVE["seq"], "eintraege": ein, "jetzt": time.time(), "laeuft": LIVE["antwort"] is not None}
+    a = LIVE["antwort"]
+    if a and a.get("eintrag") and (not ein or ein[0]["s"] > a["eintrag"]["s"]) and a["eintrag"]["s"] > seit:
+        # Einstieg mitten in einer (langen) Antwort: ihren Anfang mitliefern, damit die Ansicht sofort weiß, wozu die Token gehören
+        geliefert = sum(1 for e in ein if e["typ"] == "t")
+        ein = [{**a["eintrag"], "verpasst": max(0, a["n"] - geliefert)}] + ein
+    return {"seq": LIVE["seq"], "eintraege": ein, "jetzt": time.time(), "laeuft": a is not None}

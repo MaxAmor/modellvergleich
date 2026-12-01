@@ -372,6 +372,9 @@ main{padding-bottom:20px}
 .ma-kann svg{width:12.5px;height:12.5px}
 .ar-rechts{display:flex;flex-direction:column;gap:12px;min-width:0}
 #ar-lauf{position:sticky;top:10px;z-index:5}
+.ar-rechts:has(#ar-innen:not([hidden])) #ar-lauf{position:static}   /* mit „Blick ins Modell“ nicht mitlaufen – sonst verdeckt die Karte die Ansicht */
+.in-stat .in-verpasst{color:#ffd28c}
+.ar-rechts{min-width:0}.in-karte{min-width:0;overflow:hidden}.in-buehne > *,.in-unten > *{min-width:0}
 .al-karte{padding:16px 18px;border-radius:22px;display:flex;flex-direction:column;gap:10px;box-shadow:0 10px 30px rgba(20,30,70,.10)}
 .al-kopf{display:flex;align-items:center;gap:12px}
 .al-puls{width:10px;height:10px;border-radius:50%;background:var(--c1);flex:none;animation:al-puls 1.6s ease-in-out infinite}

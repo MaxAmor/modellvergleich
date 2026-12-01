@@ -69,7 +69,7 @@
       if (a.wortschatz) chips.push(chip("Wortschatz " + zahlDe(a.wortschatz), "So viele Token kann das Modell an jeder Stelle wählen"));
       chips.push(chip(a.quantisierung, "Quantisierung: " + Object.entries(a.quant_mix).filter(([, v]) => v >= 0.01).map(([k, v]) => `${k} ${Math.round(v * 100)} %`).join(", ")));
     }
-    const phase = { warten: "wartet", laedt: "liest den Prompt", denkt: "denkt", antwortet: "antwortet", fertig: "fertig" }[V.phase] || V.phase;
+    const phase = { warten: "wartet", laedt: "liest den Prompt", denkt: "denkt", antwortet: "antwortet", pruefen: "wird bewertet", fertig: "fertig" }[V.phase] || V.phase;
     V.kopf.replaceChildren(
       el("div", { class: "in-titel" }, typeof modellAv === "function" && V.modell ? modellAv(V.modell, "rang-av") : null,
         el("b", {}, "Blick ins Modell"), el("span", {}, V.modell ? name(V.modell) : ""),
@@ -93,7 +93,7 @@
     const tz = e.z + V.offset + VERZ;
     if (e.typ === "start") {
       aufbauHolen(e.modell);
-      const ans = { modell: e.modell, titel: e.titel, start: tz, tokens: [], denken: e.denken, prompt: { start: tz }, wertung: null };
+      const ans = { modell: e.modell, titel: e.titel, start: tz, tokens: [], denken: e.denken, prompt: { start: tz }, wertung: null, verpasst: e.verpasst || 0 };
       V.eingang = ans;   // neue Token gehören ab jetzt zu dieser Antwort – angezeigt wird sie erst zu ihrem Zeitpunkt
       planen(tz, () => { if (V.modell !== ans.modell) { V.wahl = null; V.fest = false; inspektorZeichnen(); } V.aktuell = ans; V.modell = ans.modell; V.tokens = ans.tokens; V.prompt = ans.prompt; V.wertung = null; V.phase = "laedt";
         V.strip.replaceChildren(); kopfZeichnen(); sparkZeichnen(); statistikZeichnen(); });
@@ -109,9 +109,9 @@
     } else if (e.typ === "ende") {
       const ans = V.eingang;
       if (ans) Object.assign(ans.prompt, { n: e.prompt_eval_count, s: (e.prompt_eval_duration || 0) / 1e9 });
-      planen(tz, () => { V.phase = "fertig"; kopfZeichnen(); statistikZeichnen(); sparkZeichnen(); });
+      planen(tz, () => { V.phase = "pruefen"; kopfZeichnen(); statistikZeichnen(); sparkZeichnen(); });   // Antwort fertig – jetzt wird sie gewertet
     } else if (e.typ === "wertung") {
-      planen(tz, () => { V.wertung = e.ok; kopfZeichnen(); });
+      planen(tz, () => { V.wertung = e.ok; V.phase = "fertig"; kopfZeichnen(); });
     }
   }
   const geplant = [];
@@ -159,11 +159,12 @@
   function statistikZeichnen() {
     const ts = V.tokens.filter((t) => t.tz <= performance.now() / 1000 && t.p != null);
     if (!ts.length) { V.statistik.replaceChildren(); return; }
-    const denk = ts.filter((t) => t.d).length, antw = ts.length - denk;
+    const denk = ts.filter((t) => t.d).length, antw = ts.length - denk, verpasst = V.aktuell?.verpasst || 0;
     const p = ts.map((t) => pct(t.p)), schnitt = p.reduce((a, b) => a + b, 0) / p.length;
     const unsicher = ts.filter((t) => !t.d).sort((a, b) => a.p - b.p)[0] || ts.slice().sort((a, b) => a.p - b.p)[0];
     const knapp = ts.filter((t) => pct(t.p) < 0.5).length;
     V.statistik.replaceChildren(...[
+      verpasst ? el("span", { class: "in-verpasst", title: "Die Ansicht wurde mitten in dieser Antwort geöffnet – deren Anfang liegt nicht mehr im Puffer. Die Werte gelten ab dem Einstieg." }, `ab Token ${zahlDe(verpasst + 1)} dieser Antwort`) : null,
       el("span", {}, el("b", {}, zahlDe(schnitt * 100, 1) + " %"), " Ø Sicherheit"),
       el("span", {}, el("b", {}, zahlDe(knapp)), " knappe Entscheidungen (< 50 %)"),
       denk ? el("span", {}, el("b", {}, zahlDe(denk)), " Denk-Token") : null,

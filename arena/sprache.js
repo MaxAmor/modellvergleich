@@ -351,6 +351,8 @@
     "Router (wählt die Experten)": "Router (chooses the experts)", "geteilter Experte": "shared expert", "Feed-Forward hoch": "Feed-forward up", "Feed-Forward-Gate": "Feed-forward gate",
     "Feed-Forward runter": "Feed-forward down", "Zustand: Eingang": "State: input", "Zustand: Ausgang": "State: output", "Zustand: Faltung": "State: convolution", "Zustand: Gates": "State: gates",
     "Zustand": "State", "Einbettungs-Matrix": "Embedding matrix", "Ausgabe-Matrix": "Output matrix",
+    "wird bewertet": "being graded", "Die Ansicht wurde mitten in dieser Antwort geöffnet – deren Anfang liegt nicht mehr im Puffer. Die Werte gelten ab dem Einstieg.":
+      "The view was opened in the middle of this answer – its beginning is no longer in the buffer. The values apply from that point on.",
     "Keine Antwort (leer)": "No answer (empty)",
     " – älteres Modell, neuere sind meist besser": " – older model, newer ones are usually better", "Modell hat keinen Reasoning-Modus": "Model has no reasoning mode", "Modell kann keine Bilder lesen": "Model can’t read images",
   };
@@ -458,6 +460,7 @@
     [/^Danach wählt ein Router je Token (\d+) von (\d+) Experten-Netzen\.$/, "Then a router picks $1 of $2 expert networks per token."],
     [/^Normierungs-Vektoren \((.+) Werte\) nicht einzeln aufgeführt\.$/, "Normalisation vectors ($1 values) not listed individually."],
     [/^(.+) · ([A-Z0-9_?]+)$/, "$1 · $2", true],
+    [/^ab Token (.+) dieser Antwort$/, "from token $1 of this answer"],
     [/^Bewertungen · (.+)$/, "gradings · $1"], [/^· ([\d.,]+) Antworten$/, "· $1 answers"], [/^(.+) Mrd\. Parameter$/, "$1 B parameters"],
     [/^(.+) · (\d+) P\. · (\d+) Antworten$/, "$1 · $2 pts. · $3 answers"], [/^Restzeit: (.+)$/, "Time left: $1"],
   ];
