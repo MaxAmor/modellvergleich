@@ -250,6 +250,44 @@ def _post(pfad: str, body: dict, timeout: float = 600) -> dict:
         return json.load(r)
 
 
+def _post_stream(pfad: str, body: dict, timeout: float, think: bool) -> dict:
+    """Wie _post, aber gestreamt mit Token-Wahrscheinlichkeiten: jedes Token geht sofort an „Blick ins Modell“.
+    Liefert am Ende dieselbe Form wie die Antwort ohne Streaming."""
+    from arena import innen
+    body = {**body, "stream": True, "logprobs": True, "top_logprobs": innen.TOP}
+    req = urllib.request.Request(ollama_url() + pfad, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+    inhalt, gedanken, ende, denk_n = [], [], {}, 0
+    innen.antwort_start(body["model"], innen.LIVE.get("titel"), think)
+    stopp = innen.LIVE.get("stopp")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:   # Zeitlimit gilt je gelesener Zeile – lange Denkphasen sind kein Problem
+            for zeile in r:
+                if stopp is not None and stopp.is_set():
+                    raise innen.Abgebrochen()   # Verbindung schließen → Ollama hört auf zu rechnen
+                if not zeile.strip():
+                    continue
+                d = json.loads(zeile)
+                if d.get("error"):
+                    raise RuntimeError(json.dumps({"error": d["error"]}))
+                m = d.get("message") or {}
+                if m.get("content"):
+                    inhalt.append(m["content"])
+                if m.get("thinking"):
+                    gedanken.append(m["thinking"])
+                denkt = bool(m.get("thinking")) and not m.get("content")
+                for lp in d.get("logprobs") or []:
+                    innen.token(lp.get("token", ""), lp.get("logprob"), lp.get("top_logprobs"), denkt)
+                    denk_n += denkt
+                if d.get("done"):
+                    ende = d
+                    break
+        if not ende:   # Strom ohne Abschluss: Verbindung abgerissen – nicht als (leere) Antwort werten
+            raise ConnectionError("Verbindung zu Ollama abgebrochen, Antwort unvollständig")
+    finally:
+        innen.antwort_ende(ende)
+    return {**ende, "denk_tokens": denk_n, "message": {"role": "assistant", "content": "".join(inhalt), "thinking": "".join(gedanken)}}
+
+
 def _get(pfad: str, timeout: float = 10) -> dict:
     with urllib.request.urlopen(ollama_url() + pfad, timeout=timeout) as r:
         return json.load(r)
@@ -291,20 +329,22 @@ def chat(modell: str, nachrichten: list[dict], schema: dict | None = None, think
             "keep_alive": "30m"}
     if schema:
         body["format"] = schema
+    from arena import innen
+    senden = (lambda: _post_stream("/api/chat", body, zeitlimit, bool(body.get("think")))) if innen.LIVE["aktiv"] else (lambda: _post("/api/chat", body, timeout=zeitlimit))
     t = time.time()
     try:
         try:
-            r = _post("/api/chat", body, timeout=zeitlimit)
+            r = senden()
         except (TimeoutError, OSError) as fehler:
             if isinstance(fehler, urllib.error.HTTPError) or "timed out" not in str(fehler):
                 raise
             t = time.time()   # Zeitüberschreitung (z. B. Ollama noch mit einer abgebrochenen Anfrage beschäftigt) → einmal neu
-            r = _post("/api/chat", body, timeout=zeitlimit)
+            r = senden()
     except urllib.error.HTTPError as fehler:
         text = fehler.read().decode(errors="replace")
         if "think" in text.lower():  # Modell kennt keinen Thinking-Schalter → ohne versuchen
             body.pop("think")
-            r = _post("/api/chat", body, timeout=zeitlimit)
+            r = senden()
         else:
             raise RuntimeError(text) from fehler
     sek = time.time() - t
@@ -314,6 +354,7 @@ def chat(modell: str, nachrichten: list[dict], schema: dict | None = None, think
         "tokens_aus": r.get("eval_count"),
         "tokens_ein": r.get("prompt_eval_count"),
         "gen_s": round((r.get("eval_duration") or 0) / 1e9, 3),   # reine Erzeugungszeit → Token pro Sekunde
+        "denk_tokens": r.get("denk_tokens"),   # davon Denk-Token (nur gestreamt gezählt, sonst None)
         "ladezeit": round((r.get("load_duration") or 0) / 1e9, 2),
         "abgeschnitten": r.get("done_reason") == "length",   # Token-Limit erreicht, Antwort evtl. unvollständig
         "grenze": grenze, "grenze_art": "denken" if think else "antwort",
@@ -342,7 +383,8 @@ def bewerte_muster(modell: str, e: dict, think: bool = False, bild: bool = False
 def token_summe(aufrufe: list[dict]) -> dict:
     """Token aller Aufrufe einer Antwort (Wiederholungen, Werkzeug-Runden) zusammen."""
     s = lambda k: sum(a.get(k) or 0 for a in aufrufe)
-    return {"tokens_aus": s("tokens_aus"), "tokens_ein": s("tokens_ein"), "gen_s": round(s("gen_s"), 3)}
+    denk = None if any(a.get("denk_tokens") is None for a in aufrufe) else s("denk_tokens")
+    return {"tokens_aus": s("tokens_aus"), "tokens_ein": s("tokens_ein"), "gen_s": round(s("gen_s"), 3), "denk_tokens": denk}
 
 
 def entlade_alle():

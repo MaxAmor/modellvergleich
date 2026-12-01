@@ -16,7 +16,7 @@ import urllib.request
 from datetime import datetime
 from pathlib import Path
 
-from arena import einstellungen, fragen as fr, kern, ladepruefung
+from arena import einstellungen, fragen as fr, innen, kern, ladepruefung
 from arena.ladepruefung import ladefehler_grund
 from arena.werkzeuge import pruefe
 
@@ -329,7 +329,11 @@ class Ladefehler(Exception):
 
 
 def _ist_ladefehler_eintrag(r: dict) -> bool:
-    return bool(r) and not r.get("gueltig") and ladepruefung.art(r.get("antwort") or r.get("roh")) is not None
+    """Kein echtes Ergebnis: Ladefehler oder Zeitüberschreitung – wird beim nächsten Lauf neu gerechnet und nicht gewertet."""
+    if not r or r.get("gueltig"):
+        return False
+    text = str(r.get("antwort") or r.get("roh") or "")
+    return ladepruefung.art(text) is not None or (text.startswith("FEHLER") and "timed out" in text)
 
 
 def _alte_ladefehler_weg(d: dict, ids: set):
@@ -388,11 +392,20 @@ def _pruefe_laden(fehler, folge: list) -> None:
 
 def _live_start(tag: str):
     """Live-Werte für die Fortschrittsanzeige: was das aktuelle Modell gerade tut und wie es läuft."""
+    threading.Thread(target=lambda: _versuche(innen.aufbau, tag), daemon=True).start()   # Aufbau für „Blick ins Modell“ vorladen
     JOB["live"] = {"modell": tag, "phase": "laedt", "n": 0, "richtig": 0, "tok": 0, "gen": 0.0, "sek": 0.0, "verlauf": [], "letzte": None}
+
+
+def _versuche(f, *a):
+    try:
+        f(*a)
+    except Exception:
+        pass
 
 
 def _live(r: dict, ok: bool | None, titel: str, extra: str = ""):
     """Nach jeder Antwort: letzte Antwort, Tempo, Trefferquote des Modells, Verlauf (letzte 40), Token des Laufs."""
+    innen.wertung(ok, extra)
     lv = JOB.get("live") or {}
     tok, gen, sek = r.get("tokens_aus") or 0, r.get("gen_s") or 0, r.get("sekunden") or 0
     lv["phase"] = "antwortet"
@@ -451,6 +464,7 @@ def _lauf(ds: str, tag: str, modi: tuple, eintraege: list[dict]):
                 if e["id"] in lauf:
                     continue
                 t = time.time()
+                innen.LIVE["titel"] = e.get("aufgabe_text") or e.get("aufgabe") or e["id"]
                 try:
                     if modus == "muster":
                         r = kern.bewerte_muster(tag, e)
@@ -466,13 +480,15 @@ def _lauf(ds: str, tag: str, modi: tuple, eintraege: list[dict]):
                         eig = d["loesungen"][e["aufgabe_id"]]
                         w = pruefe(e["fach"], e["aufgabentyp"], e["schuelerantwort"], eig, code_erlaubt=bool(einstellungen.get("eigener_code")))
                         r = kern.bewerte_blind(tag, e, eigene=eig, werkzeug=w)
+                except innen.Abgebrochen:
+                    raise InterruptedError   # angehalten mitten in der Antwort: nichts speichern, beim nächsten Lauf neu
                 except Exception as fehler:
                     _pruefe_laden(fehler, folge)
                     if folge:
                         continue   # möglicher Ladefehler: nicht als Antwort werten, beim nächsten Lauf neu
                     r = {"gueltig": False, "roh": f"FEHLER: {fehler}", "sekunden": round(time.time() - t, 2)}
                 folge.clear()
-                lauf[e["id"]] = {k: r.get(k) for k in ("gueltig", "punkte", "note", "note_modell", "feedback", "tipp", "sekunden", "abbildung", "abgeschnitten", "grenze", "grenze_art", "tokens_aus", "tokens_ein", "gen_s") if (k != "abbildung" or r.get(k)) and (k not in ("grenze", "grenze_art") or k in r)}
+                lauf[e["id"]] = {k: r.get(k) for k in ("gueltig", "punkte", "note", "note_modell", "feedback", "tipp", "sekunden", "abbildung", "abgeschnitten", "grenze", "grenze_art", "tokens_aus", "tokens_ein", "gen_s", "denk_tokens") if (k != "abbildung" or r.get(k)) and (k not in ("grenze", "grenze_art") or k in r)}
                 if not r.get("gueltig") and r.get("roh"):
                     lauf[e["id"]]["roh"] = str(r["roh"])[:300]   # Grund für „ungültig“ (Format, Fehler, Ladefehler) nachvollziehbar halten
                 ref = (e.get("lehrkraft") or {}).get("note")
@@ -533,14 +549,17 @@ def _lauf_fragen(ds: str, tag: str, liste: list[dict], ordner: Path, modi: tuple
                     continue
                 bild = str(ordner / f["bild"]) if f.get("bild") and vision and kern._im_ordner(ordner, f["bild"]) else None
                 try:
+                    innen.LIVE["titel"] = f.get("frage") or f["id"]
                     r = fr.beantworte(tag, f, bild, think=(modus == "denken"), werkzeuge=(modus == "rechner"))
+                except innen.Abgebrochen:
+                    raise InterruptedError   # angehalten mitten in der Antwort: nichts speichern, beim nächsten Lauf neu
                 except Exception as fehler:
                     _pruefe_laden(fehler, folge)
                     if folge:
                         continue   # möglicher Ladefehler: nicht als Antwort werten, beim nächsten Lauf neu
                     r = {"gueltig": False, "antwort": f"FEHLER: {fehler}", "richtig": False, "sekunden": 0}
                 folge.clear()
-                lauf[f["id"]] = {k: r.get(k) for k in ("gueltig", "antwort", "richtig", "wertung", "erklaerung", "geschaetzt", "sekunden", "rechnungen", "hinweis", "abgeschnitten", "grenze", "grenze_art", "tokens_aus", "tokens_ein", "gen_s") if k in r}
+                lauf[f["id"]] = {k: r.get(k) for k in ("gueltig", "antwort", "richtig", "wertung", "erklaerung", "geschaetzt", "sekunden", "rechnungen", "hinweis", "abgeschnitten", "grenze", "grenze_art", "tokens_aus", "tokens_ein", "gen_s", "denk_tokens") if k in r}
                 _live(r, bool(r.get("richtig")), f.get("frage") or f["id"], ("Antwort: " + " ".join(str(r.get("antwort") or "").split())[:60]) if r.get("gueltig") else "ungültige Antwort")
                 JOB["i"] += 1
                 if (v := _vram_belegt()) is None:
@@ -588,6 +607,8 @@ def _plan(ds: str, modelle: list[str], modi: list[str] | None):
 
 def _lauf_alle(plaene: list, modelle: list[str]):
     """Alle gewählten Datensätze nacheinander, darin alle Modelle nacheinander."""
+    innen.LIVE["aktiv"] = True   # Antworten gestreamt mit Token-Wahrscheinlichkeiten (Blick ins Modell)
+    innen.LIVE["stopp"] = _stopp   # „Anhalten“ bricht auch eine laufende Antwort ab
     try:
         for k, (ds, modi_t) in enumerate(plaene):
             if _stopp.is_set():
@@ -612,9 +633,12 @@ def _lauf_alle(plaene: list, modelle: list[str]):
     except Exception as fehler:
         JOB["fehler"] = str(fehler)
     finally:
+        # wie der Lauf endete – auch für Skripte, die auf das Ende warten (ein sofortiges Anhalten ist sonst kaum zu sehen)
+        JOB["ende"] = "fehler" if JOB.get("fehler") else "angehalten" if _stopp.is_set() else "fertig"
         JOB["laeuft"] = False
         _stopp.clear()
         kern.setze_grenzen(None)   # Grenzen gelten nur für diesen Lauf (Chat/Pipeline wieder mit Standardwerten)
+        innen.LIVE["aktiv"] = False
 
 
 def verwerfe(ds: str, tag: str, modi: tuple):
@@ -682,13 +706,17 @@ def token_kennzahlen(z: list[dict], modus: str = "") -> dict:
     """Erzeugte Token (Summe, je Antwort) und Tempo. Tempo aus der reinen Erzeugungszeit, bei älteren Läufen aus der Antwortzeit."""
     # abgeschnitten: Antwort am Token-Limit abgebrochen (ältere Fragen-Läufe: genau 400 Token und ungültig)
     abg = sum(1 for x in z if _abgeschnitten_bei(x, modus))
+    # Denkt das Modell auch ohne Reasoning-Modus? Nur aus echten Zählungen (gestreamte Antworten), ältere Einträge zählen nicht
+    gezaehlt = [x for x in z if x.get("denk_tokens") is not None]
+    denkt = [x["denk_tokens"] for x in gezaehlt if x["denk_tokens"] > 0]
+    denk = {"denkt_anteil": round(len(denkt) / len(gezaehlt), 3) if gezaehlt else None, "denk_tokens_je": round(sum(denkt) / len(denkt)) if denkt else None, "denk_gezaehlt": len(gezaehlt)}
     mit = [x for x in z if x.get("tokens_aus")]
     if not mit:
-        return {"tokens_aus": None, "tokens_ein": None, "tokens_je": None, "tok_s": None, "abgeschnitten": abg}
+        return {"tokens_aus": None, "tokens_ein": None, "tokens_je": None, "tok_s": None, "abgeschnitten": abg, **denk}
     aus = sum(x["tokens_aus"] for x in mit)
     zeit = sum(x.get("gen_s") or x.get("sekunden") or 0 for x in mit)
     return {"tokens_aus": aus, "tokens_ein": sum(x.get("tokens_ein") or 0 for x in mit) or None, "tokens_je": round(aus / len(mit)),
-            "tok_s": round(aus / zeit, 1) if zeit else None, "abgeschnitten": abg}
+            "tok_s": round(aus / zeit, 1) if zeit else None, "abgeschnitten": abg, **denk}
 
 
 def auswerten(d: dict, eintraege: list[dict]) -> dict:
@@ -713,7 +741,7 @@ def auswerten(d: dict, eintraege: list[dict]) -> dict:
 
 
 def status() -> dict:
-    j = {k: JOB.get(k) for k in ("laeuft", "stoppt", "live", "tok_lauf", "datensatz", "datensaetze", "ds_nr", "modelle", "modi", "nr", "modell", "modus", "i", "n", "fehler", "grenzen")}
+    j = {k: JOB.get(k) for k in ("laeuft", "stoppt", "live", "tok_lauf", "datensatz", "datensaetze", "ds_nr", "modelle", "modi", "nr", "modell", "modus", "i", "n", "fehler", "grenzen", "ende")}
     if JOB.get("laeuft") and JOB.get("i", 0) > JOB.get("start_i", 0):
         pro = (time.time() - JOB["start"]) / (JOB["i"] - JOB["start_i"])
         j["rest_s"] = round(pro * (JOB["n"] - JOB["i"]))
