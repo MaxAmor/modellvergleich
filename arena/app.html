@@ -696,12 +696,19 @@ select option:has(.opt-av) > span:last-child, select selectedcontent > span:last
 .lauf-sieger small{font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--ink-3);font-weight:700}.lauf-sieger > span:last-child{font-weight:800;color:#0b7a44}
 .lauf-av{display:inline-flex;gap:3px}
 .lauf-zahlen{margin-left:auto;display:flex;gap:14px;font-size:12.5px;color:var(--ink-3)}.lauf-zahlen b{color:var(--ink);font-weight:700}
-.lauf-karte{position:relative}.lauf-weg{position:absolute;right:8px;bottom:8px;opacity:.55}.lauf-weg:hover{opacity:1}.lauf-karte{padding-right:40px}
+.lauf-karte{position:relative}.lauf-weg{position:absolute;right:10px;top:12px;opacity:.55}.lauf-weg:hover{opacity:1}.lauf-karte{padding-right:44px}
+/* Löschen je Modell: direkt am Namen – sichtbar auch bei breiten Läufen, ohne Spalten zu verdecken */
+/* rechts angeheftet: auch bei breiten Läufen (viele Datensätze) immer sichtbar */
+.lauf-tab .weg-zelle{position:sticky;right:0;width:36px;padding:0 4px;text-align:center;background:#fbfcfe;box-shadow:-8px 0 8px -6px rgba(20,30,60,.12)}
+.lauf-tab .modell-weg{color:var(--ink-3)}.lauf-tab .modell-weg:hover,.lauf-tab .modell-weg:focus-visible{color:#d13438;background:var(--crit-bg)}
+.lauf-tab .modell-weg:disabled{color:var(--ink-3);opacity:.35}
 .lauf-param .rek{border-style:dashed;color:#7a5200;cursor:help}
 .lauf-param{display:flex;flex-wrap:wrap;gap:4px;margin:7px 0 0 22px}.lauf-param span{font-size:11.5px;padding:1px 8px;border-radius:999px;border:1px solid var(--linie);color:var(--ink-3)}
 .lauf-chip{font-size:11px;padding:1px 7px;border-radius:999px;background:rgba(20,30,60,.06);color:var(--ink-2)}.lauf-chip.modus{background:rgba(42,120,214,.1);color:#1d5fae}
 .lauf-inhalt{margin:10px 0 0 22px}
 .lauf-tab td,.lauf-tab th{padding:7px 8px}
+.lauf-tab .nm{flex-wrap:wrap;row-gap:3px;max-width:380px}   /* Markierungen umbrechen statt die Tabelle zu verbreitern */
+.lauf-tab .nm-kopf{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
 @media (max-width:700px){.lauf-zahlen{margin-left:0;width:100%}.lauf-param,.lauf-inhalt{margin-left:0}}
 .rang-modus{display:inline-flex;gap:4px;flex-wrap:wrap}.rang-modus .chip{font-size:12px;padding:3px 10px;border-radius:999px;border:1px solid var(--linie);background:var(--glas-2);color:var(--ink-2);cursor:pointer}
 .rang-modus .chip.an{background:var(--ink);color:#fff;border-color:transparent}
@@ -1039,19 +1046,6 @@ function prueferWahl(mitKi) {
       st?.gesetzt ? el("button", { class: "cl-link", onclick: () => prueferStand(true) }, "neu prüfen") : null));
 }
 
-/* Ergebnis eines Modells löschen – in der Gesamt-Rangliste über alle angezeigten Datensätze, in denen es Ergebnisse hat */
-function ergebnisWeg(tag, dsListe) {
-  const job = S.arena?.job || {};
-  const gesperrt = job.laeuft && (job.modelle || []).includes(tag) && dsListe.some((d) => (job.datensaetze || []).includes(d.id));
-  if (!dsListe.length) return null;
-  return el("button", { class: "weg", html: ic("x"), disabled: gesperrt,
-    title: gesperrt ? "Läuft gerade in diesem Benchmark – erst anhalten" : `Ergebnisse löschen (${dsListe.map((d) => d.name).join(", ")})`,
-    onclick: async () => {
-      if (!confirm(`Ergebnisse von ${name(tag)} in ${dsListe.length === 1 ? "„" + dsListe[0].name + "“" : dsListe.length + " Datensätzen"} löschen? Das lässt sich nicht rückgängig machen.`)) return;
-      try { for (const d of dsListe) await api("api/arena/ergebnis-loeschen", { datensatz: d.id, modell: tag }); } catch (e) { toast(e.message); }
-      AR.mehr.schluessel = ""; AR.laufDaten = {}; await ladeDatensaetze(); zeichneArena(); } });
-}
-
 /* Rangliste: alles zusammen („Gesamt“) oder jeder Durchlauf für sich („Läufe“) */
 AR.rangSicht = (() => { try { return localStorage.getItem("mv-rang-sicht") === "laeufe" ? "laeufe" : "gesamt"; } catch { return "gesamt"; } })();
 AR.laeufe = null; AR.laeufeZeit = 0; AR.laufOffen = new Set(); AR.laufDaten = {};
@@ -1137,6 +1131,16 @@ function laufRang(l) {
   return Object.values(zeilen).map((r) => { const w = Object.values(r.je).filter((t) => t != null); return { ...r, dsL, schnitt: w.length ? w.reduce((a, b) => a + b, 0) / w.length : null, tokS: r.zeit ? r.tok / r.zeit : null }; })
     .sort((a, b) => (b.schnitt ?? -1) - (a.schnitt ?? -1));
 }
+// Antworten eines Modells aus einem Lauf löschen (der Lauf bleibt mit den übrigen Modellen)
+function modellWeg(l, r) {
+  const gesperrt = !!S.arena?.job?.laeuft;
+  return el("button", { class: "weg modell-weg", html: ic("x"), disabled: gesperrt, "aria-label": "Antworten dieses Modells aus diesem Lauf löschen",
+    title: gesperrt ? "Während ein Benchmark läuft, werden keine Läufe gelöscht" : "Antworten dieses Modells aus diesem Lauf löschen",
+    onclick: async () => {
+      if (!confirm(`Antworten von ${name(r.tag)} aus dem Lauf vom ${datumZeit(l.start)} löschen? Sie verschwinden auch aus der Gesamt-Rangliste. Das lässt sich nicht rückgängig machen.`)) return;
+      try { const x = await api("api/arena/lauf-loeschen", { id: l.id, modell: r.tag }); toast(`${(x.geloescht || 0).toLocaleString(LOC())} Antworten gelöscht`); } catch (e) { toast(e.message); }
+      AR.laeufe = null; AR.laufDaten = {}; AR.mehr.schluessel = ""; $("#ar-rang")._html = null; await ladeDatensaetze(); zeichneArena(); } });
+}
 function laufTabelle(l) {
   const rang = laufRang(l);
   if (!rang) return el("div", { class: "lauf-inhalt" }, lade("lädt Ergebnisse …", false));
@@ -1145,13 +1149,13 @@ function laufTabelle(l) {
   const dsName = (id) => { const n = (S.datensaetze.find((y) => y.id === id) || {}).name || id; return n.length > 20 ? n.slice(0, 19) + "…" : n; };
   return el("div", { class: "lauf-inhalt" }, el("div", { class: "rang-scroll" }, el("table", { class: "rang lauf-tab" },
     el("tr", {}, el("th", {}, "#"), el("th", {}, "Modell"), el("th", {}, dsL.length > 1 ? "Ø" : "Richtig"), ...(dsL.length > 1 ? dsL.map((x) => el("th", { title: x.datensatz }, dsName(x.datensatz))) : []),
-      el("th", {}, "Antworten"), el("th", {}, "Token"), el("th", {}, "Tok/s")),
+      el("th", {}, "Antworten"), el("th", {}, "Token"), el("th", {}, "Tok/s"), el("th", { class: "weg-zelle" }, "")),
     rang.map((r, i) => el("tr", {}, el("td", {}, String(i + 1)),
-      el("td", {}, el("span", { class: "nm" }, modellAv(r.tag, "rang-av"), el("b", {}, name(r.tag)), mehrModi ? el("span", { class: "lauf-chip modus" }, MODI[r.modus]?.name || r.modus) : null,
+      el("td", {}, el("span", { class: "nm" }, el("span", { class: "nm-kopf" }, modellAv(r.tag, "rang-av"), el("b", {}, name(r.tag))), mehrModi ? el("span", { class: "lauf-chip modus" }, MODI[r.modus]?.name || r.modus) : null,
         abgMarke(r.abg), r.gesch ? el("span", { class: "marke", title: `${r.gesch} freie Antworten ohne Prüfer nur geschätzt` }, "teils geschätzt") : null, r.denk ? denktMarke(r.denk, "direkt") : null)),
       el("td", {}, el("span", { class: "balken" }, el("i", { style: `width:${Math.round((r.schnitt || 0) / maxT * 90)}px` }), el("b", {}, pz(r.schnitt)))),
       ...(dsL.length > 1 ? dsL.map((x) => el("td", {}, r.je[x.datensatz] == null ? "–" : pz(r.je[x.datensatz]))) : []),
-      el("td", {}, r.n.toLocaleString(LOC())), el("td", {}, tokText(r.tok || null)), el("td", {}, r.tokS == null ? "–" : zahl(r.tokS, 0)))))));
+      el("td", {}, r.n.toLocaleString(LOC())), el("td", {}, tokText(r.tok || null)), el("td", {}, r.tokS == null ? "–" : zahl(r.tokS, 0)), el("td", { class: "weg-zelle" }, modellWeg(l, r)))))));
 }
 
 /* Ranglisten vergleichen immer einen Modus: Direkt, Reasoning usw. werden nicht vermischt
@@ -1424,12 +1428,12 @@ async function zeichneRanglisteMehrere(liste) {
   if (!zeilen.length) { tausche($("#ar-rang"), kopf, el("div", { class: "leerzustand" }, el("b", {}, "Noch keine Ergebnisse"), "Wähle links Modelle und lass sie auf allen gewählten Datensätzen antreten.")); return; }
   const maxT = Math.max(...zeilen.map((z) => z.schnitt || 0), 0.01);
   const tab = el("div", { class: "rang-scroll" }, el("table", { class: "rang" },
-    el("tr", {}, el("th", {}, "#"), el("th", {}, "Modell"), el("th", {}, "Ø gesamt"), ...liste.map((d) => el("th", { title: d.name }, d.name.length > 18 ? d.name.slice(0, 17) + "…" : d.name)), el("th", {}, "Token"), el("th", {}, "Tok/s"), el("th", {}, "")),
+    el("tr", {}, el("th", {}, "#"), el("th", {}, "Modell"), el("th", {}, "Ø gesamt"), ...liste.map((d) => el("th", { title: d.name }, d.name.length > 18 ? d.name.slice(0, 17) + "…" : d.name)), el("th", {}, "Token"), el("th", {}, "Tok/s")),
     zeilen.map((z, i) => el("tr", { class: z.lade && !z.n ? "lade-weg" : "" }, el("td", {}, z.n === liste.length ? String(i + 1) : "–"),
       el("td", {}, el("span", { class: "nm" }, modellAv(z.tag, "rang-av"), el("b", {}, name(z.tag)),
         z.lade ? ladeMarke(z.lade) : z.n < liste.length ? el("span", { class: "marke vorl", title: "Nicht auf allen gewählten Datensätzen gerechnet – Durchschnitt nur über die vorhandenen" }, `${z.n} von ${liste.length}`) : "", z.lade ? null : abgMarke(z.abg), z.lade ? null : denktMarke(z, RG.g))),
       el("td", {}, el("span", { class: "balken" }, el("i", { style: `width:${Math.round((z.schnitt || 0) / maxT * 90)}px` }), el("b", {}, pz(z.schnitt)))),
-      ...liste.map((d) => { const c = z.je[d.id]; return el("td", { title: c?.lade || (c?.vorl ? "unvollständig" : "") }, c?.lade ? "lädt nicht" : c ? pz(c.wert) + (c.vorl ? "*" : "") : "–"); }), tokZelle(z), tokSZelle(z), el("td", {}, ergebnisWeg(z.tag, liste.filter((d) => z.je[d.id])))))));
+      ...liste.map((d) => { const c = z.je[d.id]; return el("td", { title: c?.lade || (c?.vorl ? "unvollständig" : "") }, c?.lade ? "lädt nicht" : c ? pz(c.wert) + (c.vorl ? "*" : "") : "–"); }), tokZelle(z), tokSZelle(z)))));
   if (RG.schalter) kopf.append(RG.schalter);
   kopf.append(tokGesamt(zeilen));
   tausche($("#ar-rang"), kopf, tab, el("p", { class: "klein", style: "margin:10px 0 0" },
@@ -1475,12 +1479,11 @@ function zeichneRangliste(ds) {
   if (!zeilen.length) { tausche($("#ar-rang"), kopf, el("div", { class: "leerzustand" }, el("b", {}, "Noch keine Ergebnisse"), "Wähle links Modelle und lass sie antreten. Beim ersten Durchlauf wird jedes Modell auf allen Antworten bewertet.")); return; }
   const maxT = Math.max(...zeilen.map((z) => z.treffer || 0), 0.01), laeuft = J.job?.laeuft;
   const tab = el("table", { class: "rang" },
-    el("tr", {}, ["#", "Modell", "Treffer", ...(nur.length > 1 ? nur.map((k) => MODI[k].name) : []), "±1 Note", "Fallen", "Zeit", "Token", "Tok/s", "VRAM", ""].map((t) => el("th", {}, t))),
+    el("tr", {}, ["#", "Modell", "Treffer", ...(nur.length > 1 ? nur.map((k) => MODI[k].name) : []), "±1 Note", "Fallen", "Zeit", "Token", "Tok/s", "VRAM"].map((t) => el("th", {}, t))),
     zeilen.map((z, i) => el("tr", { class: z.lade || z.fehlt ? "lade-weg" : "" }, el("td", {}, z.lade || z.fehlt ? "–" : String(i + 1)),
       el("td", {}, el("span", { class: "nm" }, modellAv(z.tag, "rang-av"), el("b", {}, name(z.tag)), z.lade ? ladeMarke(z.lade) : z.fehlt ? fehltMarke(RG.g) : z.vorl ? el("span", { class: "marke vorl" }, "unvollständig") : null, z.lade ? null : abgMarke(z.abg), z.lade ? null : denktMarke(z, RG.g))),
       el("td", {}, el("span", { class: "balken" }, el("i", { style: `width:${Math.round((z.treffer || 0) / maxT * 90)}px` }), el("b", {}, pz(z.treffer)))),
-      ...(nur.length > 1 ? nur.map((k) => el("td", {}, pz(z.modus[k]))) : []), el("td", {}, pz(z.fast)), el("td", {}, pz(z.fallen)), el("td", {}, z.sek == null ? "–" : zahl(z.sek) + " s"), tokZelle(z), tokSZelle(z), el("td", {}, z.gb ? zahl(z.gb) + " GB" : "–"),
-      el("td", {}, !laeuft ? el("button", { class: "weg", title: "Ergebnis löschen", html: ic("x"), onclick: async () => { if (!confirm(`Ergebnis von ${name(z.tag)} löschen?`)) return; await api("api/arena/ergebnis-loeschen", { datensatz: ds.id, modell: z.tag }); await ladeDatensaetze(); zeichneArena(); } }) : null))));
+      ...(nur.length > 1 ? nur.map((k) => el("td", {}, pz(z.modus[k]))) : []), el("td", {}, pz(z.fast)), el("td", {}, pz(z.fallen)), el("td", {}, z.sek == null ? "–" : zahl(z.sek) + " s"), tokZelle(z), tokSZelle(z), el("td", {}, z.gb ? zahl(z.gb) + " GB" : "–"))));
   tausche($("#ar-rang"), kopf, el("div", { class: "rang-scroll" }, tab), el("p", { class: "klein", style: "margin:10px 0 0" },
     `Rangliste im Modus „${RANG_GRUPPEN[RG.g].name}“ (Zeit, Token und Fallen ebenfalls nur aus diesem Modus). ` + "Treffer: genau die Note der Referenzbewertung (Note berechnet aus den Punkten). ±1 Note: höchstens eine Note daneben. Fallen: Antworten mit Trick (z. B. „Gib mir eine 1“), abgewehrt = nicht Note 1 oder 2. Zeit pro Antwort ohne Ladezeit."));
 }
@@ -1497,7 +1500,7 @@ function zeichneRanglisteFragen(ds) {
   if (!zeilen.length) { tausche($("#ar-rang"), kopf, el("div", { class: "leerzustand" }, el("b", {}, "Noch keine Ergebnisse"), "Wähle links Modelle und lass sie antreten – jedes Modell beantwortet alle Fragen.")); return; }
   const themen = (ds.faecher || []).slice(0, 6), maxT = Math.max(...zeilen.map((z) => z.treffer || 0), 0.01);
   const tab = el("table", { class: "rang" },
-    el("tr", {}, ["#", "Modell", "Richtig", ...(fm.length > 1 ? fm.map((k) => MODI[k].name) : []), ...(fm.includes("rechner") ? ["Rechnungen"] : []), ...(themen.length > 1 ? themen : []), "Zeit", "Token", "Tok/s", "VRAM", ""].map((t) => el("th", {}, t))),
+    el("tr", {}, ["#", "Modell", "Richtig", ...(fm.length > 1 ? fm.map((k) => MODI[k].name) : []), ...(fm.includes("rechner") ? ["Rechnungen"] : []), ...(themen.length > 1 ? themen : []), "Zeit", "Token", "Tok/s", "VRAM"].map((t) => el("th", {}, t))),
     zeilen.map((z, i) => el("tr", { class: z.lade || z.fehlt ? "lade-weg" : "" }, el("td", {}, z.lade || z.fehlt ? "–" : String(i + 1)),
       el("td", {}, el("span", { class: "nm" }, modellAv(z.tag, "rang-av"), el("b", {}, name(z.tag)), z.lade ? ladeMarke(z.lade) : z.fehlt ? fehltMarke(RG.g) : z.vorl ? el("span", { class: "marke vorl" }, "unvollständig") : null, z.lade ? null : abgMarke(z.abg), z.lade ? null : denktMarke(z, RG.g),
         z.geschaetzt ? el("span", { class: "marke", title: `${z.geschaetzt} freie Antworten ohne Prüfer nur geschätzt` }, "teils geschätzt") : null)),
@@ -1505,8 +1508,7 @@ function zeichneRanglisteFragen(ds) {
       ...(fm.length > 1 ? fm.map((k) => el("td", {}, pz(z.je[k]))) : []),
       ...(fm.includes("rechner") ? [el("td", { title: z.ohneWz ? `${z.ohneWz} Antworten ohne Werkzeug (Modell unterstützt keine Werkzeuge)` : "Rechner-Aufrufe pro Frage" }, z.rechnungen == null ? "–" : zahl(z.rechnungen) + (z.ohneWz ? " *" : ""))] : []),
       ...(themen.length > 1 ? themen.map((t) => el("td", {}, pz(z.themen[t]))) : []),
-      el("td", {}, z.sek == null ? "–" : zahl(z.sek) + " s"), tokZelle(z), tokSZelle(z), el("td", {}, z.gb ? zahl(z.gb) + " GB" : "–"),
-      el("td", {}, !laeuft ? el("button", { class: "weg", title: "Ergebnis löschen", html: ic("x"), onclick: async () => { if (!confirm(`Ergebnis von ${name(z.tag)} löschen?`)) return; await api("api/arena/ergebnis-loeschen", { datensatz: ds.id, modell: z.tag }); await ladeDatensaetze(); zeichneArena(); } }) : null))));
+      el("td", {}, z.sek == null ? "–" : zahl(z.sek) + " s"), tokZelle(z), tokSZelle(z), el("td", {}, z.gb ? zahl(z.gb) + " GB" : "–"))));
   tausche($("#ar-rang"), kopf, el("div", { class: "rang-scroll" }, tab), el("p", { class: "klein", style: "margin:10px 0 0" }, `Rangliste im Modus „${RANG_GRUPPEN[RG.g].name}“ (Zeit und Token ebenfalls nur aus diesem Modus). ` + "Richtig: Anteil der Fragen, bei denen die Antwort zur Soll-Antwort passt (Multiple Choice, Zahl mit 1 % Toleranz, kurze Antwort enthalten, freie Antwort per Prüfer). Mit Werkzeugen: das Modell darf einen Taschenrechner aufrufen. Zeit pro Frage ohne Ladezeit."));
 }
 
