@@ -8,9 +8,11 @@ async function loadGpu() {
   try {
     const r = await fetch("api/gpu", { cache: "no-store" });
     if (!r.ok) { $("#gpu").hidden = true; gpuPausedUntil = Date.now() + 30000; return; }   // no utilization available: retry in 30 s
-    const j = await r.json(), now = j.now, hist = j.history || [];
+    // the GPU status sampler (arena/gpu_status.py) still answers with German keys: jetzt/auslastung/verlauf
+    const j = await r.json(), now = j.now || j.jetzt, hist = j.history || j.verlauf || [];
+    now.utilization ??= now.auslastung;
     $("#gpu").hidden = false;
-    $("#gpu-text").innerHTML = `<b>${Math.round(now.utilization)} %</b> · ${formatNumber(now.vram_gb)}/${Math.round(now.vram_max_gb)} GB<span class="zusatz"> · ${Math.round(now.temp)} °C</span>`;
+    $("#gpu-text").innerHTML = `<b>${Math.round(now.utilization)} %</b> · ${formatNumber(now.vram_gb)}/${Math.round(now.vram_max_gb)} GB<span class="extra"> · ${Math.round(now.temp)} °C</span>`;
     if (hist.length > 1) {
       const t0 = hist[0][0], t1 = hist[hist.length - 1][0], x = (t) => ((t - t0) / Math.max(1, t1 - t0) * 120).toFixed(1), y = (v, max) => (25 - v / max * 23).toFixed(1);
       const line = hist.map((v, i) => (i ? "L" : "M") + x(v[0]) + " " + y(v[1], 100)).join("");

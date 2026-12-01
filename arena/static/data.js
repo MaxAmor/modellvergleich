@@ -110,7 +110,7 @@ function importKaggle() {
   searchInput.oninput = () => { clearTimeout(debounce); const t = searchInput.value.trim(); if (isReference(t)) return; debounce = setTimeout(() => search(t), 400); };
   searchInput.onkeydown = (ev) => { if (ev.key !== "Enter") return; clearTimeout(debounce); const t = searchInput.value.trim(); isReference(t) ? showFiles(t) : search(t); };
   searchInput.onpaste = () => setTimeout(() => { const t = searchInput.value.trim(); if (isReference(t)) showFiles(t); }, 0);
-  openDialog("Kaggle", state.settings.kaggle_set ? "Öffentliche und eigene private Datensätze." : "Öffentliche Datensätze – ohne Anmeldung.", '<span class="kg-logo">k</span>',
+  openDialog("Kaggle", state.settings.kaggle_set ? "Öffentliche und eigene private Datensätze." : "Öffentliche Datensätze – ohne Anmeldung.", '<span class="kaggle-logo">k</span>',
     header, searchRow, result, status);
   searchInput.focus(); search("");
 }
