@@ -480,6 +480,8 @@ def _lauf(ds: str, tag: str, modi: tuple, eintraege: list[dict]):
                         eig = d["loesungen"][e["aufgabe_id"]]
                         w = pruefe(e["fach"], e["aufgabentyp"], e["schuelerantwort"], eig, code_erlaubt=bool(einstellungen.get("eigener_code")))
                         r = kern.bewerte_blind(tag, e, eigene=eig, werkzeug=w)
+                except innen.Abgebrochen:
+                    raise InterruptedError   # angehalten mitten in der Antwort: nichts speichern, beim nächsten Lauf neu
                 except Exception as fehler:
                     _pruefe_laden(fehler, folge)
                     if folge:
@@ -549,6 +551,8 @@ def _lauf_fragen(ds: str, tag: str, liste: list[dict], ordner: Path, modi: tuple
                 try:
                     innen.LIVE["titel"] = f.get("frage") or f["id"]
                     r = fr.beantworte(tag, f, bild, think=(modus == "denken"), werkzeuge=(modus == "rechner"))
+                except innen.Abgebrochen:
+                    raise InterruptedError   # angehalten mitten in der Antwort: nichts speichern, beim nächsten Lauf neu
                 except Exception as fehler:
                     _pruefe_laden(fehler, folge)
                     if folge:
@@ -604,6 +608,7 @@ def _plan(ds: str, modelle: list[str], modi: list[str] | None):
 def _lauf_alle(plaene: list, modelle: list[str]):
     """Alle gewählten Datensätze nacheinander, darin alle Modelle nacheinander."""
     innen.LIVE["aktiv"] = True   # Antworten gestreamt mit Token-Wahrscheinlichkeiten (Blick ins Modell)
+    innen.LIVE["stopp"] = _stopp   # „Anhalten“ bricht auch eine laufende Antwort ab
     try:
         for k, (ds, modi_t) in enumerate(plaene):
             if _stopp.is_set():

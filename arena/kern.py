@@ -258,9 +258,12 @@ def _post_stream(pfad: str, body: dict, timeout: float, think: bool) -> dict:
     req = urllib.request.Request(ollama_url() + pfad, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
     inhalt, gedanken, ende = [], [], {}
     innen.antwort_start(body["model"], innen.LIVE.get("titel"), think)
+    stopp = innen.LIVE.get("stopp")
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:   # Zeitlimit gilt je gelesener Zeile – lange Denkphasen sind kein Problem
             for zeile in r:
+                if stopp is not None and stopp.is_set():
+                    raise innen.Abgebrochen()   # Verbindung schließen → Ollama hört auf zu rechnen
                 if not zeile.strip():
                     continue
                 d = json.loads(zeile)
@@ -276,6 +279,8 @@ def _post_stream(pfad: str, body: dict, timeout: float, think: bool) -> dict:
                 if d.get("done"):
                     ende = d
                     break
+        if not ende:   # Strom ohne Abschluss: Verbindung abgerissen – nicht als (leere) Antwort werten
+            raise ConnectionError("Verbindung zu Ollama abgebrochen, Antwort unvollständig")
     finally:
         innen.antwort_ende(ende)
     return {**ende, "message": {"role": "assistant", "content": "".join(inhalt), "thinking": "".join(gedanken)}}

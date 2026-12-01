@@ -647,7 +647,7 @@ class Handler(BaseHTTPRequestHandler):
                 seit = int((parse_qs(urlparse(self.path).query).get("seit") or ["0"])[0])
             except ValueError:
                 seit = 0
-            return self._json(200, innen.live(seit))
+            return self._json(200, innen.live(seit, (parse_qs(urlparse(self.path).query).get("boot") or [None])[0]))
         if pfad == "/api/innen/aufbau":     # echter Aufbau eines Modells aus der GGUF-Datei
             m = (parse_qs(urlparse(self.path).query).get("modell") or [""])[0]
             try:
