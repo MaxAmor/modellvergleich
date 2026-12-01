@@ -812,7 +812,10 @@ tr.row-dimmed td{opacity:.75}
   .mv-insp-close{width:36px;height:36px;font-size:18px}
   select,input[type=text],input[type=search],input[type=number],input[type=url],input[type=password],textarea{font-size:16px}   /* iOS zooms in below 16px */
   .mv-net{touch-action:pan-y}                              /* tap selects a layer, vertical swipes still scroll the page */
-  /* layer inspector as a bottom sheet */
+  /* layer inspector as a bottom sheet – its frame and the card are raised so later content of the card (and the
+     ranking below) cannot paint over the sheet */
+  .mv-net-frame:has(.mv-insp:not([hidden])){position:relative;z-index:60}
+  .mv-card:has(.mv-insp:not([hidden])){position:relative;z-index:60}
   .mv-insp,.mv-insp.left{position:fixed;left:0;right:0;bottom:0;top:auto;width:auto;max-height:min(70vh,560px);border-radius:18px 18px 0 0;
     padding-bottom:calc(14px + env(safe-area-inset-bottom));z-index:50;background:#0e1426;box-shadow:0 -10px 40px rgba(0,0,0,.45)}
 }
