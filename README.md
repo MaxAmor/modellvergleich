@@ -11,7 +11,7 @@ Alles läuft auf deinem Rechner; ein Assistent führt beim ersten Start durch di
 
 > **English:** Modellvergleich ("model comparison") benchmarks local LLMs served by Ollama on your own data – Q&A datasets
 > (CSV, Excel, JSON, SQLite, Hugging Face, Kaggle, PostgreSQL/MySQL) or grading tasks. Compare models side by side, with or without
-> reasoning and tools, see accuracy, speed and VRAM. Start with `docker compose up -d` and open http://localhost:8720. The UI is in German.
+> reasoning and tools, see accuracy, speed and VRAM. Start with `docker compose up -d` and open http://localhost:8720. The UI is available in German and English – pick the language in the first setup step (or later in the settings).
 
 Mitgeliefert ist ein ausgedachter Demo-Datensatz (5 Fächer, 26 Aufgaben, 84 Antworten, 9 Abbildungen, 6 Fallen).
 Er ist klein: Ergebnisse darauf sind Anhaltspunkte, keine allgemeingültige Rangliste.

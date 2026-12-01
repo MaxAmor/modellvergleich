@@ -2,6 +2,7 @@
 <html lang="de">
 <head>
 <meta charset="utf-8">
+<script src="/sprache.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Einrichtung · Modellvergleich</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23141a2e'/%3E%3Cpath d='M16 44V30M28 44V20M40 44V26M52 44V14' stroke='white' stroke-width='6' stroke-linecap='round'/%3E%3C/svg%3E">
@@ -131,6 +132,13 @@ pre{font-family:var(--mono);font-size:13.5px;background:#141a2e;color:#e8ecf3;pa
 .fortschritt i{display:block;height:100%;width:0;background:var(--good);transition:width .3s}
 .raster{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:8px}
 .raster .wahl{justify-content:center;text-align:center;padding:12px 8px}
+.sprache-wahl{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:0 0 14px}
+.sprache-wahl > span{font-size:12.5px;font-weight:600;color:var(--ink-3);margin-right:4px}
+.sprache-wahl button{border:1px solid var(--linie);background:#fff;border-radius:999px;padding:5px 14px;font-size:13.5px;font-weight:600;color:var(--ink-2);cursor:pointer}
+.sprache-wahl button.an{background:var(--ink);border-color:var(--ink);color:#fff}
+.sprache-wahl.klein{margin:0 0 10px;flex-direction:row !important;padding:0 !important;position:static !important}
+#rahmen.einst .schritte .sprache-wahl button,#rahmen .schritte .sprache-wahl button{flex:none;justify-content:center;padding:3px 11px;font-size:12.5px;border:1px solid var(--linie);background:#fff;color:var(--ink-2);box-shadow:none;border-radius:999px}
+#rahmen.einst .schritte .sprache-wahl button.an,#rahmen .schritte .sprache-wahl button.an{background:var(--ink);border-color:var(--ink);color:#fff}
 .tour{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px;margin-top:6px}
 .tour div{padding:14px 16px;border-radius:16px;background:var(--glas-2)}
 .tour b{display:block;margin-bottom:3px}
@@ -225,7 +233,7 @@ const el = (tag, attr = {}, ...kinder) => { const e = document.createElement(tag
   for (const [k, v] of Object.entries(attr || {})) { if (v == null || v === false) continue; if (k.startsWith("on")) e[k] = v; else if (k === "html") e.innerHTML = v; else e.setAttribute(k, v === true ? "" : v); }
   for (const k of kinder.flat()) if (k != null && k !== false) e.append(k.nodeType ? k : document.createTextNode(k)); return e; };
 const lade = (text, gross = true) => el("div", { class: "lade" + (gross ? " gross" : "") }, text);
-const zahl = (x, n = 1) => Number(x).toFixed(n).replace(".", ",");
+const zahl = (x, n = 1) => Number(x).toLocaleString(window.SPRACHE?.locale || "de-DE", { minimumFractionDigits: n, maximumFractionDigits: n, useGrouping: false });
 async function api(pfad, body) {
   const r = await fetch(pfad, body === undefined ? { cache: "no-store" } : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({}));
@@ -269,7 +277,7 @@ function zeige(i) {
   if (EINST) {
     const bereiche = SCHRITTE.map((s, k) => [s, k]).filter(([s]) => s.einst);
     $("#schritte").replaceChildren(...bereiche.map(([s, k]) => el("button", { class: k === SCHRITT ? "an" : "", onclick: () => { history.replaceState(null, "", "#" + s.id); zeige(k); } }, s.einst)),
-      el("div", { class: "einst-fuss" }, el("a", { href: "#assistent", onclick: () => setTimeout(() => location.reload(), 0) }, "Einrichtungsassistent neu starten")));
+      el("div", { class: "einst-fuss" }, sprachWahl(true), el("a", { href: "#assistent", onclick: () => setTimeout(() => location.reload(), 0) }, "Einrichtungsassistent neu starten")));
     zeichneSchritt();
     return;
   }
@@ -292,9 +300,19 @@ function unten(karte, { zurueck = true, weiter = "Weiter", beiWeiter, extra } = 
 }
 function fehler(karte, e) { karte.querySelector(".box.fehler")?.remove(); karte.querySelector(".unten").before(el("div", { class: "box fehler" }, String(e.message || e))); }
 
+/* Sprache der Oberfläche (sprache.js übersetzt die angezeigten Texte) */
+function sprachWahl(klein = false) {
+  const jetzt = window.SPRACHE?.code || "de";
+  return el("div", { class: "sprache-wahl" + (klein ? " klein" : ""), role: "group", "aria-label": "Sprache / Language", translate: "no" },
+    klein ? null : el("span", {}, "Sprache · Language"),
+    [["de", "Deutsch"], ["en", "English"]].map(([c, t]) => el("button", { class: c === jetzt ? "an" : "", lang: c, onclick: () => {
+      window.SPRACHE?.setze(c); zeige(SCHRITT); } }, t)));
+}
+
 /* ---------- 1 Start ---------- */
 function start(k) {
-  k.append(el("h2", {}, E.eingerichtet ? "Einstellungen" : "Willkommen"),
+  k.append(sprachWahl(),
+    el("h2", {}, E.eingerichtet ? "Einstellungen" : "Willkommen"),
     el("p", { class: "unter" }, "Vergleiche lokale Sprachmodelle auf deinen eigenen Daten – Fragen aus jedem Thema oder Bewertungsaufgaben. Zum Ausprobieren sind Demo-Daten dabei."),
     el("div", { class: "tour" },
       el("div", {}, el("b", {}, "Benchmark"), el("small", {}, "Beliebig viele Modelle treten auf demselben Datensatz an. Die Rangliste zeigt, welches am häufigsten richtig liegt.")),

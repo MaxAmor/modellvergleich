@@ -628,6 +628,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
         if pfad in ("/einrichtung", "/einrichtung/"):
             return self._datei(EINRICHTUNG, "text/html; charset=utf-8")
+        if pfad == "/sprache.js":   # Übersetzung der Oberfläche (Deutsch/Englisch)
+            return self._datei(HIER / "arena" / "sprache.js", "text/javascript; charset=utf-8")
         if pfad == "/api/einstellungen":
             from arena import werkzeuge as wz
             return self._json(200, {**einstellungen.oeffentlich(), "modelle_basis": kern.MODELLE, "max_modell_gb": max_gb(), "erkannt": hardware_erkennen(),

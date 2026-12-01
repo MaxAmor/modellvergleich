@@ -2,6 +2,7 @@
 <html lang="de">
 <head>
 <meta charset="utf-8">
+<script src="sprache.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Modellvergleich</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23141a2e'/%3E%3Cpath d='M16 44V30M28 44V20M40 44V26M52 44V14' stroke='white' stroke-width='6' stroke-linecap='round'/%3E%3C/svg%3E">
@@ -729,9 +730,10 @@ const datumChip = (iso) => {   // Alter eines Modells: neue sind meist deutlich 
   if (!iso) return null;
   const d = new Date(iso), monate = (Date.now() - d) / 2.63e9;
   return { text: (monate < 4 ? "neu · " : "") + MONATE[d.getMonth()] + " " + d.getFullYear(), cls: "mw-datum" + (monate < 4 ? " neu" : monate > 24 ? " alt" : ""),
-    title: "Auf Hugging Face seit " + d.toLocaleDateString("de-DE") + (monate > 24 ? " – älteres Modell, neuere sind meist besser" : "") };
+    title: "Auf Hugging Face seit " + d.toLocaleDateString(LOC()) + (monate > 24 ? " – älteres Modell, neuere sind meist besser" : "") };
 };
-const zahl = (x, n = 1) => x == null ? "–" : Number(x).toLocaleString("de-DE", { minimumFractionDigits: n, maximumFractionDigits: n });
+const LOC = () => window.SPRACHE?.locale || "de-DE";   // Zahlenformat passend zur Sprache der Oberfläche
+const zahl = (x, n = 1) => x == null ? "–" : Number(x).toLocaleString(LOC(), { minimumFractionDigits: n, maximumFractionDigits: n });
 const pz = (x) => x == null ? "–" : Math.round(x * 100) + " %";
 const P = { pfeil: '<path d="M5 12h14M13 6l6 6-6 6"/>', zahnrad: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>', runter: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
@@ -867,6 +869,8 @@ function zeige(id) {
 function zeichne() {
   if (S.tab === "s-vergleich") zeichneArena(); else if (S.tab === "s-chat") zeichneChatLinks(); else if (S.tab === "s-modelle") zeichneModelleTab(); else if (S.tab === "s-daten") zeichneDaten();
 }
+// Sprache umgeschaltet (Einstellungen oder anderes Fenster): Texte übersetzt sprache.js; neu zeichnen für Zahlen- und Datumsformat
+window.addEventListener("sprache", () => { document.querySelectorAll("#ar-links,#ar-rang,#ar-lauf").forEach((b) => { b._html = null; }); if (S.tab) zeichne(); });
 const keinDatensatz = () => el("div", { class: "leerzustand" }, el("b", {}, "Noch kein eigener Datensatz"),
   "Lade im Tab „Daten“ eigene Fragen – als Datei oder aus Hugging Face, Kaggle, Link oder Datenbank – oder lade dort den Demo-Datensatz.",
   el("div", { style: "margin-top:14px" }, el("button", { class: "knopf primaer", onclick: () => zeige("s-daten") }, "Zu Daten")));
@@ -917,7 +921,7 @@ function zeichneArena() {
   if (job.laeuft) AR.letzterJob = job;
   if (AR.haelt && !job.laeuft) {   // Anhalten ist durch → Rückmeldung
     const j = AR.letzterJob || {};
-    toast(`Benchmark angehalten · ${(j.i || 0).toLocaleString("de-DE")} von ${(j.n || 0).toLocaleString("de-DE")} Antworten gespeichert. Beim nächsten Start geht es dort weiter.`);
+    toast(`Benchmark angehalten · ${(j.i || 0).toLocaleString(LOC())} von ${(j.n || 0).toLocaleString(LOC())} Antworten gespeichert. Beim nächsten Start geht es dort weiter.`);
     AR.haelt = false;
   }
   if (job.laeuft) AR.timer = setTimeout(async () => { await ladeDatensaetze(); AR.mehr.alt = true; if (S.tab === "s-vergleich") zeichneArena(); }, job.stoppt || AR.haelt ? 1000 : 3000);
@@ -1028,7 +1032,7 @@ function zeichneArena() {
   } else {
     const n = AR.auswahl.size, fr = !mitBew, modiN = fr ? AR.fmodi.size : AR.modi.size;
     const anz = gewDs.reduce((a, d) => a + n * (istFragen(d) ? AR.fmodi.size : AR.modi.size) * d.antworten, 0);
-    L.push(el("div", { class: "ma-summe" }, n && modiN ? [el("b", {}, anz.toLocaleString("de-DE")), mehrere ? ` Antworten · ${n} Modell${n === 1 ? "" : "e"} × ${gewDs.length} Datensätze` : fr ? ` Antworten · ${n} × ${modiN > 1 ? modiN + " × " : ""}${ds.antworten} Fragen` : ` Bewertungen · ${n} × ${modiN} × ${ds.antworten}`]
+    L.push(el("div", { class: "ma-summe" }, n && modiN ? [el("b", {}, anz.toLocaleString(LOC())), mehrere ? ` Antworten · ${n} Modell${n === 1 ? "" : "e"} × ${gewDs.length} Datensätze` : fr ? ` Antworten · ${n} × ${modiN > 1 ? modiN + " × " : ""}${ds.antworten} Fragen` : ` Bewertungen · ${n} × ${modiN} × ${ds.antworten}`]
         : "Wähle mindestens ein Modell" + (fr ? "." : " und einen Modus.")),
       el("button", { class: "knopf primaer", style: "width:100%;justify-content:center;margin-top:8px;padding:11px", disabled: !n || !modiN || !S.status.ok,
         html: ic("pokal") + (AR.neu ? (n > 1 ? `${n} Modelle komplett neu rechnen` : "Komplett neu rechnen") : n > 1 ? `${n} Modelle antreten lassen` : n ? "Modell antreten lassen" : "Modelle antreten lassen"),
@@ -1066,7 +1070,7 @@ function zeichneLauf(job) {
     el("div", { class: "al-fuss" },
       schritt(job.nr, job.modelle.length, "Modell"),
       mehrDs ? schritt(job.ds_nr, job.datensaetze.length, "Datensatz") : "",
-      el("div", { class: "al-schritt" }, el("small", {}, "Antworten"), el("b", {}, `${(job.i || 0).toLocaleString("de-DE")} von ${(job.n || 0).toLocaleString("de-DE")}`)),
+      el("div", { class: "al-schritt" }, el("small", {}, "Antworten"), el("b", {}, `${(job.i || 0).toLocaleString(LOC())} von ${(job.n || 0).toLocaleString(LOC())}`)),
       el("button", { class: "knopf klein al-stopp", disabled: haelt, title: "Bisherige Ergebnisse bleiben erhalten", onclick: async () => {
         AR.haelt = true; zeichneLauf(job);   // sofort zeigen, dass der Klick angekommen ist
         try { await api("api/arena/stopp", {}); } catch (e) { AR.haelt = false; toast("Anhalten fehlgeschlagen: " + e.message); }
@@ -1152,7 +1156,7 @@ function tokenVon(modi, nur) {
 // Antworten am Token-Limit abgebrochen – meist Modelle, die vor der Antwort lange nachdenken
 const abgMarke = (n) => n ? el("span", { class: "marke abg", title: `${n} Antworten wurden am Token-Limit abgeschnitten und zählen als falsch. ` +
   "Das Modell denkt vermutlich vor jeder Antwort nach. Ältere Läufe hatten ein knapperes Limit – mit „Komplett neu rechnen“ gilt das neue." }, `${n}× abgeschnitten`) : null;
-const tokText = (n) => n == null ? "–" : n >= 1e6 ? zahl(n / 1e6) + " Mio." : Math.round(n).toLocaleString("de-DE");
+const tokText = (n) => n == null ? "–" : n >= 1e6 ? zahl(n / 1e6) + " Mio." : Math.round(n).toLocaleString(LOC());
 const tokZelle = (z) => el("td", { title: z.tok == null ? "Noch nicht gezählt – Token werden erst bei neuen Läufen gespeichert" : `Ø ${tokText(z.tokJe)} Token pro Antwort` }, tokText(z.tok));
 const tokSZelle = (z) => el("td", { title: "Erzeugte Token pro Sekunde (ohne Lade- und Lesezeit des Prompts)" }, z.tokS == null ? "–" : zahl(z.tokS, 0));
 const tokGesamt = (zeilen) => { const t = zeilen.reduce((a, z) => a + (z.tok || 0), 0); return t ? el("span", { class: "klein tok-gesamt", title: "Von allen Modellen in dieser Rangliste erzeugte Token" }, `insgesamt ${tokText(t)} Token erzeugt`) : ""; };
@@ -1734,7 +1738,7 @@ function oeffneKnoten(k) {
 $("#fenster").addEventListener("close", () => { AB.offen = null; });
 $("#fenster").addEventListener("click", (ev) => { if (ev.target === ev.currentTarget) ev.currentTarget.close(); });   // Klick daneben schließt
 const kuerze = (t, n = 90) => { t = String(t ?? "").replace(/\s+/g, " ").trim(); return t.length > n ? t.slice(0, n) + " …" : t; };
-const uhr = (iso) => { try { return new Date(iso).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }); } catch { return null; } };
+const uhr = (iso) => { try { return new Date(iso).toLocaleTimeString(LOC(), { hour: "2-digit", minute: "2-digit" }); } catch { return null; } };
 function schritt(id, status, sub, sek, detail) {
   const k = AB.schritte[id]; if (!k) return;
   k.status = status; k.el.className = "knoten " + status;
@@ -2105,7 +2109,7 @@ function zuordnung(v, ersetzen = null) {
   const stufen = [...new Set([50, 300, v.anzahl].filter((n) => n <= v.anzahl))];
   const anzahlWahl = el("div", { class: "zo-anzahl" });
   const zeichneAnzahl = () => anzahlWahl.replaceChildren(...stufen.map((n) => el("button", { class: n === anzahl ? "an" : "", onclick: () => { anzahl = n; zeichneAnzahl(); } },
-    n === v.anzahl && n > 300 ? `alle ${n.toLocaleString("de-DE")}` : String(n))));
+    n === v.anzahl && n > 300 ? `alle ${n.toLocaleString(LOC())}` : String(n))));
   if (!stufen.includes(anzahl)) stufen.push(anzahl);
   zeichneAnzahl();
   // lesbare Zusammenfassung + Beispiele aus der aktuellen Zuordnung
@@ -2123,7 +2127,7 @@ function zuordnung(v, ersetzen = null) {
     const zahlArt = !mc && bsp.length && bsp.every((z) => /-?\d[\d.,]*\s*$/.test(String(z[f.antwort.value] ?? "")));
     const art = mc ? `Multiple-Choice-Fragen (${optionenVon(bsp[0]).map(([k]) => k).join("–").replace(/^(\w)–.*–(\w)$/, "$1–$2")})` : zahlArt ? "Fragen mit Zahl als Antwort" : "Fragen mit Textantwort";
     zusammen.replaceChildren(
-      el("div", { class: "zo-titel" }, el("span", { class: "zo-ok", html: ic("check") }), el("div", {}, el("b", {}, `${v.anzahl.toLocaleString("de-DE")} ${art}`),
+      el("div", { class: "zo-titel" }, el("span", { class: "zo-ok", html: ic("check") }), el("div", {}, el("b", {}, `${v.anzahl.toLocaleString(LOC())} ${art}`),
         el("small", {}, `Frage aus „${f.frage.value}“ · Antwort aus „${f.antwort.value}“${f.thema.value ? ` · Thema aus „${f.thema.value}“` : ""}`))),
       ...bsp.map((z) => { const opts = optionenVon(z), soll = String(z[f.antwort.value] ?? "").trim();
         const richtig = (k, t, n) => soll === k || soll.toLowerCase() === String(t).trim().toLowerCase() || soll === String(n);
@@ -2160,7 +2164,7 @@ function zuordnung(v, ersetzen = null) {
       el("div", { class: "im-zeile" }, feld("Frage *", f.frage), feld("Soll-Antwort *", f.antwort), feld("Antwortmöglichkeiten", f.optionen)),
       optListe ? el("div", { class: "klein" }, `Antwortmöglichkeiten sonst aus den Spalten ${optListe.join(", ")}.`) : "",
       el("div", { class: "im-zeile" }, feld("Thema", f.thema), feld("Kontext", f.kontext), feld("ID", f.id)), vorschau));
-  fensterAuf(sicher ? "Fertig zum Übernehmen" : "Spalten zuordnen", v.quelle + (v.gesamt > v.anzahl ? ` · erste ${v.anzahl.toLocaleString("de-DE")} von ${v.gesamt.toLocaleString("de-DE")} Zeilen` : ""), "liste",
+  fensterAuf(sicher ? "Fertig zum Übernehmen" : "Spalten zuordnen", v.quelle + (v.gesamt > v.anzahl ? ` · erste ${v.anzahl.toLocaleString(LOC())} von ${v.gesamt.toLocaleString(LOC())} Zeilen` : ""), "liste",
     sicher ? zusammen : "", manuell,
     el("div", { class: "zo-fuss" }, feld("Name", name), el("label", { class: "im-feld", style: "flex:0 0 auto;min-width:0" }, el("span", {}, "Fragen im Test"), anzahlWahl), los), status);
 }
