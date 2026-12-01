@@ -403,18 +403,21 @@ function panelToggle(k, text, tip, job) {
 
 /* what is happening: speed, accuracy of the current model, history of the last answers, last answer */
 function livePart(job) {
-  const lv = job.live; if (!lv || lv.model !== job.model) return "";
-  if (!lv.answers) return el("div", { class: "progress-live" }, el("div", { class: "progress-loading loading-hint" }, `${modelName(lv.model)} wird in den Grafikspeicher geladen – die erste Antwort dauert etwas länger …`));
+  // always the same structure (values, history, last line) – while the model loads, placeholders keep the height
+  const fresh = job.live && job.live.model === job.model ? job.live : null;
+  const lv = fresh && fresh.answers ? fresh : { model: job.model, answers: 0, history: [], tokens: 0, seconds: 0, correct: 0 };
+  const loading = !lv.answers;
   const l = lv.last || {}, withVerdict = lv.history.filter((v) => v != null).length;
   const value = (caption, main, secondary, tip) => el("div", { class: "progress-value", title: tip || "" }, el("small", {}, caption), el("b", {}, main), secondary ? el("span", {}, secondary) : "");
   return el("div", { class: "progress-live" },
     el("div", { class: "progress-values" },
       value("Tempo", l.tok_s ? formatNumber(l.tok_s, 0) + " Tok/s" : "–", lv.gen_seconds ? "Ø " + formatNumber(lv.tokens / lv.gen_seconds, 0) : "", "Erzeugte Token pro Sekunde bei der letzten Antwort, daneben der Schnitt dieses Modells"),
       value("Richtig", withVerdict ? formatPercent(lv.correct / withVerdict) : "–", withVerdict ? `${lv.correct} von ${withVerdict}` : "", `Trefferquote von ${modelName(lv.model)} in diesem Lauf bisher`),
-      value("Zeit pro Antwort", formatNumber(lv.seconds / lv.answers) + " s", l.seconds != null ? "zuletzt " + formatNumber(l.seconds) + " s" : ""),
+      value("Zeit pro Antwort", loading ? "–" : formatNumber(lv.seconds / lv.answers) + " s", l.seconds != null ? "zuletzt " + formatNumber(l.seconds) + " s" : ""),
       value("Token", formatTokens(job.run_tokens || 0), lv.answers ? "Ø " + formatTokens(lv.tokens / lv.answers) + "/Antw." : "", "In diesem Lauf insgesamt erzeugte Token, daneben der Schnitt pro Antwort des aktuellen Modells")),
     el("div", { class: "progress-history", title: "Die letzten Antworten von links nach rechts: grün = richtig, rot = falsch" },
       lv.history.map((v) => el("i", { class: v == null ? "" : v ? "yes" : "no" })), el("small", {}, `letzte ${lv.history.length}`)),
+    loading ? el("div", { class: "progress-last progress-loading loading-hint" }, `${modelName(lv.model)} wird in den Grafikspeicher geladen – die erste Antwort dauert etwas länger …`) :
     el("div", { class: "progress-last" },
       el("span", { class: "mark " + (l.ok ? "yes" : l.ok === false ? "no" : "") }, l.ok ? "✓" : l.ok === false ? "✗" : "•"),
       el("span", { class: "txt", title: l.title }, l.title, l.extra ? el("span", { style: "color:var(--ink-3)" }, " · " + l.extra) : ""),
