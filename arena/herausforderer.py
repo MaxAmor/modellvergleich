@@ -16,7 +16,7 @@ import urllib.request
 from datetime import datetime
 from pathlib import Path
 
-from arena import einstellungen, fragen as fr, kern, ladepruefung
+from arena import einstellungen, fragen as fr, innen, kern, ladepruefung
 from arena.ladepruefung import ladefehler_grund
 from arena.werkzeuge import pruefe
 
@@ -329,7 +329,11 @@ class Ladefehler(Exception):
 
 
 def _ist_ladefehler_eintrag(r: dict) -> bool:
-    return bool(r) and not r.get("gueltig") and ladepruefung.art(r.get("antwort") or r.get("roh")) is not None
+    """Kein echtes Ergebnis: Ladefehler oder Zeitüberschreitung – wird beim nächsten Lauf neu gerechnet und nicht gewertet."""
+    if not r or r.get("gueltig"):
+        return False
+    text = str(r.get("antwort") or r.get("roh") or "")
+    return ladepruefung.art(text) is not None or (text.startswith("FEHLER") and "timed out" in text)
 
 
 def _alte_ladefehler_weg(d: dict, ids: set):
@@ -388,11 +392,20 @@ def _pruefe_laden(fehler, folge: list) -> None:
 
 def _live_start(tag: str):
     """Live-Werte für die Fortschrittsanzeige: was das aktuelle Modell gerade tut und wie es läuft."""
+    threading.Thread(target=lambda: _versuche(innen.aufbau, tag), daemon=True).start()   # Aufbau für „Blick ins Modell“ vorladen
     JOB["live"] = {"modell": tag, "phase": "laedt", "n": 0, "richtig": 0, "tok": 0, "gen": 0.0, "sek": 0.0, "verlauf": [], "letzte": None}
+
+
+def _versuche(f, *a):
+    try:
+        f(*a)
+    except Exception:
+        pass
 
 
 def _live(r: dict, ok: bool | None, titel: str, extra: str = ""):
     """Nach jeder Antwort: letzte Antwort, Tempo, Trefferquote des Modells, Verlauf (letzte 40), Token des Laufs."""
+    innen.wertung(ok, extra)
     lv = JOB.get("live") or {}
     tok, gen, sek = r.get("tokens_aus") or 0, r.get("gen_s") or 0, r.get("sekunden") or 0
     lv["phase"] = "antwortet"
@@ -451,6 +464,7 @@ def _lauf(ds: str, tag: str, modi: tuple, eintraege: list[dict]):
                 if e["id"] in lauf:
                     continue
                 t = time.time()
+                innen.LIVE["titel"] = e.get("aufgabe_text") or e.get("aufgabe") or e["id"]
                 try:
                     if modus == "muster":
                         r = kern.bewerte_muster(tag, e)
@@ -533,6 +547,7 @@ def _lauf_fragen(ds: str, tag: str, liste: list[dict], ordner: Path, modi: tuple
                     continue
                 bild = str(ordner / f["bild"]) if f.get("bild") and vision and kern._im_ordner(ordner, f["bild"]) else None
                 try:
+                    innen.LIVE["titel"] = f.get("frage") or f["id"]
                     r = fr.beantworte(tag, f, bild, think=(modus == "denken"), werkzeuge=(modus == "rechner"))
                 except Exception as fehler:
                     _pruefe_laden(fehler, folge)
@@ -588,6 +603,7 @@ def _plan(ds: str, modelle: list[str], modi: list[str] | None):
 
 def _lauf_alle(plaene: list, modelle: list[str]):
     """Alle gewählten Datensätze nacheinander, darin alle Modelle nacheinander."""
+    innen.LIVE["aktiv"] = True   # Antworten gestreamt mit Token-Wahrscheinlichkeiten (Blick ins Modell)
     try:
         for k, (ds, modi_t) in enumerate(plaene):
             if _stopp.is_set():
@@ -615,6 +631,7 @@ def _lauf_alle(plaene: list, modelle: list[str]):
         JOB["laeuft"] = False
         _stopp.clear()
         kern.setze_grenzen(None)   # Grenzen gelten nur für diesen Lauf (Chat/Pipeline wieder mit Standardwerten)
+        innen.LIVE["aktiv"] = False
 
 
 def verwerfe(ds: str, tag: str, modi: tuple):

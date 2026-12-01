@@ -391,6 +391,30 @@ main{padding-bottom:20px}
 .md-hinweise .md-warn.ladefehler{background:var(--crit-bg);color:#a3262a}
 .neu-rechnen{display:flex;align-items:flex-start;gap:8px;margin-top:10px;font-size:13.5px;color:var(--ink-2);cursor:pointer;line-height:1.35}
 .neu-rechnen input{margin-top:2px;accent-color:#c62a2f}.neu-rechnen.an{color:#a3262a}
+/* Blick ins Modell */
+#ar-innen{margin-bottom:16px}
+.in-karte{border-radius:var(--r);padding:16px 18px 12px;color:#e8edf8;background:radial-gradient(900px 300px at 20% 0%,rgba(77,163,255,.16),transparent 60%),radial-gradient(700px 260px at 90% 100%,rgba(47,207,138,.12),transparent 60%),#0c1222;box-shadow:0 10px 34px rgba(30,40,80,.25)}
+.in-kopf{display:flex;flex-direction:column;gap:8px;margin-bottom:8px}
+.in-titel{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.in-titel b{font-size:16px}.in-titel > span{color:rgba(232,237,248,.7);font-size:14px}
+.in-phase{font-size:12px;font-weight:700;padding:2px 10px;border-radius:999px;background:rgba(255,255,255,.1);color:#fff!important}
+.in-phase.ph-denkt{background:rgba(180,140,255,.28)}.in-phase.ph-antwortet{background:rgba(95,224,160,.22)}.in-phase.ph-laedt{background:rgba(255,190,90,.25)}
+.in-phase.ok{background:rgba(47,207,138,.45)}.in-phase.falsch{background:rgba(229,72,77,.5)}
+.in-tempo{margin-left:auto;font-variant-numeric:tabular-nums;font-size:13px!important}
+.in-chips{display:flex;flex-wrap:wrap;gap:5px}.in-chip{font-size:11.5px;padding:2px 9px;border-radius:999px;background:rgba(255,255,255,.08);color:rgba(232,237,248,.85);cursor:help}
+.in-buehne{display:grid;grid-template-columns:minmax(0,1fr) 210px;gap:12px;align-items:stretch}
+.in-netz{width:100%;height:280px;display:block}
+.in-kand{display:flex;flex-direction:column;gap:4px;font-size:12px}.in-kand > small{color:rgba(232,237,248,.6)}.in-kand .in-wort{margin-top:auto}
+.in-k{display:grid;grid-template-columns:70px 1fr 52px;align-items:center;gap:6px;padding:2px 0}.in-k code{font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:rgba(232,237,248,.8)}
+.in-k i{height:8px;border-radius:4px;display:block}.in-k span{text-align:right;font-variant-numeric:tabular-nums;color:rgba(232,237,248,.7)}
+.in-k.gew code,.in-k.gew span{color:#fff;font-weight:700}
+.in-unten{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:14px;margin-top:10px}
+.in-block{display:flex;flex-direction:column;gap:6px;min-width:0}.in-block > small{color:rgba(232,237,248,.55);font-size:11.5px}
+.in-strip{height:96px;overflow-y:auto;overflow-x:hidden;font-family:var(--mono);font-size:12px;line-height:1.75;background:rgba(255,255,255,.04);border-radius:12px;padding:6px 8px}
+.in-tok{display:inline-block;border-bottom:2px solid var(--p,#888);padding:0 1px;margin:0 1px 2px 0;white-space:pre;cursor:help}.in-tok.denk{color:#c9b3ff;opacity:.85}
+.in-spark{width:100%;height:56px;background:rgba(255,255,255,.04);border-radius:10px}
+.in-stat{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:rgba(232,237,248,.7)}.in-stat b{color:#fff}.in-stat code{color:#fff}
+.in-echt{margin:10px 0 0;font-size:11px;color:rgba(232,237,248,.45);line-height:1.4}
+@media (max-width:900px){.in-buehne,.in-unten{grid-template-columns:1fr}.in-netz{height:220px}}
 .lauf-einst{margin-top:10px;border-top:1px solid var(--linie);padding-top:8px;font-size:13.5px}
 .lauf-einst summary{cursor:pointer;color:var(--ink-2);font-weight:600;display:flex;align-items:center;gap:8px;list-style:none}
 .lauf-einst summary::before{content:"›";display:inline-block;transition:transform .15s;font-weight:700}.lauf-einst[open] summary::before{transform:rotate(90deg)}
@@ -702,7 +726,7 @@ tr.lade-weg td{opacity:.75}
 </div></header>
 <main class="wrap">
   <section class="seite" id="s-vergleich" data-titel="Benchmark">
-    <div class="zwei"><div class="panel glas" id="ar-links"></div><div class="ar-rechts"><div id="ar-lauf" hidden></div><div class="panel glas" id="ar-rang" style="overflow-x:auto"></div></div></div>
+    <div class="zwei"><div class="panel glas" id="ar-links"></div><div class="ar-rechts"><div id="ar-lauf" hidden></div><div id="ar-innen" hidden></div><div class="panel glas" id="ar-rang" style="overflow-x:auto"></div></div></div>
   </section>
   <section class="seite" id="s-chat" data-titel="Chat">
     <div class="drei">
@@ -1088,6 +1112,7 @@ function restText(s) { return s >= 5400 ? `noch ca. ${zahl(s / 3600)} h` : s >= 
 function zeichneLauf(job) {
   const box = $("#ar-lauf");
   box.hidden = !job.laeuft;
+  window.Innen?.zeige(job);
   if (!job.laeuft) { box.replaceChildren(); return; }
   const p = job.n ? job.i / job.n : 0, mehrDs = (job.datensaetze || []).length > 1, haelt = !!(job.stoppt || AR.haelt);
   const schritt = (nr, von, text) => el("div", { class: "al-schritt" }, el("small", {}, text), el("b", {}, `${nr} von ${von}`));
@@ -2542,5 +2567,6 @@ $("#zahnrad").onclick = (ev) => { ev.preventDefault(); einstellungenAuf(); };
   setInterval(async () => { const stand = () => (S.status.modelle || []).join() + JSON.stringify(S.status.ladefehler || {}), vorher = stand(); await ladeStatus(); if (stand() !== vorher) zeichne(); }, 20000);
 })();
 </script>
+<script src="innen.js"></script>
 </body>
 </html>

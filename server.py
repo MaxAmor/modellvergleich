@@ -17,10 +17,11 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from urllib.parse import parse_qs, urlparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from arena import einstellungen, gpu_status as gpu_mod, kern, ladepruefung
+from arena import einstellungen, gpu_status as gpu_mod, innen, kern, ladepruefung
 from arena.werkzeuge import pruefe
 
 HIER = Path(__file__).resolve().parent
@@ -494,7 +495,7 @@ class Handler(BaseHTTPRequestHandler):
 
     server_version = "Modellvergleich/1.0"
 
-    RUHIG = ("/api/downloads", "/api/status", "/api/gpu", "/api/einstellungen", "/api/arena", "/api/standard-system")
+    RUHIG = ("/api/downloads", "/api/status", "/api/gpu", "/api/einstellungen", "/api/arena", "/api/standard-system", "/api/innen/live")
 
     def log_message(self, fmt, *args):
         # Routine-Abfragen der Oberfläche (alle paar Sekunden) nicht protokollieren, Fehler schon
@@ -551,7 +552,6 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"modelle": [{**modell_info(m), "geladen": geladen.get(m), **hinweise.get(m, {}), "ladefehler": fehler.get(m)} for m in installiert],
                                     "ollama": ladepruefung.info()})
         if pfad == "/api/logo":             # Logo des Herstellers von Hugging Face: /api/logo?org=Qwen
-            from urllib.parse import parse_qs, urlparse
             org = (parse_qs(urlparse(self.path).query).get("org") or [""])[0]
             logo = hf_logo(org) if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,95}", org) and ".." not in org else None
             if not logo:
@@ -574,7 +574,6 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"vorlagen": im.VORLAGEN_HF})
         if pfad == "/api/datensatz":
             from arena import herausforderer as hf
-            from urllib.parse import parse_qs, urlparse
             ds = (parse_qs(urlparse(self.path).query).get("id") or ["demo"])[0]
             try:
                 return self._json(200, {"id": ds, "aufgaben": hf.aufgaben_liste(ds)})
@@ -582,7 +581,6 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(404, {"fehler": str(fehler)})
         if pfad == "/bild":                 # Abbildung einer Aufgabe: /bild?ds=<id>&pfad=<fach>/bilder/<datei>
             from arena import herausforderer as hf
-            from urllib.parse import parse_qs, urlparse
             q = parse_qs(urlparse(self.path).query)
             try:
                 basis = hf.ordner_von((q.get("ds") or ["demo"])[0]).resolve()
@@ -628,6 +626,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
         if pfad in ("/einrichtung", "/einrichtung/"):
             return self._datei(EINRICHTUNG, "text/html; charset=utf-8")
+        if pfad == "/innen.js":   # Blick ins Modell (Experiment)
+            return self._datei(HIER / "arena" / "innen.js", "text/javascript; charset=utf-8")
         if pfad == "/sprache.js":   # Übersetzung der Oberfläche (Deutsch/Englisch)
             return self._datei(HIER / "arena" / "sprache.js", "text/javascript; charset=utf-8")
         if pfad == "/api/einstellungen":
@@ -642,9 +642,20 @@ class Handler(BaseHTTPRequestHandler):
         if pfad == "/api/gpu":
             g = gpu_status()
             return self._json(200 if g else 404, g or {"fehler": "keine Auslastung verfügbar (GPU-Modus oder GPU-Server, siehe Einrichtung)"})
+        if pfad == "/api/innen/live":       # Blick ins Modell: Token mit Wahrscheinlichkeiten seit Nummer „seit“
+            try:
+                seit = int((parse_qs(urlparse(self.path).query).get("seit") or ["0"])[0])
+            except ValueError:
+                seit = 0
+            return self._json(200, innen.live(seit))
+        if pfad == "/api/innen/aufbau":     # echter Aufbau eines Modells aus der GGUF-Datei
+            m = (parse_qs(urlparse(self.path).query).get("modell") or [""])[0]
+            try:
+                return self._json(200, innen.aufbau(m))
+            except Exception as fehler:
+                return self._json(502, {"fehler": f"Aufbau nicht lesbar: {fehler}"})
         if pfad == "/api/arena":
             from arena import herausforderer as hf
-            from urllib.parse import parse_qs, urlparse
             ds = (parse_qs(urlparse(self.path).query).get("datensatz") or ["demo"])[0]
             try:
                 erg = hf.ergebnisse(ds)
@@ -656,7 +667,6 @@ class Handler(BaseHTTPRequestHandler):
         if pfad == "/api/status":
             return self._json(200, ollama_status())
         if pfad in ("/api/hf/suche", "/api/hf/dateien", "/api/hf/vorschlaege"):
-            from urllib.parse import parse_qs, urlparse
             q = parse_qs(urlparse(self.path).query)
             try:
                 if pfad == "/api/hf/vorschlaege":

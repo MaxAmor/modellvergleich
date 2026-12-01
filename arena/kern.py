@@ -250,6 +250,37 @@ def _post(pfad: str, body: dict, timeout: float = 600) -> dict:
         return json.load(r)
 
 
+def _post_stream(pfad: str, body: dict, timeout: float, think: bool) -> dict:
+    """Wie _post, aber gestreamt mit Token-Wahrscheinlichkeiten: jedes Token geht sofort an „Blick ins Modell“.
+    Liefert am Ende dieselbe Form wie die Antwort ohne Streaming."""
+    from arena import innen
+    body = {**body, "stream": True, "logprobs": True, "top_logprobs": innen.TOP}
+    req = urllib.request.Request(ollama_url() + pfad, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+    inhalt, gedanken, ende = [], [], {}
+    innen.antwort_start(body["model"], innen.LIVE.get("titel"), think)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:   # Zeitlimit gilt je gelesener Zeile – lange Denkphasen sind kein Problem
+            for zeile in r:
+                if not zeile.strip():
+                    continue
+                d = json.loads(zeile)
+                if d.get("error"):
+                    raise RuntimeError(json.dumps({"error": d["error"]}))
+                m = d.get("message") or {}
+                if m.get("content"):
+                    inhalt.append(m["content"])
+                if m.get("thinking"):
+                    gedanken.append(m["thinking"])
+                for lp in d.get("logprobs") or []:
+                    innen.token(lp.get("token", ""), lp.get("logprob"), lp.get("top_logprobs"), bool(m.get("thinking")) and not m.get("content"))
+                if d.get("done"):
+                    ende = d
+                    break
+    finally:
+        innen.antwort_ende(ende)
+    return {**ende, "message": {"role": "assistant", "content": "".join(inhalt), "thinking": "".join(gedanken)}}
+
+
 def _get(pfad: str, timeout: float = 10) -> dict:
     with urllib.request.urlopen(ollama_url() + pfad, timeout=timeout) as r:
         return json.load(r)
@@ -291,20 +322,22 @@ def chat(modell: str, nachrichten: list[dict], schema: dict | None = None, think
             "keep_alive": "30m"}
     if schema:
         body["format"] = schema
+    from arena import innen
+    senden = (lambda: _post_stream("/api/chat", body, zeitlimit, bool(body.get("think")))) if innen.LIVE["aktiv"] else (lambda: _post("/api/chat", body, timeout=zeitlimit))
     t = time.time()
     try:
         try:
-            r = _post("/api/chat", body, timeout=zeitlimit)
+            r = senden()
         except (TimeoutError, OSError) as fehler:
             if isinstance(fehler, urllib.error.HTTPError) or "timed out" not in str(fehler):
                 raise
             t = time.time()   # Zeitüberschreitung (z. B. Ollama noch mit einer abgebrochenen Anfrage beschäftigt) → einmal neu
-            r = _post("/api/chat", body, timeout=zeitlimit)
+            r = senden()
     except urllib.error.HTTPError as fehler:
         text = fehler.read().decode(errors="replace")
         if "think" in text.lower():  # Modell kennt keinen Thinking-Schalter → ohne versuchen
             body.pop("think")
-            r = _post("/api/chat", body, timeout=zeitlimit)
+            r = senden()
         else:
             raise RuntimeError(text) from fehler
     sek = time.time() - t
