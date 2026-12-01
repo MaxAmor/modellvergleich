@@ -18,7 +18,8 @@
   font-family:Inter,"SF Pro Display","Segoe UI",system-ui,-apple-system,Roboto,"Helvetica Neue",Arial,sans-serif;
 }
 *{box-sizing:border-box}
-html{background:#e8ecf3}
+html{background:#e8ecf3;scrollbar-gutter:stable}   /* Platz für die Bildlaufleiste fest – sonst springt die Breite, wenn sich die Seitenhöhe ändert */
+body{overflow-x:clip}   /* die Seite selbst scrollt nie seitlich; Tabellen und Token-Leiste haben eigenen Bildlauf */
 body{margin:0;color:var(--ink);font-size:16px;line-height:1.45;min-height:100vh;
   background:radial-gradient(1100px 760px at 6% -8%,#c8dbff 0,transparent 62%),radial-gradient(900px 700px at 102% 4%,#ecd8ff 0,transparent 58%),
   radial-gradient(1000px 800px at 55% 118%,#cdf1e2 0,transparent 60%),radial-gradient(700px 600px at -6% 90%,#ffe3cf 0,transparent 60%),#e8ecf3;background-attachment:fixed}
