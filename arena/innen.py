@@ -107,7 +107,7 @@ def aufbau(tag: str) -> dict:
     tokens = mi.get("tokenizer.ggml.tokens")
     wortschatz = len(tokens) if isinstance(tokens, list) else g("vocab_size")
     emb = next((x for x in rest if x["name"].startswith("token_embd")), None)
-    out = next((x for x in rest if x["name"] == "output"), None)
+    out = next((x for x in rest if x["name"] in ("output", "output.weight")), None)
     ergebnis = {
         "modell": tag, "architektur": arch, "parameter": mi.get("general.parameter_count") or gesamt,
         "groesse": mi.get("general.size_label"), "quantisierung": FILE_TYPE.get(mi.get("general.file_type"), str(mi.get("general.file_type"))),
