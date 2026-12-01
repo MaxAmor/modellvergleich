@@ -391,6 +391,11 @@ main{padding-bottom:20px}
 .md-hinweise .md-warn.ladefehler{background:var(--crit-bg);color:#a3262a}
 .neu-rechnen{display:flex;align-items:flex-start;gap:8px;margin-top:10px;font-size:13.5px;color:var(--ink-2);cursor:pointer;line-height:1.35}
 .neu-rechnen input{margin-top:2px;accent-color:#c62a2f}.neu-rechnen.an{color:#a3262a}
+.al-ansicht{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.al-schalter{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--linie);background:#fff;border-radius:999px;padding:4px 11px 4px 8px;font-size:12.5px;font-weight:600;color:var(--ink-3);cursor:pointer}
+.al-schalter-punkt{width:22px;height:12px;border-radius:999px;background:rgba(20,30,60,.15);position:relative;transition:background .15s}
+.al-schalter-punkt::after{content:"";position:absolute;top:2px;left:2px;width:8px;height:8px;border-radius:50%;background:#fff;transition:left .15s}
+.al-schalter.an{color:var(--ink)}.al-schalter.an .al-schalter-punkt{background:var(--c1)}.al-schalter.an .al-schalter-punkt::after{left:12px}
 /* Blick ins Modell */
 #ar-innen{margin-bottom:16px}
 .in-karte{border-radius:var(--r);padding:16px 18px 12px;color:#e8edf8;background:radial-gradient(900px 300px at 20% 0%,rgba(77,163,255,.16),transparent 60%),radial-gradient(700px 260px at 90% 100%,rgba(47,207,138,.12),transparent 60%),#0c1222;box-shadow:0 10px 34px rgba(30,40,80,.25)}
@@ -1112,7 +1117,7 @@ function restText(s) { return s >= 5400 ? `noch ca. ${zahl(s / 3600)} h` : s >= 
 function zeichneLauf(job) {
   const box = $("#ar-lauf");
   box.hidden = !job.laeuft;
-  window.Innen?.zeige(job);
+  window.Innen?.zeige(AR.ansicht.innen ? job : {});   // ausgeblendet: keine Abfragen, nichts gezeichnet
   if (!job.laeuft) { box.replaceChildren(); return; }
   const p = job.n ? job.i / job.n : 0, mehrDs = (job.datensaetze || []).length > 1, haelt = !!(job.stoppt || AR.haelt);
   const schritt = (nr, von, text) => el("div", { class: "al-schritt" }, el("small", {}, text), el("b", {}, `${nr} von ${von}`));
@@ -1130,7 +1135,18 @@ function zeichneLauf(job) {
       el("button", { class: "knopf klein al-stopp", disabled: haelt, title: "Bisherige Ergebnisse bleiben erhalten", onclick: async () => {
         AR.haelt = true; zeichneLauf(job);   // sofort zeigen, dass der Klick angekommen ist
         try { await api("api/arena/stopp", {}); } catch (e) { AR.haelt = false; toast("Anhalten fehlgeschlagen: " + e.message); }
-        await ladeDatensaetze(); zeichneArena(); } }, haelt ? "Hält an …" : "Anhalten")), liveTeil(job)));
+        await ladeDatensaetze(); zeichneArena(); } }, haelt ? "Hält an …" : "Anhalten")),
+    el("div", { class: "al-ansicht", role: "group", "aria-label": "Anzeige während des Laufs" },
+      ansichtSchalter("live", "Live-Werte", "Tempo, Trefferquote, Zeit und Token des aktuellen Modells", job),
+      ansichtSchalter("innen", "Blick ins Modell", "Aufbau des Modells und jedes Token mit seiner Wahrscheinlichkeit", job)),
+    AR.ansicht.live ? liveTeil(job) : ""));
+}
+/* Was während eines Laufs angezeigt wird – pro Browser gemerkt */
+AR.ansicht = (() => { try { return { live: true, innen: true, ...JSON.parse(localStorage.getItem("mv-ansicht") || "{}") }; } catch { return { live: true, innen: true }; } })();
+function ansichtSchalter(k, text, tip, job) {
+  return el("button", { class: "al-schalter" + (AR.ansicht[k] ? " an" : ""), "aria-pressed": String(!!AR.ansicht[k]), title: tip,
+    onclick: () => { AR.ansicht[k] = !AR.ansicht[k]; try { localStorage.setItem("mv-ansicht", JSON.stringify(AR.ansicht)); } catch {} $("#ar-lauf")._html = null; zeichneLauf(job); } },
+    el("span", { class: "al-schalter-punkt" }), text);
 }
 
 /* Was gerade passiert: Tempo, Trefferquote des aktuellen Modells, Verlauf der letzten Antworten, letzte Antwort */

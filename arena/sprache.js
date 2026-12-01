@@ -332,6 +332,8 @@
     "Mixture of Experts: je Token werden so viele Experten-Netze gerechnet. Welche, gibt Ollama nicht heraus.": "Mixture of experts: this many expert networks are computed per token. Ollama doesn’t say which.",
     "Neuronen im Feed-Forward-Teil jeder Schicht": "Neurons in the feed-forward part of each layer", "So viele Token kann das Modell an jeder Stelle wählen": "The model can choose from this many tokens at every position",
     "Schichten des Modells mit den Token, die gerade hindurchlaufen": "The model’s layers with the tokens currently passing through",
+    "Anzeige während des Laufs": "Display during the run", "Live-Werte": "Live values", "Tempo, Trefferquote, Zeit und Token des aktuellen Modells": "Speed, accuracy, time and tokens of the current model",
+    "Aufbau des Modells und jedes Token mit seiner Wahrscheinlichkeit": "The model’s architecture and every token with its probability",
     "Keine Antwort (leer)": "No answer (empty)",
     " – älteres Modell, neuere sind meist besser": " – older model, newer ones are usually better", "Modell hat keinen Reasoning-Modus": "Model has no reasoning mode", "Modell kann keine Bilder lesen": "Model can’t read images",
   };
