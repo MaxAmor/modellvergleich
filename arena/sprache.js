@@ -357,6 +357,8 @@
     "Der echte Aufbau des Modells – jedes Token läuft durch alle Schichten": "The model’s real architecture – every token passes through all layers",
     "Netz der echten Kandidaten: je Token die 8 Möglichkeiten, die das Modell erwogen hat, mit ihrer Wahrscheinlichkeit": "Network of the real candidates: for each token the 8 options the model considered, with their probability",
     "Spalte = ein Token · Knoten = Kandidaten mit echter Wahrscheinlichkeit · Linien: gewähltes Token → Kandidaten der nächsten Stelle": "Column = one token · nodes = candidates with their real probability · lines: chosen token → candidates at the next position",
+    "denkt immer": "always thinks",
+    "Ollama kann das bei diesem Modell nicht abschalten – im Vergleich mit Modellen, die sofort antworten, hat es also mehr Rechenzeit.": "Ollama can’t turn this off for this model – compared with models that answer right away it gets more compute.",
     "Keine Antwort (leer)": "No answer (empty)",
     " – älteres Modell, neuere sind meist besser": " – older model, newer ones are usually better", "Modell hat keinen Reasoning-Modus": "Model has no reasoning mode", "Modell kann keine Bilder lesen": "Model can’t read images",
   };
@@ -466,6 +468,7 @@
     [/^Normierungs-Vektoren \((.+) Werte\) nicht einzeln aufgeführt\.$/, "Normalisation vectors ($1 values) not listed individually."],
     [/^(.+) · ([A-Z0-9_?]+)$/, "$1 · $2", true],
     [/^ab Token (.+) dieser Antwort$/, "from token $1 of this answer"],
+    [/^In (\d+) % der (\d+) gezählten Antworten hat das Modell im Modus „Direkt“ erst nachgedacht \(Ø (.+) Denk-Token\)\. (.*)$/, "In $1 % of the $2 counted answers the model thought first in “Direct” mode (Ø $3 thinking tokens). $4", true],
     [/^Bewertungen · (.+)$/, "gradings · $1"], [/^· ([\d.,]+) Antworten$/, "· $1 answers"], [/^(.+) Mrd\. Parameter$/, "$1 B parameters"],
     [/^(.+) · (\d+) P\. · (\d+) Antworten$/, "$1 · $2 pts. · $3 answers"], [/^Restzeit: (.+)$/, "Time left: $1"],
   ];

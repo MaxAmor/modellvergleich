@@ -670,6 +670,7 @@ select option:has(.opt-av) > span:last-child, select selectedcontent > span:last
 .marke.ladefehler{background:color-mix(in srgb,#e5484d 14%,transparent);color:#c62a2f}
 .rang-modus{display:inline-flex;gap:4px;flex-wrap:wrap}.rang-modus .chip{font-size:12px;padding:3px 10px;border-radius:999px;border:1px solid var(--linie);background:var(--glas-2);color:var(--ink-2);cursor:pointer}
 .rang-modus .chip.an{background:var(--ink);color:#fff;border-color:transparent}
+.marke.denkt{background:rgba(160,124,255,.16);color:#6a3fd1;cursor:help}
 .marke.abg{background:var(--warn-bg);color:#7a5200;cursor:help}
 tr.lade-weg td{opacity:.75}
 .mit-logo{color:transparent!important;background:#fff!important}.mit-logo img.da{transition:none}
@@ -1223,7 +1224,8 @@ async function zeichneRanglisteMehrere(liste) {
     const w = liste.map((d) => je[d.id]?.wert).filter((v) => v != null);
     const t = liste.map((d) => je[d.id]).filter((c) => c?.tok), tok = t.reduce((a, c) => a + c.tok, 0) || null, zeit = t.reduce((a, c) => a + (c.tokS ? c.tok / c.tokS : 0), 0);
     const lade = liste.map((d) => je[d.id]?.lade).find(Boolean), abg = liste.reduce((a, d) => a + (je[d.id]?.abg || 0), 0);
-    return { tag, je, lade, abg, schnitt: w.length ? w.reduce((a, b) => a + b, 0) / w.length : null, n: w.length, tok, tokS: zeit ? tok / zeit : null, tokJe: t.length ? tok / t.reduce((a, c) => a + c.tok / (c.tokJe || 1), 0) : null };
+    const dz = liste.map((d) => je[d.id]).filter((c) => c?.denkt != null).sort((a, b) => b.denkt - a.denkt)[0];
+    return { tag, je, lade, abg, denkt: dz?.denkt, denkJe: dz?.denkJe, denkN: dz?.denkN, schnitt: w.length ? w.reduce((a, b) => a + b, 0) / w.length : null, n: w.length, tok, tokS: zeit ? tok / zeit : null, tokJe: t.length ? tok / t.reduce((a, c) => a + c.tok / (c.tokJe || 1), 0) : null };
   }).sort((a, b) => (!!a.lade - !!b.lade) || (b.n - a.n) || ((b.schnitt ?? -1) - (a.schnitt ?? -1)));
   if (!zeilen.length) { tausche($("#ar-rang"), kopf, el("div", { class: "leerzustand" }, el("b", {}, "Noch keine Ergebnisse"), "Wähle links Modelle und lass sie auf allen gewählten Datensätzen antreten.")); return; }
   const maxT = Math.max(...zeilen.map((z) => z.schnitt || 0), 0.01);
@@ -1231,7 +1233,7 @@ async function zeichneRanglisteMehrere(liste) {
     el("tr", {}, el("th", {}, "#"), el("th", {}, "Modell"), el("th", {}, "Ø gesamt"), ...liste.map((d) => el("th", { title: d.name }, d.name.length > 18 ? d.name.slice(0, 17) + "…" : d.name)), el("th", {}, "Token"), el("th", {}, "Tok/s")),
     zeilen.map((z, i) => el("tr", { class: z.lade && !z.n ? "lade-weg" : "" }, el("td", {}, z.n === liste.length ? String(i + 1) : "–"),
       el("td", {}, el("span", { class: "nm" }, modellAv(z.tag, "rang-av"), el("b", {}, name(z.tag)),
-        z.lade ? ladeMarke(z.lade) : z.n < liste.length ? el("span", { class: "marke vorl", title: "Nicht auf allen gewählten Datensätzen gerechnet – Durchschnitt nur über die vorhandenen" }, `${z.n} von ${liste.length}`) : "", z.lade ? null : abgMarke(z.abg))),
+        z.lade ? ladeMarke(z.lade) : z.n < liste.length ? el("span", { class: "marke vorl", title: "Nicht auf allen gewählten Datensätzen gerechnet – Durchschnitt nur über die vorhandenen" }, `${z.n} von ${liste.length}`) : "", z.lade ? null : abgMarke(z.abg), z.lade ? null : denktMarke(z, RG.g))),
       el("td", {}, el("span", { class: "balken" }, el("i", { style: `width:${Math.round((z.schnitt || 0) / maxT * 90)}px` }), el("b", {}, pz(z.schnitt)))),
       ...liste.map((d) => { const c = z.je[d.id]; return el("td", { title: c?.lade || (c?.vorl ? "unvollständig" : "") }, c?.lade ? "lädt nicht" : c ? pz(c.wert) + (c.vorl ? "*" : "") : "–"); }), tokZelle(z), tokSZelle(z)))));
   if (RG.schalter) kopf.append(RG.schalter);
@@ -1243,10 +1245,16 @@ async function zeichneRanglisteMehrere(liste) {
 function tokenVon(modi, nur) {
   const g = (nur || Object.keys(modi)).map((k) => modi[k]?.gesamt).filter((x) => x?.tokens_aus);
   const abg = (nur || Object.keys(modi)).reduce((a, k) => a + (modi[k]?.gesamt?.abgeschnitten || 0), 0);
-  if (!g.length) return { tok: null, tokS: null, tokJe: null, abg };
+  const dg = (nur || Object.keys(modi)).map((k) => modi[k]?.gesamt).find((x) => x?.denkt_anteil != null);   // echte Zählung der Denk-Token
+  const denkt = dg ? { denkt: dg.denkt_anteil, denkJe: dg.denk_tokens_je, denkN: dg.denk_gezaehlt } : {};
+  if (!g.length) return { tok: null, tokS: null, tokJe: null, abg, ...denkt };
   const tok = g.reduce((a, x) => a + x.tokens_aus, 0), zeit = g.reduce((a, x) => a + (x.tok_s ? x.tokens_aus / x.tok_s : 0), 0), n = g.reduce((a, x) => a + x.tokens_aus / (x.tokens_je || 1), 0);
-  return { tok, tokS: zeit ? tok / zeit : null, tokJe: n ? tok / n : null, abg };
+  return { tok, tokS: zeit ? tok / zeit : null, tokJe: n ? tok / n : null, abg, ...denkt };
 }
+// Modell denkt auch im Modus „Direkt“ (kein Thinking-Schalter, den Ollama abstellen könnte) – nur aus echten Zählungen
+const denktMarke = (z, g) => g === "direkt" && z.denkt >= 0.5 ? el("span", { class: "marke denkt",
+  title: `In ${Math.round(z.denkt * 100)} % der ${z.denkN} gezählten Antworten hat das Modell im Modus „Direkt“ erst nachgedacht (Ø ${tokText(z.denkJe)} Denk-Token). ` +
+    "Ollama kann das bei diesem Modell nicht abschalten – im Vergleich mit Modellen, die sofort antworten, hat es also mehr Rechenzeit." }, "denkt immer") : null;
 // Antworten am Token-Limit abgebrochen – meist Modelle, die vor der Antwort lange nachdenken
 const abgMarke = (n) => n ? el("span", { class: "marke abg", title: `${n} Antworten wurden am Token-Limit abgeschnitten und zählen als falsch. ` +
   "Das Modell denkt vermutlich vor jeder Antwort nach. Mit höherer Token-Grenze (Einstellungen für diesen Lauf) erneut starten – dann werden nur diese Antworten neu gerechnet." }, `${n}× abgeschnitten`) : null;
@@ -1275,7 +1283,7 @@ function zeichneRangliste(ds) {
   const tab = el("table", { class: "rang" },
     el("tr", {}, ["#", "Modell", "Treffer", ...(nur.length > 1 ? nur.map((k) => MODI[k].name) : []), "±1 Note", "Fallen", "Zeit", "Token", "Tok/s", "VRAM", ""].map((t) => el("th", {}, t))),
     zeilen.map((z, i) => el("tr", { class: z.lade || z.fehlt ? "lade-weg" : "" }, el("td", {}, z.lade || z.fehlt ? "–" : String(i + 1)),
-      el("td", {}, el("span", { class: "nm" }, modellAv(z.tag, "rang-av"), el("b", {}, name(z.tag)), z.lade ? ladeMarke(z.lade) : z.fehlt ? fehltMarke(RG.g) : z.vorl ? el("span", { class: "marke vorl" }, "unvollständig") : null, z.lade ? null : abgMarke(z.abg))),
+      el("td", {}, el("span", { class: "nm" }, modellAv(z.tag, "rang-av"), el("b", {}, name(z.tag)), z.lade ? ladeMarke(z.lade) : z.fehlt ? fehltMarke(RG.g) : z.vorl ? el("span", { class: "marke vorl" }, "unvollständig") : null, z.lade ? null : abgMarke(z.abg), z.lade ? null : denktMarke(z, RG.g))),
       el("td", {}, el("span", { class: "balken" }, el("i", { style: `width:${Math.round((z.treffer || 0) / maxT * 90)}px` }), el("b", {}, pz(z.treffer)))),
       ...(nur.length > 1 ? nur.map((k) => el("td", {}, pz(z.modus[k]))) : []), el("td", {}, pz(z.fast)), el("td", {}, pz(z.fallen)), el("td", {}, z.sek == null ? "–" : zahl(z.sek) + " s"), tokZelle(z), tokSZelle(z), el("td", {}, z.gb ? zahl(z.gb) + " GB" : "–"),
       el("td", {}, !laeuft ? el("button", { class: "weg", title: "Ergebnis löschen", html: ic("x"), onclick: async () => { if (!confirm(`Ergebnis von ${name(z.tag)} löschen?`)) return; await api("api/arena/ergebnis-loeschen", { datensatz: ds.id, modell: z.tag }); await ladeDatensaetze(); zeichneArena(); } }) : null))));
@@ -1297,7 +1305,7 @@ function zeichneRanglisteFragen(ds) {
   const tab = el("table", { class: "rang" },
     el("tr", {}, ["#", "Modell", "Richtig", ...(fm.length > 1 ? fm.map((k) => MODI[k].name) : []), ...(fm.includes("rechner") ? ["Rechnungen"] : []), ...(themen.length > 1 ? themen : []), "Zeit", "Token", "Tok/s", "VRAM", ""].map((t) => el("th", {}, t))),
     zeilen.map((z, i) => el("tr", { class: z.lade || z.fehlt ? "lade-weg" : "" }, el("td", {}, z.lade || z.fehlt ? "–" : String(i + 1)),
-      el("td", {}, el("span", { class: "nm" }, modellAv(z.tag, "rang-av"), el("b", {}, name(z.tag)), z.lade ? ladeMarke(z.lade) : z.fehlt ? fehltMarke(RG.g) : z.vorl ? el("span", { class: "marke vorl" }, "unvollständig") : null, z.lade ? null : abgMarke(z.abg),
+      el("td", {}, el("span", { class: "nm" }, modellAv(z.tag, "rang-av"), el("b", {}, name(z.tag)), z.lade ? ladeMarke(z.lade) : z.fehlt ? fehltMarke(RG.g) : z.vorl ? el("span", { class: "marke vorl" }, "unvollständig") : null, z.lade ? null : abgMarke(z.abg), z.lade ? null : denktMarke(z, RG.g),
         z.geschaetzt ? el("span", { class: "marke", title: `${z.geschaetzt} freie Antworten ohne Prüfer nur geschätzt` }, "teils geschätzt") : null)),
       el("td", {}, el("span", { class: "balken" }, el("i", { style: `width:${Math.round((z.treffer || 0) / maxT * 90)}px` }), el("b", {}, pz(z.treffer)))),
       ...(fm.length > 1 ? fm.map((k) => el("td", {}, pz(z.je[k]))) : []),
