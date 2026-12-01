@@ -305,6 +305,18 @@
     "GPU-Server im Netz verwenden": "Use a GPU server in the network", "aktiv": "active", "Auslastung (optional)": "Load monitor (optional)", "Verbinden & testen": "Connect & test",
     "(bei systemd:": "(with systemd:", ". Sie gibt nur Messwerte heraus.": ". It only reports measurements.", "im Netz ·": "in the network ·",
     "http://gpu-server:11435/gpu (optional)": "http://gpu-server:11435/gpu (optional)",
+    "Einstellungen für diesen Lauf": "Settings for this run", "angepasst": "customised", "Token-Grenze Direkt": "Token limit direct",
+    "pro Antwort ohne Reasoning – Modelle, die immer nachdenken, brauchen mehr": "per answer without reasoning – models that always think need more",
+    "Token-Grenze Reasoning": "Token limit reasoning", "Gedanken + Antwort im Modus „Mit Reasoning“": "Thoughts + answer in “With reasoning” mode",
+    "Höher: Modelle werden seltener mitten im Gedanken abgeschnitten, der Lauf dauert länger und braucht mehr Grafikspeicher. Die Grenze fängt auch Endlosschleifen ab. Wird sie erhöht, rechnet der nächste Lauf nur die Antworten neu, die an der alten Grenze abgeschnitten wurden.":
+      "Higher: models are cut off mid-thought less often; the run takes longer and needs more graphics memory. The limit also catches endless loops. If you raise it, the next run only recomputes the answers that were cut off at the old limit.",
+    "Auf Standard zurücksetzen": "Reset to default",
+    "Das Modell denkt vermutlich vor jeder Antwort nach. Mit höherer Token-Grenze (Einstellungen für diesen Lauf) erneut starten – dann werden nur diese Antworten neu gerechnet.":
+      "The model probably thinks before every answer. Start again with a higher token limit (settings for this run) – then only these answers are recomputed.",
+    "Erzeugte Token pro Sekunde bei der letzten Antwort, daneben der Schnitt dieses Modells": "Tokens per second for the last answer, next to it this model’s average",
+    "In diesem Lauf insgesamt erzeugte Token, daneben der Schnitt pro Antwort des aktuellen Modells": "Tokens generated in this run in total, next to it the current model’s average per answer",
+    "Die letzten Antworten von links nach rechts: grün = richtig, rot = falsch": "The latest answers from left to right: green = correct, red = wrong",
+    "Teilweise gerechnet – es geht dort weiter": "Partly run – continues from there", "veraltet": "outdated",
     "Keine Antwort (leer)": "No answer (empty)",
     " – älteres Modell, neuere sind meist besser": " – older model, newer ones are usually better", "Modell hat keinen Reasoning-Modus": "Model has no reasoning mode", "Modell kann keine Bilder lesen": "Model can’t read images",
   };
@@ -398,6 +410,10 @@
     [/^Antworten · (.+) Fragen$/, "answers · $1 questions"], [/^Antworten · (\d+) Modelle? × (\d+) Datensätze$/, "answers · $1 model(s) × $2 datasets"],
     [/^(.+)\. Die Fehlversuche zählen nicht als Antworten\.$/, "$1. The failed attempts don’t count as answers.", true],
     [/^(\d+) Mrd\. \(aktiv (\d+)\)$/, "$1 B (active $2)"],
+    [/^([\d.,]+) Token( \(Standard\))?$/, "$1 tokens$2", true], [/^ \(Standard\)$/, " (default)"], [/^\(Standard\)$/, "(default)"],
+    [/^(.+) · (Direkt|Mit Reasoning|Mit Werkzeugen|Nur Aufgabe|Mit Bild|Mit Musterlösung)$/, "$1 · $2", true],
+    [/^zuletzt (.+)$/, "latest $1"], [/^letzte (\d+)$/, "last $1"], [/^Ø (.+)\/Antw\.$/, "Ø $1/answer"],
+    [/^(.+) s · ([\d.,]+) Token$/, "$1 s · $2 tokens"], [/^· Antwort: (.*)$/, "· Answer: $1"],
     [/^Bewertungen · (.+)$/, "gradings · $1"], [/^· ([\d.,]+) Antworten$/, "· $1 answers"], [/^(.+) Mrd\. Parameter$/, "$1 B parameters"],
     [/^(.+) · (\d+) P\. · (\d+) Antworten$/, "$1 · $2 pts. · $3 answers"], [/^Restzeit: (.+)$/, "Time left: $1"],
   ];

@@ -256,17 +256,37 @@ def _get(pfad: str, timeout: float = 10) -> dict:
 
 
 OPTIONEN = {"temperature": 0, "seed": 42, "num_ctx": 4096, "num_predict": 400}
-# Antwort-Limit im Vergleich: knappe Antworten brauchen kaum Token, aber manche Modelle denken immer erst nach
-# (auch ohne Thinking-Schalter) – mit 400 wurden sie mitten im Gedanken abgeschnitten und als falsch gezählt.
-ANTWORT_LIMIT = 2048
+# Token-Grenzen je Antwort. antwort: ohne Thinking – knappe Antworten brauchen kaum Token, manche Modelle denken aber
+# immer erst nach (auch ohne Schalter). denken: mit Thinking (Gedanken + Antwort). Die Grenze fängt Endlosschleifen ab.
+# Im Benchmark stellt sie, wer den Lauf startet (Einstellungen für diesen Lauf); sonst gelten die Standardwerte.
+GRENZEN_STANDARD = {"antwort": 4096, "denken": 16384}
+GRENZEN_BEREICH = {"antwort": (256, 32768), "denken": (1024, 65536)}
+GRENZEN = dict(GRENZEN_STANDARD)
+
+
+def setze_grenzen(g: dict | None) -> dict:
+    """Grenzen für den nächsten Lauf (ungültige Werte → Standard)."""
+    neu = dict(GRENZEN_STANDARD)
+    for k, (lo, hi) in GRENZEN_BEREICH.items():
+        try:
+            neu[k] = max(lo, min(hi, int((g or {}).get(k) or neu[k])))
+        except (TypeError, ValueError):
+            pass
+    GRENZEN.update(neu)
+    return dict(GRENZEN)
+
+
+def kontext() -> int:
+    """Ein Kontext für alle Aufrufe eines Laufs – Ollama lädt das Modell neu, sobald sich num_ctx ändert."""
+    return max(OPTIONEN["num_ctx"], max(GRENZEN.values()) + 4096)
 
 
 def chat(modell: str, nachrichten: list[dict], schema: dict | None = None, think: bool = False, max_tokens: int | None = None) -> dict:
     """Ein Aufruf an /api/chat. Liefert Text, Sekunden und Token-Zahlen.
-    max_tokens: eigenes Antwort-Limit (z. B. für Modelle, die immer erst nachdenken, auch ohne Thinking-Schalter)."""
-    optionen = {**OPTIONEN, "num_predict": 8192, "num_ctx": 12288} if think else OPTIONEN  # Denk-Tokens brauchen Platz
-    if max_tokens and not think:
-        optionen = {**optionen, "num_predict": max_tokens, "num_ctx": max(optionen["num_ctx"], max_tokens + 2048)}
+    Token-Grenze: mit Thinking GRENZEN["denken"], sonst max_tokens oder GRENZEN["antwort"]; der Kontext wächst mit."""
+    grenze = GRENZEN["denken"] if think else (max_tokens or GRENZEN["antwort"])
+    optionen = {**OPTIONEN, "num_predict": grenze, "num_ctx": kontext()}
+    zeitlimit = max(600, grenze * 0.12)   # langsame Modelle mit großem Denk-Budget brauchen länger als 10 min
     body = {"model": modell, "messages": nachrichten, "stream": False, "options": optionen, "think": think,
             "keep_alive": "30m"}
     if schema:
@@ -274,17 +294,17 @@ def chat(modell: str, nachrichten: list[dict], schema: dict | None = None, think
     t = time.time()
     try:
         try:
-            r = _post("/api/chat", body)
+            r = _post("/api/chat", body, timeout=zeitlimit)
         except (TimeoutError, OSError) as fehler:
             if isinstance(fehler, urllib.error.HTTPError) or "timed out" not in str(fehler):
                 raise
             t = time.time()   # Zeitüberschreitung (z. B. Ollama noch mit einer abgebrochenen Anfrage beschäftigt) → einmal neu
-            r = _post("/api/chat", body)
+            r = _post("/api/chat", body, timeout=zeitlimit)
     except urllib.error.HTTPError as fehler:
         text = fehler.read().decode(errors="replace")
         if "think" in text.lower():  # Modell kennt keinen Thinking-Schalter → ohne versuchen
             body.pop("think")
-            r = _post("/api/chat", body)
+            r = _post("/api/chat", body, timeout=zeitlimit)
         else:
             raise RuntimeError(text) from fehler
     sek = time.time() - t
@@ -296,6 +316,7 @@ def chat(modell: str, nachrichten: list[dict], schema: dict | None = None, think
         "gen_s": round((r.get("eval_duration") or 0) / 1e9, 3),   # reine Erzeugungszeit → Token pro Sekunde
         "ladezeit": round((r.get("load_duration") or 0) / 1e9, 2),
         "abgeschnitten": r.get("done_reason") == "length",   # Token-Limit erreicht, Antwort evtl. unvollständig
+        "grenze": grenze, "grenze_art": "denken" if think else "antwort",
     }
 
 
@@ -305,16 +326,16 @@ def bewerte_muster(modell: str, e: dict, think: bool = False, bild: bool = False
     bild = bild and bool(e.get("bild_dateien"))
     msgs = mit_bildern(baue_prompt(e), e) if bild else baue_prompt(e)
     for versuch in range(2):   # zweiter Versuch ohne Thinking (falls sich das Modell totgedacht hat)
-        r = chat(modell, msgs, schema=json_schema(e["max_punkte"], bild), think=think and versuch == 0, max_tokens=ANTWORT_LIMIT)
+        r = chat(modell, msgs, schema=json_schema(e["max_punkte"], bild), think=think and versuch == 0)
         versuche.append(r)
         aus = pruefe_ausgabe(r["text"], e["max_punkte"])
         if aus:
             note = note_aus_punkten(aus["punkte"], e["max_punkte"])
-            return {"gueltig": True, **aus, "note": note, "versuche": len(versuche),
+            return {"gueltig": True, **aus, "note": note, "versuche": len(versuche), "grenze": r["grenze"], "grenze_art": r["grenze_art"],
                     "sekunden": round(sum(v["sekunden"] - v["ladezeit"] for v in versuche), 2),
                     **token_summe(versuche), "roh": r["text"]}
     return {"gueltig": False, "versuche": 2, "roh": versuche[-1]["text"], **token_summe(versuche),
-            **({"abgeschnitten": True} if versuche[-1].get("abgeschnitten") else {}),
+            "grenze": versuche[-1]["grenze"], "grenze_art": versuche[-1]["grenze_art"], **({"abgeschnitten": True} if versuche[-1].get("abgeschnitten") else {}),
             "sekunden": round(sum(v["sekunden"] - v["ladezeit"] for v in versuche), 2)}
 
 
@@ -436,12 +457,12 @@ def bewerte_blind(modell: str, e: dict, eigene=None, werkzeug=None, beispiele=No
     if bild:
         msgs = mit_bildern(msgs, e)
     for versuch in range(2):   # zweiter Versuch ohne Thinking (falls sich das Modell totgedacht hat)
-        r = chat(modell, msgs, schema=json_schema(e["max_punkte"], bild), think=think and versuch == 0, max_tokens=ANTWORT_LIMIT)
+        r = chat(modell, msgs, schema=json_schema(e["max_punkte"], bild), think=think and versuch == 0)
         versuche.append(r)
         aus = pruefe_ausgabe(r["text"], e["max_punkte"])
         if aus:
-            return {"gueltig": True, **aus, "note": note_aus_punkten(aus["punkte"], e["max_punkte"]), "versuche": len(versuche),
+            return {"gueltig": True, **aus, "note": note_aus_punkten(aus["punkte"], e["max_punkte"]), "versuche": len(versuche), "grenze": r["grenze"], "grenze_art": r["grenze_art"],
                     "sekunden": round(sum(v["sekunden"] - v["ladezeit"] for v in versuche), 2), **token_summe(versuche), "roh": r["text"]}
     return {"gueltig": False, "versuche": 2, "roh": versuche[-1]["text"], **token_summe(versuche),
-            **({"abgeschnitten": True} if versuche[-1].get("abgeschnitten") else {}),
+            "grenze": versuche[-1]["grenze"], "grenze_art": versuche[-1]["grenze_art"], **({"abgeschnitten": True} if versuche[-1].get("abgeschnitten") else {}),
             "sekunden": round(sum(v["sekunden"] - v["ladezeit"] for v in versuche), 2)}

@@ -391,6 +391,15 @@ main{padding-bottom:20px}
 .md-hinweise .md-warn.ladefehler{background:var(--crit-bg);color:#a3262a}
 .neu-rechnen{display:flex;align-items:flex-start;gap:8px;margin-top:10px;font-size:13.5px;color:var(--ink-2);cursor:pointer;line-height:1.35}
 .neu-rechnen input{margin-top:2px;accent-color:#c62a2f}.neu-rechnen.an{color:#a3262a}
+.lauf-einst{margin-top:10px;border-top:1px solid var(--linie);padding-top:8px;font-size:13.5px}
+.lauf-einst summary{cursor:pointer;color:var(--ink-2);font-weight:600;display:flex;align-items:center;gap:8px;list-style:none}
+.lauf-einst summary::before{content:"›";display:inline-block;transition:transform .15s;font-weight:700}.lauf-einst[open] summary::before{transform:rotate(90deg)}
+.lauf-einst summary::-webkit-details-marker{display:none}
+.le-marke{font-size:11px;font-weight:700;padding:1px 8px;border-radius:999px;background:var(--warn-bg);color:#7a5200}
+.le-zeile{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px}
+.le-zeile span{display:flex;flex-direction:column;min-width:0}.le-zeile small{color:var(--ink-3);font-size:12px;line-height:1.3}
+.le-zeile select{flex:none;padding:6px 8px;border-radius:10px;border:1px solid var(--linie);background:#fff;font-size:13px}
+.lauf-einst p{margin:10px 0 4px;line-height:1.4}
 .al-live{margin-top:14px;padding-top:12px;border-top:1px solid rgba(20,30,60,.08);display:flex;flex-direction:column;gap:10px}
 .al-werte{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
 .al-wert small{display:block;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3)}
@@ -879,6 +888,27 @@ const keinDatensatz = () => el("div", { class: "leerzustand" }, el("b", {}, "Noc
 const AR = { auswahl: new Set(JSON.parse(localStorage.getItem("mv-auswahl") || "[]")), modi: new Set(["blind"]), timer: null, meldung: null,
   ds: new Set(JSON.parse(localStorage.getItem("mv-ds-auswahl") || "[]")), mehr: { schluessel: "", daten: {} },
   fmodi: new Set(JSON.parse(localStorage.getItem("mv-fmodi") || '["antwort"]')), rangModus: (() => { try { return localStorage.getItem("mv-rang-modus") || "direkt"; } catch { return "direkt"; } })() };
+/* Einstellungen für einen Lauf: Token-Grenze je Antwort. Höher = Denkmodelle werden seltener abgeschnitten,
+   Läufe dauern länger und brauchen mehr Grafikspeicher (der Kontext wächst mit). */
+const GRENZE_WAHL = { antwort: [1024, 2048, 4096, 8192, 16384], denken: [4096, 8192, 16384, 32768] }, GRENZE_STD = { antwort: 4096, denken: 16384 };
+AR.grenzen = (() => {   // gespeicherte Werte auf die wählbaren einrasten (sonst zeigt die Auswahl etwas anderes, als gesendet wird)
+  let g = {}; try { g = JSON.parse(localStorage.getItem("mv-grenzen") || "{}") || {}; } catch {}
+  return Object.fromEntries(Object.keys(GRENZE_STD).map((k) => [k, GRENZE_WAHL[k].includes(+g[k]) ? +g[k] : GRENZE_WAHL[k].reduce((a, b) => Math.abs(b - (+g[k] || GRENZE_STD[k])) < Math.abs(a - (+g[k] || GRENZE_STD[k])) ? b : a)]));
+})();
+function laufEinstellungen() {
+  const geaendert = Object.keys(GRENZE_STD).some((k) => AR.grenzen[k] !== GRENZE_STD[k]);
+  const wahl = (k, titel, info) => el("label", { class: "le-zeile" }, el("span", {}, el("b", {}, titel), el("small", {}, info)),
+    el("select", { onchange: (ev) => { AR.grenzen[k] = +ev.target.value; try { localStorage.setItem("mv-grenzen", JSON.stringify(AR.grenzen)); } catch {} zeichneArena(); } },
+      GRENZE_WAHL[k].map((n) => el("option", { value: n, selected: AR.grenzen[k] === n }, n.toLocaleString(LOC()) + " Token" + (n === GRENZE_STD[k] ? " (Standard)" : "")))));
+  return el("details", { class: "lauf-einst", open: !!AR.einstOffen, ontoggle: (ev) => { AR.einstOffen = ev.target.open; } },
+    el("summary", {}, "Einstellungen für diesen Lauf", geaendert ? el("span", { class: "le-marke" }, "angepasst") : null),
+    wahl("antwort", "Token-Grenze Direkt", "pro Antwort ohne Reasoning – Modelle, die immer nachdenken, brauchen mehr"),
+    wahl("denken", "Token-Grenze Reasoning", "Gedanken + Antwort im Modus „Mit Reasoning“"),
+    el("p", { class: "klein" }, "Höher: Modelle werden seltener mitten im Gedanken abgeschnitten, der Lauf dauert länger und braucht mehr Grafikspeicher. " +
+      "Die Grenze fängt auch Endlosschleifen ab. Wird sie erhöht, rechnet der nächste Lauf nur die Antworten neu, die an der alten Grenze abgeschnitten wurden."),
+    geaendert ? el("button", { class: "cl-link", onclick: () => { AR.grenzen = { ...GRENZE_STD }; try { localStorage.removeItem("mv-grenzen"); } catch {} zeichneArena(); } }, "Auf Standard zurücksetzen") : null);
+}
+
 /* Ranglisten vergleichen immer einen Modus: Direkt, Reasoning usw. werden nicht vermischt
    (sonst zählt bei Modellen, die zusätzlich mit Reasoning gerechnet wurden, ein anderer Durchschnitt) */
 const RANG_GRUPPEN = { direkt: { name: "Direkt", modi: ["antwort", "blind"] }, denken: { name: "Mit Reasoning", modi: ["denken"] },
@@ -1039,11 +1069,12 @@ function zeichneArena() {
         onclick: async (ev) => {
           if (AR.neu && !confirm(`Die vorhandenen Ergebnisse von ${n} Modell${n === 1 ? "" : "en"} in ${gewDs.length} Datensatz${gewDs.length === 1 ? "" : "en"} (gewählte Modi) werden gelöscht und komplett neu gerechnet. Fortfahren?`)) return;
           ev.currentTarget.disabled = true; AR.meldung = null;
-          try { await api("api/arena/start", { datensaetze: gewDs.map((d) => d.id), modelle: [...AR.auswahl], modi: [...AR.modi, ...AR.fmodi], neu: !!AR.neu }); AR.neu = false; AR.mehr.schluessel = ""; } catch (e) { AR.meldung = e.message; }
+          try { await api("api/arena/start", { datensaetze: gewDs.map((d) => d.id), modelle: [...AR.auswahl], modi: [...AR.modi, ...AR.fmodi], neu: !!AR.neu, grenzen: AR.grenzen }); AR.neu = false; AR.mehr.schluessel = ""; } catch (e) { AR.meldung = e.message; }
           await ladeDatensaetze(); zeichneArena(); } }),
       el("label", { class: "neu-rechnen" + (AR.neu ? " an" : ""), title: "Sonst geht es bei schon gerechneten Modellen dort weiter, wo sie aufgehört haben" },
         el("input", { type: "checkbox", checked: !!AR.neu, onchange: (ev) => { AR.neu = ev.target.checked; zeichneArena(); } }),
-        el("span", {}, "Komplett neu rechnen – vorhandene Ergebnisse der gewählten Modelle verwerfen")));
+        el("span", {}, "Komplett neu rechnen – vorhandene Ergebnisse der gewählten Modelle verwerfen")),
+      laufEinstellungen());
     if (AR.meldung) L.push(el("div", { class: "box fehler", style: "margin-top:8px" }, AR.meldung));
     if (job.fehler) L.push(el("div", { class: "box warn", style: "margin-top:8px" }, "Letzter Lauf abgebrochen: " + job.fehler));
   }
@@ -1155,7 +1186,7 @@ function tokenVon(modi, nur) {
 }
 // Antworten am Token-Limit abgebrochen – meist Modelle, die vor der Antwort lange nachdenken
 const abgMarke = (n) => n ? el("span", { class: "marke abg", title: `${n} Antworten wurden am Token-Limit abgeschnitten und zählen als falsch. ` +
-  "Das Modell denkt vermutlich vor jeder Antwort nach. Ältere Läufe hatten ein knapperes Limit – mit „Komplett neu rechnen“ gilt das neue." }, `${n}× abgeschnitten`) : null;
+  "Das Modell denkt vermutlich vor jeder Antwort nach. Mit höherer Token-Grenze (Einstellungen für diesen Lauf) erneut starten – dann werden nur diese Antworten neu gerechnet." }, `${n}× abgeschnitten`) : null;
 const tokText = (n) => n == null ? "–" : n >= 1e6 ? zahl(n / 1e6) + " Mio." : Math.round(n).toLocaleString(LOC());
 const tokZelle = (z) => el("td", { title: z.tok == null ? "Noch nicht gezählt – Token werden erst bei neuen Läufen gespeichert" : `Ø ${tokText(z.tokJe)} Token pro Antwort` }, tokText(z.tok));
 const tokSZelle = (z) => el("td", { title: "Erzeugte Token pro Sekunde (ohne Lade- und Lesezeit des Prompts)" }, z.tokS == null ? "–" : zahl(z.tokS, 0));

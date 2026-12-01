@@ -922,7 +922,7 @@ class Handler(BaseHTTPRequestHandler):
                 if fehlt:
                     return self._json(400, {"fehler": f"Nicht in deinem Ollama installiert: {', '.join(fehlt)}"})
                 dsl = [str(x) for x in (d.get("datensaetze") or [])][:50] or str(d.get("datensatz") or "demo")
-                return self._json(200, hf.starte(dsl, modelle, [str(x) for x in (d.get("modi") or [])], neu=d.get("neu") is True))
+                return self._json(200, hf.starte(dsl, modelle, [str(x) for x in (d.get("modi") or [])], neu=d.get("neu") is True, grenzen=d.get("grenzen") if isinstance(d.get("grenzen"), dict) else None))
             if pfad == "/api/arena/stopp":
                 hf.stoppe()
                 return self._json(200, hf.status())

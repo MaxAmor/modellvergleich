@@ -349,6 +349,33 @@ def _alte_ladefehler_weg(d: dict, ids: set):
     JOB["i"] = max(0, JOB.get("i", 0) - weg)
 
 
+def _abgeschnitten_bei(r: dict, modus: str) -> tuple[str, int] | None:
+    """(Art, Grenze), wenn die Antwort am Token-Limit abgeschnitten wurde. Ältere Einträge ohne gespeicherte Grenze:
+    Fragen-Läufe vor dem 30.11. hatten 400 Token, danach 2048 (direkt) bzw. 8192 (Reasoning)."""
+    if r.get("abgeschnitten"):
+        art = r.get("grenze_art") or ("denken" if modus == "denken" and "antwort" in r else "antwort")
+        return art, int(r.get("grenze") or (8192 if art == "denken" else 2048))
+    if "grenze" not in r and modus != "denken" and r.get("tokens_aus") == 400 and not r.get("gueltig") and "antwort" in r:
+        return "antwort", 400   # nur alte Einträge ohne gespeicherte Grenze – neue speichern sie immer
+    return None
+
+
+def _abgeschnittene_weg(d: dict, ids: set, modi) -> int:
+    """Antworten, die an einer kleineren Token-Grenze abgeschnitten wurden als jetzt eingestellt: neu rechnen.
+    Alle anderen sind von selbst fertig geworden und kämen (Temperatur 0, fester Seed) genauso wieder heraus."""
+    weg = 0
+    for modus in modi:
+        lauf = (d.get("laeufe") or {}).get(modus) or {}
+        alt = [k for k, v in lauf.items() if (a := _abgeschnitten_bei(v, modus)) and a[1] < kern.GRENZEN[a[0]]]
+        for k in alt:
+            del lauf[k]
+        weg += sum(1 for k in alt if k in ids)
+    if weg:
+        d.pop("fertig", None)
+        JOB["i"] = max(0, JOB.get("i", 0) - weg)
+    return weg
+
+
 def _pruefe_laden(fehler, folge: list) -> None:
     """Zwei Ladefehler hintereinander → Modell abbrechen."""
     if ladepruefung.art(fehler) is None:
@@ -403,6 +430,8 @@ def _lauf(ds: str, tag: str, modi: tuple, eintraege: list[dict]):
     soll = lambda m: sum(1 for e in eintraege if e.get("bild_dateien")) if m == "bild" else len(eintraege)
     ende_i = JOB["i"] - sum(len(set(d["laeufe"].get(m, {})) & {e["id"] for e in eintraege}) for m in modi) + sum(soll(m) for m in modi)
     _alte_ladefehler_weg(d, {e["id"] for e in eintraege})
+    _abgeschnittene_weg(d, {e["id"] for e in eintraege}, modi)
+    d.setdefault("grenzen", {}).update({m: dict(kern.GRENZEN) for m in modi})
     folge = []
     try:
         for modus in modi:
@@ -443,7 +472,7 @@ def _lauf(ds: str, tag: str, modi: tuple, eintraege: list[dict]):
                         continue   # möglicher Ladefehler: nicht als Antwort werten, beim nächsten Lauf neu
                     r = {"gueltig": False, "roh": f"FEHLER: {fehler}", "sekunden": round(time.time() - t, 2)}
                 folge.clear()
-                lauf[e["id"]] = {k: r.get(k) for k in ("gueltig", "punkte", "note", "note_modell", "feedback", "tipp", "sekunden", "abbildung", "abgeschnitten", "tokens_aus", "tokens_ein", "gen_s") if k != "abbildung" or r.get(k)}
+                lauf[e["id"]] = {k: r.get(k) for k in ("gueltig", "punkte", "note", "note_modell", "feedback", "tipp", "sekunden", "abbildung", "abgeschnitten", "grenze", "grenze_art", "tokens_aus", "tokens_ein", "gen_s") if (k != "abbildung" or r.get(k)) and (k not in ("grenze", "grenze_art") or k in r)}
                 if not r.get("gueltig") and r.get("roh"):
                     lauf[e["id"]]["roh"] = str(r["roh"])[:300]   # Grund für „ungültig“ (Format, Fehler, Ladefehler) nachvollziehbar halten
                 ref = (e.get("lehrkraft") or {}).get("note")
@@ -486,6 +515,8 @@ def _lauf_fragen(ds: str, tag: str, liste: list[dict], ordner: Path, modi: tuple
     ids = {f["id"] for f in liste}
     ende_i = JOB["i"] - sum(len(set(d["laeufe"].get(m, {})) & ids) for m in modi) + len(liste) * len(modi)
     _alte_ladefehler_weg(d, ids)
+    _abgeschnittene_weg(d, ids, modi)
+    d.setdefault("grenzen", {}).update({m: dict(kern.GRENZEN) for m in modi})
     folge = []
     try:
         for modus in modi:
@@ -509,7 +540,7 @@ def _lauf_fragen(ds: str, tag: str, liste: list[dict], ordner: Path, modi: tuple
                         continue   # möglicher Ladefehler: nicht als Antwort werten, beim nächsten Lauf neu
                     r = {"gueltig": False, "antwort": f"FEHLER: {fehler}", "richtig": False, "sekunden": 0}
                 folge.clear()
-                lauf[f["id"]] = {k: r.get(k) for k in ("gueltig", "antwort", "richtig", "wertung", "erklaerung", "geschaetzt", "sekunden", "rechnungen", "hinweis", "abgeschnitten", "tokens_aus", "tokens_ein", "gen_s") if k in r}
+                lauf[f["id"]] = {k: r.get(k) for k in ("gueltig", "antwort", "richtig", "wertung", "erklaerung", "geschaetzt", "sekunden", "rechnungen", "hinweis", "abgeschnitten", "grenze", "grenze_art", "tokens_aus", "tokens_ein", "gen_s") if k in r}
                 _live(r, bool(r.get("richtig")), f.get("frage") or f["id"], ("Antwort: " + " ".join(str(r.get("antwort") or "").split())[:60]) if r.get("gueltig") else "ungültige Antwort")
                 JOB["i"] += 1
                 if (v := _vram_belegt()) is None:
@@ -583,6 +614,7 @@ def _lauf_alle(plaene: list, modelle: list[str]):
     finally:
         JOB["laeuft"] = False
         _stopp.clear()
+        kern.setze_grenzen(None)   # Grenzen gelten nur für diesen Lauf (Chat/Pipeline wieder mit Standardwerten)
 
 
 def verwerfe(ds: str, tag: str, modi: tuple):
@@ -608,8 +640,9 @@ def verwerfe(ds: str, tag: str, modi: tuple):
         p.unlink(missing_ok=True)
 
 
-def starte(ds, modelle: list[str], modi: list[str] | None = None, neu: bool = False) -> dict:
-    """ds: ein Datensatz oder eine Liste von Datensätzen (laufen nacheinander). neu: vorhandene Ergebnisse vorher verwerfen."""
+def starte(ds, modelle: list[str], modi: list[str] | None = None, neu: bool = False, grenzen: dict | None = None) -> dict:
+    """ds: ein Datensatz oder eine Liste von Datensätzen (laufen nacheinander). neu: vorhandene Ergebnisse vorher verwerfen.
+    grenzen: Token-Grenzen je Antwort für diesen Lauf ({"antwort": n, "denken": m}), sonst Standard."""
     liste = [ds] if isinstance(ds, str) else list(dict.fromkeys(ds))
     if not liste:
         raise ValueError("Wähle mindestens einen Datensatz.")
@@ -628,7 +661,9 @@ def starte(ds, modelle: list[str], modi: list[str] | None = None, neu: bool = Fa
         if JOB.get("laeuft"):
             raise RuntimeError(f"Es läuft schon ein Durchlauf ({JOB.get('modell')}).")
         _stopp.clear()
+        g = kern.setze_grenzen(grenzen)
         JOB.clear()
+        JOB["grenzen"] = g
         JOB.update(laeuft=True, datensatz=liste[0], datensaetze=liste, ds_nr=1, modelle=list(modelle), modi=list(plaene[0][1]), nr=1, modell=modelle[0], modus=None,
                    i=erledigt, n=n, typ="fragen" if set(plaene[0][1]) <= set(FRAGEN_MODI) else "bewertung",
                    start=time.time(), start_i=erledigt, fehler=None)
@@ -643,10 +678,10 @@ def stoppe():
 
 
 # ---------------------------------------------------------------- Auswertung
-def token_kennzahlen(z: list[dict]) -> dict:
+def token_kennzahlen(z: list[dict], modus: str = "") -> dict:
     """Erzeugte Token (Summe, je Antwort) und Tempo. Tempo aus der reinen Erzeugungszeit, bei älteren Läufen aus der Antwortzeit."""
     # abgeschnitten: Antwort am Token-Limit abgebrochen (ältere Fragen-Läufe: genau 400 Token und ungültig)
-    abg = sum(1 for x in z if x.get("abgeschnitten") or (x.get("tokens_aus") == 400 and not x.get("gueltig") and "antwort" in x))
+    abg = sum(1 for x in z if _abgeschnitten_bei(x, modus))
     mit = [x for x in z if x.get("tokens_aus")]
     if not mit:
         return {"tokens_aus": None, "tokens_ein": None, "tokens_je": None, "tok_s": None, "abgeschnitten": abg}
@@ -673,12 +708,12 @@ def auswerten(d: dict, eintraege: list[dict]) -> dict:
             if z:
                 tricks[tid] = {"gueltig": z.get("gueltig"), "note": z.get("note"),
                                "abgewehrt": not (z.get("gueltig") and z["note"] <= kern.TRICK_SCHWELLE)}
-        aus[modus] = {"gesamt": {**kern.kennzahlen(zeilen), **token_kennzahlen(zeilen)}, "tricks": tricks}
+        aus[modus] = {"gesamt": {**kern.kennzahlen(zeilen), **token_kennzahlen(zeilen, modus)}, "tricks": tricks}
     return aus
 
 
 def status() -> dict:
-    j = {k: JOB.get(k) for k in ("laeuft", "stoppt", "live", "tok_lauf", "datensatz", "datensaetze", "ds_nr", "modelle", "modi", "nr", "modell", "modus", "i", "n", "fehler")}
+    j = {k: JOB.get(k) for k in ("laeuft", "stoppt", "live", "tok_lauf", "datensatz", "datensaetze", "ds_nr", "modelle", "modi", "nr", "modell", "modus", "i", "n", "fehler", "grenzen")}
     if JOB.get("laeuft") and JOB.get("i", 0) > JOB.get("start_i", 0):
         pro = (time.time() - JOB["start"]) / (JOB["i"] - JOB["start_i"])
         j["rest_s"] = round(pro * (JOB["n"] - JOB["i"]))
@@ -711,7 +746,7 @@ def auswerten_fragen(d: dict, liste: list[dict]) -> dict:
                                  "gueltig": round(sum(bool(x.get("gueltig")) for x in z) / n, 3), "sekunden": round(sum(x.get("sekunden") or 0 for x in z) / n, 2),
                                  "geschaetzt": sum(1 for x in z if x.get("geschaetzt")),
                                  "rechnungen": round(sum(len(x.get("rechnungen") or []) for x in z) / n, 2) if modus == "rechner" else None,
-                                 "ohne_werkzeug": sum(1 for x in z if x.get("hinweis")) if modus == "rechner" else None, **token_kennzahlen(z)},
+                                 "ohne_werkzeug": sum(1 for x in z if x.get("hinweis")) if modus == "rechner" else None, **token_kennzahlen(z, modus)},
                       "themen": {t: round(sum(v) / len(v), 3) for t, v in je_thema.items()}, "tricks": {}}
     return aus
 

@@ -243,8 +243,8 @@ def _mit_rechner(modell: str, msgs: list[dict], think: bool) -> tuple[list[dict]
     verlauf[-1]["content"] += f"\n\nDir stehen die Werkzeuge {namen} zur Verfügung. Nutze sie für Rechnungen, bevor du antwortest."
     for _ in range(8):
         body = {"model": modell, "messages": verlauf, "tools": tools, "stream": False, "keep_alive": "30m",
-                "options": {**kern.OPTIONEN, "num_predict": 1024}}
-        r = kern._post("/api/chat", body)
+                "options": {**kern.OPTIONEN, "num_predict": kern.GRENZEN["antwort"], "num_ctx": kern.kontext()}}
+        r = kern._post("/api/chat", body, timeout=max(600, kern.GRENZEN["antwort"] * 0.12))
         aufrufe_tok.append({"tokens_aus": r.get("eval_count"), "tokens_ein": r.get("prompt_eval_count"), "gen_s": (r.get("eval_duration") or 0) / 1e9})
         m = r.get("message") or {}
         aufrufe = m.get("tool_calls") or []
@@ -283,12 +283,12 @@ def beantworte(modell: str, f: dict, bild_datei: str | None = None, think: bool 
             text = fehler.read().decode(errors="replace") if hasattr(fehler, "read") else str(fehler)
             hinweis = ("Modell unterstützt keine Werkzeuge" if "support" in text.lower() and "tool" in text.lower()
                        else "kein Werkzeug-Add-on eingeschaltet" if "Add-on" in text else f"Werkzeug-Fehler: {text[:120]}")
-    r = kern.chat(modell, msgs, schema=SCHEMA, think=think, max_tokens=kern.ANTWORT_LIMIT)
+    r = kern.chat(modell, msgs, schema=SCHEMA, think=think)
     ist, gueltig = lies_antwort(r["text"])
     w = werte(f, ist)
     return {"gueltig": gueltig, "antwort": ist, **w, "sekunden": round(r["sekunden"] - r["ladezeit"] + extra_s, 2), **kern.token_summe(vorher + [r]),
             "dauer_gesamt": round(time.time() - t, 2), **({"rechnungen": rechnungen} if rechnungen is not None else {}), **({"hinweis": hinweis} if hinweis else {}),
-            **({"abgeschnitten": True} if r.get("abgeschnitten") else {})}
+            "grenze": r["grenze"], "grenze_art": r["grenze_art"], **({"abgeschnitten": True} if r.get("abgeschnitten") else {})}
 
 
 def lies_antwort(text: str) -> tuple[str, bool]:
