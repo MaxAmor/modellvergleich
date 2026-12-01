@@ -441,8 +441,9 @@ main{padding-bottom:20px}
 .in-strip{height:96px;overflow-y:auto;overflow-x:hidden;font-family:var(--mono);font-size:12px;line-height:1.75;background:rgba(255,255,255,.04);border-radius:12px;padding:6px 8px}
 .in-tok{display:inline-block;border-bottom:2px solid var(--p,#888);padding:0 1px;margin:0 1px 2px 0;white-space:pre;cursor:help}.in-tok.denk{color:#c9b3ff;opacity:.85}
 .in-spark{width:100%;height:56px;background:rgba(255,255,255,.04);border-radius:10px}
-.in-stat{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:rgba(232,237,248,.7)}.in-stat b{color:#fff}.in-stat code{color:#fff}
+.in-stat{display:flex;flex-wrap:wrap;align-content:flex-start;min-height:42px;gap:4px 14px;font-size:12px;color:rgba(232,237,248,.7)}.in-stat b{color:#fff}.in-stat code{color:#fff}
 .in-echt{margin:10px 0 0;font-size:11px;color:rgba(232,237,248,.45);line-height:1.4}
+@media (max-width:900px){.in-stat{min-height:62px}}   /* schmal: Statistik braucht drei Zeilen – Platz trotzdem fest, damit die Karte nicht springt */
 @media (max-width:900px){.in-buehne,.in-unten{grid-template-columns:1fr}.in-netz{height:220px}}
 .pruefer-marke{background:rgba(42,120,214,.12)!important;color:#1d5fae!important;cursor:help;white-space:nowrap}
 .pruefer-marke.warn{background:var(--warn-bg)!important;color:#7a5200!important}
