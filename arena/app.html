@@ -1144,7 +1144,7 @@ function zeichneLauf(job) {
     el("div", { class: "al-kopf" },
       el("span", { class: "al-puls" }),
       el("div", { class: "al-titel" }, el("b", {}, haelt ? "Wird angehalten …" : "Benchmark läuft"),
-        el("span", {}, haelt ? `${name(job.modell)} rechnet noch die aktuelle Antwort fertig – danach ist Schluss, alles bisher Gerechnete bleibt gespeichert.` : `${name(job.modell)} · ${job.modus ? MODI[job.modus].name : "startet …"}`)),
+        el("span", {}, haelt ? `${name(job.modell)} wird gestoppt – die laufende Antwort wird abgebrochen und nicht gewertet, alles bisher Gerechnete bleibt gespeichert.` : `${name(job.modell)} · ${job.modus ? MODI[job.modus].name : "startet …"}`)),
       el("div", { class: "al-prozent" }, el("b", {}, Math.floor(p * 100) + " %"), el("small", {}, job.rest_s ? restText(job.rest_s) : "Restzeit wird berechnet …"))),
     el("div", { class: "fortschritt al-balken" }, el("i", { style: `width:${p * 100}%` })),
     el("div", { class: "al-fuss" },

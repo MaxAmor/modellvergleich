@@ -376,6 +376,7 @@
     [/^(\d+) Modelle komplett neu rechnen$/, "Recompute $1 models completely"], [/^(\d+) Modelle antreten lassen$/, "Run $1 models"],
     [/^Die vorhandenen Ergebnisse von (\d+) Modell(?:en)? in (\d+) Datens(?:atz|ätzen) \(gewählte Modi\) werden gelöscht und komplett neu gerechnet\. Fortfahren\?$/, "The existing results of $1 model(s) in $2 dataset(s) (selected modes) will be deleted and recomputed completely. Continue?"],
     [/^noch ca\. (.+) (h|min|s)$/, "about $1 $2 left"],
+    [/^(.+) wird gestoppt – die laufende Antwort wird abgebrochen und nicht gewertet, alles bisher Gerechnete bleibt gespeichert\.$/, "$1 is being stopped – the current answer is aborted and not scored; everything computed so far stays saved."],
     [/^(.+) rechnet noch die aktuelle Antwort fertig – danach ist Schluss, alles bisher Gerechnete bleibt gespeichert\.$/, "$1 is finishing the current answer – then it stops; everything computed so far stays saved."],
     [/^(.+) wird in den Grafikspeicher geladen – die erste Antwort dauert etwas länger …$/, "$1 is being loaded into graphics memory – the first answer takes a little longer …"],
     [/^Trefferquote von (.+) in diesem Lauf bisher$/, "Accuracy of $1 in this run so far"],

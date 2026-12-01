@@ -7,7 +7,10 @@
   const T = (s) => (window.SPRACHE ? window.SPRACHE.t(s) : s);
   const V = { seq: 0, aufbau: {}, laedt: {}, modell: null, tokens: [], antwort: null, letzte: null, pulse: [], offset: 0, timer: null, raf: 0, box: null,
               canvas: null, strip: null, spark: null, kopf: null, statistik: null, phase: "warten", wertung: null, prompt: null, sichtbar: false, tokS: null,
+              boot: null, holt: false, imBild: true, zeig: 0, neu: [], dirty: 0, zuletzt: 0, netzNeu: true, statisch: null, sum: null,
               wahl: null, fest: false, insp: null };   // wahl: Schicht-Inspektor (Index, "ein" = Einbettung, "aus" = Ausgabe)
+  const RUHIG = window.matchMedia?.("(prefers-reduced-motion: reduce)");   // weniger Bewegung: keine wandernden Impulse
+  const FPS = 30;
   const VERZ = 0.7;   // s: Wiedergabe-Verzögerung, damit die Token eines Abrufs im echten Abstand laufen
   const FARBE = { attention: "#4da3ff", lokal: "#38c5d8", linear: "#a07cff", ssm: "#c76cf0", ffn: "#2fcf8a", moe: "#2fcf8a", denken: "#b48cff" };
   const TYP_NAME = { attention: "volle Attention", lokal: "Sliding-Window-Attention", linear: "lineare Attention (rekurrent)", ssm: "Mamba / Zustandsraum" };
@@ -39,6 +42,8 @@
       el("p", { class: "in-echt" }, "Echt: Aufbau aus der Modelldatei, jedes Token mit seiner Wahrscheinlichkeit und den Alternativen von Ollama, Impulse im echten Token-Takt (0,7 s verzögert). " +
         "Nicht sichtbar, weil Ollama es nicht herausgibt: einzelne Neuronen, Attention-Gewichte, gewählte Experten.")));
     new ResizeObserver(() => groesse()).observe(V.canvas);
+    // nur rechnen, wenn die Karte zu sehen ist (nicht weggescrollt, Tab im Vordergrund)
+    new IntersectionObserver(([e]) => { V.imBild = e.isIntersecting; if (V.imBild) holen(); wecken(); }).observe(box);
     groesse();
   }
   function groesse() {
@@ -46,12 +51,15 @@
     const r = c.getBoundingClientRect(), d = window.devicePixelRatio || 1;
     c.width = Math.max(300, r.width) * d; c.height = Math.max(200, r.height) * d;
     const s = V.spark, rs = s.getBoundingClientRect(); s.width = Math.max(200, rs.width) * d; s.height = 56 * d;
+    V.netzNeu = true; V.dirty = 1;
   }
+  const aktiv = () => V.sichtbar && V.imBild && !document.hidden;
+  function wecken() { if (aktiv() && !V.raf) V.raf = requestAnimationFrame(rahmen); }
 
   async function aufbauHolen(tag) {
     if (V.aufbau[tag] || V.laedt[tag]) return;
     V.laedt[tag] = true;
-    try { V.aufbau[tag] = await api("api/innen/aufbau?modell=" + encodeURIComponent(tag)); kopfZeichnen(); if (V.wahl != null) inspektorZeichnen(); } catch { V.laedt[tag] = false; }
+    try { V.aufbau[tag] = await api("api/innen/aufbau?modell=" + encodeURIComponent(tag)); V.netzNeu = true; kopfZeichnen(); if (V.wahl != null) inspektorZeichnen(); } catch { V.laedt[tag] = false; }
   }
 
   function kopfZeichnen() {
@@ -81,22 +89,29 @@
 
   // ---- Daten holen
   async function holen() {
-    if (!V.sichtbar) return;
+    if (!aktiv() || V.holt) return;   // im Hintergrund nichts abholen – beim Zurückkommen wird nachgeholt
+    V.holt = true;
     let d;
-    try { d = await api("api/innen/live?seit=" + V.seq); } catch { return; }
+    try { d = await api("api/innen/live?seit=" + V.seq + (V.boot ? "&boot=" + encodeURIComponent(V.boot) : "")); } catch { return; } finally { V.holt = false; }
     V.offset = performance.now() / 1000 - d.jetzt;   // Serverzeit → Browserzeit
-    if (d.seq < V.seq) V.seq = 0;   // Server neu gestartet
-    for (const e of d.eintraege) verarbeite(e);
+    if (d.boot !== V.boot) V.boot = d.boot;   // Server neu gestartet: er hat dann schon ab 0 geliefert
+    const jetzt = performance.now() / 1000;
+    let nachholen = false;
+    // Lücke ohne neuen Antwort-Start: der Anfang fehlt – nicht an die vorige Antwort anhängen, sondern als eigene (unvollständige) zeigen
+    if (d.luecke && d.eintraege[0]?.typ !== "start") verarbeite({ typ: "start", modell: V.eingang?.modell || V.modell, titel: "", denken: false, z: d.eintraege[0].z }, jetzt);
+    for (const e of d.eintraege) nachholen = verarbeite(e, jetzt) || nachholen;
+    if (nachholen) planen(jetzt, neuAufbauen);
     V.seq = d.seq;
   }
-  function verarbeite(e) {
-    const tz = e.z + V.offset + VERZ;
+  // Einträge, deren Zeitpunkt schon vorbei ist (Karte war nicht zu sehen): ohne Animation übernehmen, danach einmal neu aufbauen
+  function verarbeite(e, jetzt) {
+    const tz = e.z + V.offset + VERZ, alt = tz < jetzt - 0.5;
     if (e.typ === "start") {
       aufbauHolen(e.modell);
       const ans = { modell: e.modell, titel: e.titel, start: tz, tokens: [], denken: e.denken, prompt: { start: tz }, wertung: null, verpasst: e.verpasst || 0 };
       V.eingang = ans;   // neue Token gehören ab jetzt zu dieser Antwort – angezeigt wird sie erst zu ihrem Zeitpunkt
-      planen(tz, () => { if (V.modell !== ans.modell) { V.wahl = null; V.fest = false; inspektorZeichnen(); } V.aktuell = ans; V.modell = ans.modell; V.tokens = ans.tokens; V.prompt = ans.prompt; V.wertung = null; V.phase = "laedt";
-        V.strip.replaceChildren(); kopfZeichnen(); sparkZeichnen(); statistikZeichnen(); });
+      planen(tz, () => { if (V.modell !== ans.modell) { V.wahl = null; V.fest = false; V.netzNeu = true; inspektorZeichnen(); } V.aktuell = ans; V.modell = ans.modell; V.tokens = ans.tokens; V.prompt = ans.prompt; V.wertung = null; V.phase = "laedt";
+        V.zeig = 0; V.neu = []; V.zeiten = []; V.sum = { n: 0, p: 0, knapp: 0, denk: 0, min: null }; V.strip.replaceChildren(); V.dirty = 1; });
     } else if (e.typ === "t") {
       const ans = V.eingang; if (!ans) return;
       const vorher = ans.tokens[ans.tokens.length - 1];
@@ -104,33 +119,59 @@
       if (!vorher) ans.prompt.bis = tz;
       ans.tokens.push(tok);
       if (ans.tokens.length > 20000) ans.tokens.shift();
+      if (alt) return true;
       V.pulse.push(tok);
       planen(tz, () => tokenZeigen(tok));
     } else if (e.typ === "ende") {
       const ans = V.eingang;
       if (ans) Object.assign(ans.prompt, { n: e.prompt_eval_count, s: (e.prompt_eval_duration || 0) / 1e9 });
-      planen(tz, () => { V.phase = "pruefen"; kopfZeichnen(); statistikZeichnen(); sparkZeichnen(); });   // Antwort fertig – jetzt wird sie gewertet
+      planen(tz, () => { V.phase = "pruefen"; V.dirty = 1; });   // Antwort fertig – jetzt wird sie gewertet
     } else if (e.typ === "wertung") {
-      planen(tz, () => { V.wertung = e.ok; V.phase = "fertig"; kopfZeichnen(); });
+      planen(tz, () => { V.wertung = e.ok; V.phase = "fertig"; V.dirty = 1; });
     }
+    return alt;
   }
-  const geplant = [];
-  function planen(t, f) { geplant.push([t, f]); }
+  const geplant = V.geplant = [];
+  let unsortiert = false;
+  function planen(t, f) { if (geplant.length && t < geplant[geplant.length - 1][0]) unsortiert = true; geplant.push([t, f]); }
+  // nach dem Nachholen: Leiste, Kandidaten und Zahlen der aktuellen Antwort einmal aus den Daten
+  function neuAufbauen() {
+    if (!V.aktuell) return;
+    V.zeig = 0; V.neu = []; V.sum = { n: 0, p: 0, knapp: 0, denk: 0, min: null }; V.strip.replaceChildren(); V.zeiten = [];
+    const bis = performance.now() / 1000, ts = V.tokens.filter((t) => t.tz <= bis);   // nur Fälliges – Späteres läuft noch einzeln ein
+    ts.forEach((t, i) => { t.g = 0; if (i < ts.length - 400) { t.g = 1; V.zeig++; zaehle(t); } else tokenZeigen(t); });
+    V.pulse = []; V.dirty = 1;
+  }
+  function zaehle(t) {   // laufende Summen je Antwort – Statistik ohne jedes Mal über alle Token zu gehen
+    const s = V.sum; if (!s || t.p == null) return;
+    const p = pct(t.p); s.n++; s.p += p; if (p < 0.5) s.knapp++; if (t.d) s.denk++;
+    if (!s.min || (!t.d && (s.min.d || t.p < s.min.p)) || (t.d && s.min.d && t.p < s.min.p)) s.min = t;   // unsicherste Stelle, Antwort-Token zuerst
+  }
 
   // ---- Darstellung je Token
   function tokenZeigen(tok) {
-    const p = tok.p == null ? null : pct(tok.p);
+    if (tok.g) return;   // schon gezeigt (z. B. beim Nachholen)
+    tok.g = 1;
     V.phase = tok.d ? "denkt" : "antwortet";
-    const n = V.tokens.filter((x) => x.tz <= tok.tz);
-    const letzte = n.slice(-12); if (letzte.length > 2) { const dt = letzte[letzte.length - 1].tz - letzte[0].tz; V.tokS = dt > 0 ? (letzte.length - 1) / dt : V.tokS; }
-    V.letzte = tok;
-    const span = el("span", { class: "in-tok" + (tok.d ? " denk" : ""), style: p != null ? `--p:${farbeP(p)}` : "",
-      title: (p != null ? `${sichtbarText(tok.t)} · ${zahlDe(p * 100, 1)} %\n` : "") + (tok.alt || []).map(([t, lp]) => `${sichtbarText(t)}  ${zahlDe(pct(lp) * 100, pct(lp) < 0.01 ? 2 : 1)} %`).join("\n") }, sichtbarText(tok.t));
-    V.strip.append(span);
-    while (V.strip.childElementCount > 400) V.strip.firstElementChild.remove();
+    V.zeig++; zaehle(tok);
+    const z = V.zeiten || (V.zeiten = []); z.push(tok.tz); if (z.length > 12) z.shift();   // Tempo aus den letzten 12 Abständen
+    if (z.length > 2) { const dt = z[z.length - 1] - z[0]; V.tokS = dt > 0 ? (z.length - 1) / dt : V.tokS; }
+    V.letzte = tok; V.neu.push(tok); V.dirty |= 2;
+  }
+  // gesammelte Token eines Frames auf einmal in die Leiste (ein Layout statt eines je Token)
+  function leisteFlush() {
+    if (!V.neu.length) return;
+    const neu = V.neu.length > 400 ? V.neu.slice(-400) : V.neu; V.neu = [];
+    const frag = document.createDocumentFragment();
+    for (const tok of neu) frag.append(tokenSpan(tok));
+    V.strip.append(frag);
+    let zuviel = V.strip.childElementCount - 400; while (zuviel-- > 0) V.strip.firstElementChild.remove();
     V.strip.scrollTop = V.strip.scrollHeight;
-    kandidatenZeichnen(tok);
-    if (V.tokens.length % 4 === 0 || tok === V.tokens[V.tokens.length - 1]) { kopfZeichnen(); sparkZeichnen(); statistikZeichnen(); }
+  }
+  function tokenSpan(tok) {
+    const p = tok.p == null ? null : pct(tok.p);
+    return el("span", { class: "in-tok" + (tok.d ? " denk" : ""), style: p != null ? `--p:${farbeP(p)}` : "",
+      title: (p != null ? `${sichtbarText(tok.t)} · ${zahlDe(p * 100, 1)} %\n` : "") + (tok.alt || []).map(([t, lp]) => `${sichtbarText(t)}  ${zahlDe(pct(lp) * 100, pct(lp) < 0.01 ? 2 : 1)} %`).join("\n") }, sichtbarText(tok.t));
   }
   function kandidatenZeichnen(tok) {
     const a = V.aufbau[V.modell];
@@ -146,7 +187,7 @@
   function sparkZeichnen() {
     const c = V.spark; if (!c) return; const x = c.getContext("2d"), d = window.devicePixelRatio || 1, w = c.width, h = c.height;
     x.clearRect(0, 0, w, h);
-    const ts = V.tokens.filter((t) => t.tz <= performance.now() / 1000 && t.p != null).slice(-300);
+    const ts = V.tokens.slice(Math.max(0, V.zeig - 300), V.zeig).filter((t) => t.p != null);
     if (ts.length < 2) return;
     const sx = (i) => (i / (ts.length - 1)) * (w - 2 * d) + d;
     x.beginPath(); x.moveTo(sx(0), h);
@@ -157,12 +198,9 @@
     ts.forEach((t, i) => { if (t.d) { x.fillStyle = "rgba(180,140,255,.5)"; x.fillRect(sx(i) - d / 2, h - 3 * d, d, 3 * d); } });
   }
   function statistikZeichnen() {
-    const ts = V.tokens.filter((t) => t.tz <= performance.now() / 1000 && t.p != null);
-    if (!ts.length) { V.statistik.replaceChildren(); return; }
-    const denk = ts.filter((t) => t.d).length, antw = ts.length - denk, verpasst = V.aktuell?.verpasst || 0;
-    const p = ts.map((t) => pct(t.p)), schnitt = p.reduce((a, b) => a + b, 0) / p.length;
-    const unsicher = ts.filter((t) => !t.d).sort((a, b) => a.p - b.p)[0] || ts.slice().sort((a, b) => a.p - b.p)[0];
-    const knapp = ts.filter((t) => pct(t.p) < 0.5).length;
+    const s = V.sum;   // laufende Summen (zaehle) statt jedes Mal über alle Token
+    if (!s?.n) { V.statistik.replaceChildren(); return; }
+    const denk = s.denk, antw = s.n - denk, schnitt = s.p / s.n, unsicher = s.min, knapp = s.knapp, verpasst = V.aktuell?.verpasst || 0;
     V.statistik.replaceChildren(...[
       verpasst ? el("span", { class: "in-verpasst", title: "Die Ansicht wurde mitten in dieser Antwort geöffnet – deren Anfang liegt nicht mehr im Puffer. Die Werte gelten ab dem Einstieg." }, `ab Token ${zahlDe(verpasst + 1)} dieser Antwort`) : null,
       el("span", {}, el("b", {}, zahlDe(schnitt * 100, 1) + " %"), " Ø Sicherheit"),
@@ -177,46 +215,113 @@
   // ---- Netz zeichnen (Canvas)
   function rahmen() {
     V.raf = 0;
-    if (!V.sichtbar || document.hidden) return;
-    const jetzt = performance.now() / 1000;
-    geplant.sort((a, b) => a[0] - b[0]);
-    while (geplant.length && geplant[0][0] <= jetzt) geplant.shift()[1]();
-    netz(jetzt);
+    if (!aktiv()) return;
     V.raf = requestAnimationFrame(rahmen);
+    const jetzt = performance.now() / 1000;
+    if (jetzt - V.zuletzt < 1 / FPS - 0.004) return;   // höchstens 30 Bilder/s
+    V.zuletzt = jetzt;
+    if (unsortiert) { geplant.sort((a, b) => a[0] - b[0]); unsortiert = false; }
+    let k = 0;
+    while (k < geplant.length && geplant[k][0] <= jetzt) { try { geplant[k++][1](); } catch (e) { console.error(e); } }   // ein Fehler darf die Schlange nicht blockieren
+    if (k) geplant.splice(0, k);
+    if (V.dirty & 2) { leisteFlush(); V.kandOffen = V.statOffen = true; }
+    if (V.kandOffen && V.letzte && jetzt - (V.kandZeit || 0) > 0.1) { V.kandZeit = jetzt; V.kandOffen = false; kandidatenZeichnen(V.letzte); }   // ≤ 10×/s
+    if ((V.dirty & 1) || (V.statOffen && jetzt - (V.statZeit || 0) > 0.4)) { V.statZeit = jetzt; V.statOffen = false; kopfZeichnen(); sparkZeichnen(); statistikZeichnen(); }
+    V.dirty = 0;
+    netz(jetzt);
   }
   // Lage der Schichten im Canvas – fürs Zeichnen und für den Inspektor (Treffer unter der Maus)
   function lage(a, w, h, d) {
-    const n = a.schichten.length, links = 70 * d, rechts = w - 56 * d, oben = 26 * d, unten = h - 24 * d, H = unten - oben;
+    const n = a.schichten.length, links = 70 * d, rechts = w - 56 * d, unten = h - 24 * d;
+    const oben = (12 + 14 * legende(V.canvas.getContext("2d"), a, w, d, false)) * d, H = unten - oben;   // Legende kann umbrechen (schmale Ansicht)
     const sp = (rechts - links) / n, bw = Math.max(2 * d, Math.min(sp * 0.62, 22 * d));
     return { n, links, rechts, oben, unten, H, sp, bw, lx: (i) => links + sp * (i + 0.5), ein: 36 * d, aus: w - 30 * d };
   }
   function netz(jetzt) {
-    const c = V.canvas, x = c.getContext("2d"), d = window.devicePixelRatio || 1, w = c.width, h = c.height;
-    x.clearRect(0, 0, w, h);
-    const a = V.aufbau[V.modell];
-    if (!a) { x.fillStyle = "rgba(255,255,255,.5)"; x.font = `${13 * d}px system-ui`; x.fillText(T(V.modell ? "lese den Aufbau des Modells …" : "wartet auf die erste Antwort …"), 16 * d, h / 2); return; }
-    const { n, oben, unten, H, bw, lx } = lage(a, w, h, d);
-    const maxP = Math.max(...a.schichten.map((s) => Object.values(s.parameter).reduce((p, q) => p + q, 0)));
-    // Laufposition aller Impulse: Token k läuft im Zeitraum [tz, tz + dauer] von der Einbettung bis zur Ausgabe
-    const aktiv = [];
+    const c = V.canvas, d = window.devicePixelRatio || 1, w = c.width, h = c.height;
+    const a = V.aufbau[V.modell], ruhig = !!RUHIG?.matches;
     V.pulse = V.pulse.filter((t) => t.tz + t.dauer + 0.6 > jetzt);
-    for (const t of V.pulse) { const f = (jetzt - t.tz) / t.dauer; if (f >= -0.02 && f <= 1.25) aktiv.push([t, f]); }
-    // Prompt-Phase: alle Schichten lesen parallel (echter Zeitraum zwischen Anfrage und erstem Token)
-    const liest = V.prompt && !V.prompt.bis && V.phase === "laedt";
-    const glut = new Float32Array(n);
-    for (const [t, f] of aktiv) { const pos = f * (n + 1) - 0.5; for (let i = Math.max(0, Math.floor(pos - 2)); i <= Math.min(n - 1, Math.ceil(pos + 2)); i++) glut[i] = Math.max(glut[i], Math.max(0, 1 - Math.abs(i - pos) / 1.6)); }
+    const liest = !!(V.prompt && !V.prompt.bis && V.phase === "laedt");
+    const bewegt = liest || V.pulse.some((t) => jetzt >= t.tz - 0.05);
+    if (!bewegt && !V.netzNeu && !V.warBewegt) return;   // nichts in Bewegung: letztes Bild stehen lassen
+    V.warBewegt = bewegt; V.netzNeu = false;
+    // ruhender Zustand einmal vorzeichnen – ändert sich nur mit Modell oder Größe
+    const schluessel = `${V.modell}|${w}|${h}|${!!a}|${V.aufbau[V.modell] ? 1 : 0}`;
+    if (!V.statisch || V.statisch.k !== schluessel) {
+      const o = document.createElement("canvas"); o.width = w; o.height = h;
+      zeichneNetz(o.getContext("2d"), a, w, h, d, jetzt, false, false, true);
+      V.statisch = { k: schluessel, c: o };
+    }
+    const x = c.getContext("2d");
+    x.clearRect(0, 0, w, h); x.drawImage(V.statisch.c, 0, 0);
+    if (a) zeichneNetz(x, a, w, h, d, jetzt, liest, ruhig, false);
+  }
+  function zeichneNetz(x, a, w, h, d, jetzt, liest, ruhig, basis) {
+    if (!a) { x.fillStyle = "rgba(255,255,255,.5)"; x.font = `${13 * d}px system-ui`; x.fillText(T(V.modell ? "lese den Aufbau des Modells …" : "wartet auf die erste Antwort …"), 16 * d, h / 2); return; }
+    const { n, links, rechts, oben, unten, H, bw, lx } = lage(a, w, h, d);   // dieselbe Geometrie wie der Inspektor (Treffer per Maus)
+    const nrSchritt = Math.ceil(n / Math.max(4, Math.min(16, Math.floor((rechts - links) / (22 * d)))));   // Schichtnummern ohne Überlappung
+    const maxP = Math.max(...a.schichten.map((s) => Object.values(s.parameter).reduce((p, q) => p + q, 0)));
+    if (!basis) {   // Vordergrund über dem vorgezeichneten Ruhebild: nur Leuchtendes und Impulse
+      // Laufposition aller Impulse: Token k läuft im Zeitraum [tz, tz + dauer] von der Einbettung bis zur Ausgabe
+      const aktiv = [];
+      for (const t of V.pulse) { const f = (jetzt - t.tz) / t.dauer; if (f >= -0.02 && f <= 1.25) aktiv.push([t, f]); }
+      const glut = new Float32Array(n);
+      if (ruhig) { if (aktiv.length) glut.fill(0.5); }   // weniger Bewegung: alle Schichten ruhig hervorgehoben, solange Token entstehen
+      else for (const [, f] of aktiv) { const pos = f * (n + 1) - 0.5; for (let i = Math.max(0, Math.floor(pos - 2)); i <= Math.min(n - 1, Math.ceil(pos + 2)); i++) glut[i] = Math.max(glut[i], Math.max(0, 1 - Math.abs(i - pos) / 1.6)); }
+      // Prompt-Phase: alle Schichten lesen parallel (echter Zeitraum zwischen Anfrage und erstem Token)
+      if (liest) { x.fillStyle = `rgba(255,190,90,${ruhig ? 0.3 : 0.3 * Math.sin(jetzt * 8) ** 2})`; x.beginPath(); x.roundRect(29 * d, oben, 14 * d, H, 5 * d); x.fill(); }
+      const aus = Math.max(0, ...aktiv.map(([, f]) => f > 0.92 && f < 1.15 ? 1 - Math.abs(f - 1.03) * 6 : 0));
+      if (aus > 0) { x.fillStyle = `rgba(95,224,160,${0.6 * aus})`; x.beginPath(); x.roundRect(w - 37 * d, oben, 14 * d, H, 5 * d); x.fill(); }
+      for (let i = 0; i < n; i++) {
+        const g = glut[i] + (liest ? (ruhig ? 0.5 : 0.35 + 0.25 * Math.sin(jetzt * 6 + i * 0.3)) : 0);
+        if (g > 0.05) schicht(x, a, i, Math.min(1, g), lx(i), bw, oben, H, maxP, d, true);
+      }
+      if (!ruhig) for (const [t, f] of aktiv) {   // Impulse: Punkt im Residual-Strom, Farbe nach Wahrscheinlichkeit (Denk-Token violett); Hof statt teurem shadowBlur
+        const xx = 36 * d + (w - 66 * d) * Math.min(1, Math.max(0, f)), alpha = f > 1 ? Math.max(0, 1 - (f - 1) * 4) : 1;
+        x.fillStyle = t.d ? FARBE.denken : farbeP(pct(t.p ?? 0));
+        x.globalAlpha = alpha * 0.25; x.beginPath(); x.arc(xx, oben + H / 2, 10 * d, 0, 7); x.fill();
+        x.globalAlpha = alpha; x.beginPath(); x.arc(xx, oben + H / 2, 4.5 * d, 0, 7); x.fill(); x.globalAlpha = 1;
+      }
+      if (liest) { x.font = `${10.5 * d}px system-ui`; x.fillStyle = "rgba(255,210,140,.9)"; x.textAlign = "right"; x.fillText(T("liest den Prompt – alle Schichten gleichzeitig"), w - 12 * d, 16.5 * d); }
+      if (V.wahl != null) {   // Inspektor-Auswahl hervorheben
+        const rand = V.wahl === "ein" || V.wahl === "aus", xx = V.wahl === "ein" ? 36 * d : V.wahl === "aus" ? w - 30 * d : lx(V.wahl), b = rand ? 14 * d : bw;
+        x.strokeStyle = "#ffd36b"; x.lineWidth = 2 * d; x.beginPath(); x.roundRect(xx - b / 2 - 3 * d, oben - 4 * d, b + 6 * d, H + 8 * d, 5 * d); x.stroke();
+      }
+      return;
+    }
+    // ---- Ruhebild (einmal je Modell und Größe)
     // Residual-Strom
     x.strokeStyle = "rgba(120,170,255,.16)"; x.lineWidth = 1 * d;
     x.beginPath(); x.moveTo(30 * d, oben + H / 2); x.lineTo(w - 20 * d, oben + H / 2); x.stroke();
     // Einbettung / Ausgabe
     const kasten = (xx, titel, fuell) => { x.fillStyle = fuell; x.beginPath(); x.roundRect(xx - 7 * d, oben, 14 * d, H, 5 * d); x.fill(); x.save(); x.translate(xx, unten + 14 * d); x.fillStyle = "rgba(255,255,255,.55)"; x.font = `${10 * d}px system-ui`; x.textAlign = "center"; x.fillText(titel, 0, 0); x.restore(); };
-    kasten(36 * d, T("Einbettung"), liest ? `rgba(255,190,90,${0.35 + 0.3 * Math.sin(jetzt * 8) ** 2})` : "rgba(255,190,90,.35)");
-    kasten(w - 30 * d, T("Ausgabe"), `rgba(95,224,160,${0.3 + 0.6 * Math.max(...aktiv.map(([, f]) => f > 0.92 && f < 1.15 ? 1 - Math.abs(f - 1.03) * 6 : 0), 0)})`);
+    kasten(36 * d, T("Einbettung"), "rgba(255,190,90,.35)");
+    kasten(w - 30 * d, T("Ausgabe"), "rgba(95,224,160,.3)");
     // Schichten
     for (let i = 0; i < n; i++) {
+      schicht(x, a, i, 0, lx(i), bw, oben, H, maxP, d, false);
+      if (n <= 64 && ((i % nrSchritt === 0 && n - 1 - i >= nrSchritt) || i === n - 1)) { x.fillStyle = "rgba(255,255,255,.45)"; x.font = `${9 * d}px system-ui`; x.textAlign = "center"; x.fillText(String(i + 1), lx(i), unten + 14 * d); }
+    }
+    legende(x, a, w, d, true);
+  }
+  // Legende; bricht auf schmalen Bildschirmen um. Liefert die Zeilenzahl (bestimmt, wo die Schichten beginnen).
+  function legende(x, a, w, d, zeichnen) {
+    const typen = [...new Set(a.schichten.map((s) => s.typ))];
+    x.font = `${10.5 * d}px system-ui`; x.textAlign = "left";
+    const start = (w < 520 * d ? 12 : 70) * d; let lx2 = start, zeile = 0;
+    for (const k of [...typen, a.experten ? "moe" : "ffn"]) {
+      const t = T(k === "moe" ? `Experten (${a.experten_aktiv} von ${a.experten} je Token)` : k === "ffn" ? "Feed-Forward" : TYP_NAME[k] || k), b = x.measureText(t).width + 13 * d;
+      if (lx2 > start && lx2 + b > w - 8 * d) { lx2 = start; zeile++; }
+      if (zeichnen) { const y = (8 + 14 * zeile) * d; x.fillStyle = FARBE[k]; x.fillRect(lx2, y, 9 * d, 9 * d); x.fillStyle = "rgba(255,255,255,.7)"; x.fillText(t, lx2 + 13 * d, y + 8.5 * d); }
+      lx2 += b + 17 * d;
+    }
+    return zeile + 1;
+  }
+  // eine Schicht: Misch-Teil (Attention/SSM, Höhe nach echten Parametern, Köpfe als Streifen) und Feed-Forward bzw. Experten-Raster
+  function schicht(x, a, i, g, mitte, bw, oben, H, maxP, d, leuchten) {
+    {
       const s = a.schichten[i], p = s.parameter, mix = (p.attention || 0) + (p.ssm || 0), ffn = p.ffn || 0, ges = mix + ffn || 1;
-      const hs = H * (0.55 + 0.45 * ges / maxP), y0 = oben + (H - hs) / 2, hMix = hs * (mix / ges), xx = lx(i) - bw / 2;
-      const g = glut[i] + (liest ? 0.35 + 0.25 * Math.sin(jetzt * 6 + i * 0.3) : 0);
+      const hs = H * (0.55 + 0.45 * ges / maxP), y0 = oben + (H - hs) / 2, hMix = hs * (mix / ges), xx = mitte - bw / 2;
       x.globalAlpha = 0.38 + 0.62 * Math.min(1, g);
       x.fillStyle = FARBE[s.typ] || FARBE.attention; x.beginPath(); x.roundRect(xx, y0, bw, hMix - 1 * d, 3 * d); x.fill();
       // Köpfe als Streifen (echte Anzahl), KV-Gruppen heller
@@ -227,28 +332,10 @@
       if (s.moe && a.experten) { const e = a.experten, sp2 = Math.ceil(Math.sqrt(e * bw / hf)), z = Math.ceil(e / sp2), cw = bw / sp2, ch = hf / z;
         x.fillStyle = FARBE.moe; for (let j = 0; j < e; j++) x.fillRect(xx + (j % sp2) * cw + 0.4 * d, yf + Math.floor(j / sp2) * ch + 0.4 * d, Math.max(0.6, cw - 0.8 * d), Math.max(0.6, ch - 0.8 * d));
       } else { x.fillStyle = FARBE.ffn; x.beginPath(); x.roundRect(xx, yf, bw, hf, 3 * d); x.fill(); }
-      if (g > 0.05) { x.globalAlpha = Math.min(0.9, g) * 0.9; x.shadowColor = "#fff"; x.shadowBlur = 14 * d; x.strokeStyle = "rgba(255,255,255,.85)"; x.lineWidth = 1.2 * d;
-        x.beginPath(); x.roundRect(xx, y0, bw, hs, 3 * d); x.stroke(); x.shadowBlur = 0; }
+      if (leuchten) { x.strokeStyle = "#fff"; x.globalAlpha = Math.min(0.9, g) * 0.3; x.lineWidth = 4 * d; x.beginPath(); x.roundRect(xx - 1.5 * d, y0 - 1.5 * d, bw + 3 * d, hs + 3 * d, 4 * d); x.stroke();
+        x.globalAlpha = Math.min(0.9, g) * 0.9; x.lineWidth = 1.2 * d; x.beginPath(); x.roundRect(xx, y0, bw, hs, 3 * d); x.stroke(); }   // Hof statt teurem shadowBlur
       x.globalAlpha = 1;
-      if (n <= 64 && (i % Math.ceil(n / 16) === 0 || i === n - 1)) { x.fillStyle = "rgba(255,255,255,.45)"; x.font = `${9 * d}px system-ui`; x.textAlign = "center"; x.fillText(String(i + 1), lx(i), unten + 14 * d); }
     }
-    // Inspektor-Auswahl hervorheben
-    if (V.wahl != null) {
-      const rand = V.wahl === "ein" || V.wahl === "aus", xx = V.wahl === "ein" ? 36 * d : V.wahl === "aus" ? w - 30 * d : lx(V.wahl), b = rand ? 14 * d : bw;
-      x.strokeStyle = "#ffd36b"; x.lineWidth = 2 * d; x.beginPath(); x.roundRect(xx - b / 2 - 3 * d, oben - 4 * d, b + 6 * d, H + 8 * d, 5 * d); x.stroke();
-    }
-    // Impulse: Punkt im Residual-Strom, Farbe nach Wahrscheinlichkeit (Denk-Token violett)
-    for (const [t, f] of aktiv) {
-      const xx = 36 * d + (w - 66 * d) * Math.min(1, Math.max(0, f)), alpha = f > 1 ? Math.max(0, 1 - (f - 1) * 4) : 1;
-      x.globalAlpha = alpha; x.fillStyle = t.d ? FARBE.denken : farbeP(pct(t.p ?? 0)); x.shadowColor = x.fillStyle; x.shadowBlur = 16 * d;
-      x.beginPath(); x.arc(xx, oben + H / 2, 4.5 * d, 0, 7); x.fill(); x.shadowBlur = 0; x.globalAlpha = 1;
-    }
-    // Legende
-    const typen = [...new Set(a.schichten.map((s) => s.typ))];
-    x.font = `${10.5 * d}px system-ui`; x.textAlign = "left"; let lx2 = 70 * d;
-    for (const k of [...typen, a.experten ? "moe" : "ffn"]) { x.fillStyle = FARBE[k]; x.fillRect(lx2, 8 * d, 9 * d, 9 * d); x.fillStyle = "rgba(255,255,255,.7)";
-      const t = T(k === "moe" ? `Experten (${a.experten_aktiv} von ${a.experten} je Token)` : k === "ffn" ? "Feed-Forward" : TYP_NAME[k] || k); x.fillText(t, lx2 + 13 * d, 16.5 * d); lx2 += x.measureText(t).width + 30 * d; }
-    if (liest) { x.fillStyle = "rgba(255,210,140,.9)"; x.textAlign = "right"; x.fillText(T("liest den Prompt – alle Schichten gleichzeitig"), w - 12 * d, 16.5 * d); }
   }
 
   // ---- Schicht-Inspektor: echte Daten der Modelldatei zur Schicht unter der Maus / per Pfeiltaste / per Tippen
@@ -281,7 +368,7 @@
   function waehle(w, fest = V.fest) {
     V.fest = w != null && fest;
     if (w === V.wahl) return;
-    V.wahl = w;
+    V.wahl = w; V.netzNeu = true;   // Hervorhebung neu zeichnen, auch wenn gerade nichts läuft
     inspektorZeichnen();
   }
   function inspektorEreignisse() {
@@ -369,9 +456,9 @@
       if (!an) { V.sichtbar = false; clearInterval(V.timer); V.timer = null; return; }
       bauen();
       if (!V.sichtbar) { V.sichtbar = true; holen(); V.timer = setInterval(holen, 300); groesse(); }
-      if (job.modell && job.modell !== V.modell && !V.antwort) { V.modell = job.modell; aufbauHolen(job.modell); kopfZeichnen(); }
-      if (!V.raf) V.raf = requestAnimationFrame(rahmen);
+      if (job.modell && job.modell !== V.modell && !V.aktuell) { V.modell = job.modell; V.netzNeu = true; aufbauHolen(job.modell); kopfZeichnen(); }
+      wecken();
     },
   };
-  document.addEventListener("visibilitychange", () => { if (!document.hidden && V.sichtbar && !V.raf) V.raf = requestAnimationFrame(rahmen); });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) { holen(); wecken(); } });
 })();

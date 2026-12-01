@@ -22,7 +22,13 @@ from arena import kern
 TOP = 8   # Kandidaten je Token (Ollama: top_logprobs)
 _cache: dict = {}
 _lock = threading.Lock()
-LIVE = {"seq": 0, "eintraege": collections.deque(maxlen=1500), "antwort": None, "aktiv": False, "titel": ""}
+LIVE = {"seq": 0, "eintraege": collections.deque(maxlen=1500), "antwort": None, "aktiv": False, "titel": "", "stopp": None,
+        "boot": f"{time.time():.6f}"}   # boot: neue Kennung nach jedem Serverstart – der Browser fängt dann bei 0 an
+_live_lock = threading.Lock()
+
+
+class Abgebrochen(Exception):
+    """Lauf wurde angehalten, während das Modell noch schrieb – die Antwort zählt nicht und wird später neu gerechnet."""
 
 
 # ---------------------------------------------------------------- Aufbau
@@ -128,9 +134,10 @@ def aufbau(tag: str) -> dict:
 
 # ---------------------------------------------------------------- Live
 def _neu(e: dict):
-    LIVE["seq"] += 1
-    e["s"] = LIVE["seq"]
-    LIVE["eintraege"].append(e)
+    with _live_lock:   # Lauf-Thread schreibt, Server-Threads lesen
+        LIVE["seq"] += 1
+        e["s"] = LIVE["seq"]
+        LIVE["eintraege"].append(e)
 
 
 def antwort_start(tag: str, titel: str, think: bool):
@@ -161,13 +168,25 @@ def wertung(ok, text: str = ""):
     _neu({"typ": "wertung", "ok": ok, "text": str(text or "")[:120], "z": time.time()})
 
 
-def live(seit: int) -> dict:
-    ein = [e for e in list(LIVE["eintraege"]) if e["s"] > seit]
-    if len(ein) > 600:
-        ein = ein[-600:]
-    a = LIVE["antwort"]
-    if a and a.get("eintrag") and (not ein or ein[0]["s"] > a["eintrag"]["s"]) and a["eintrag"]["s"] > seit:
-        # Einstieg mitten in einer (langen) Antwort: ihren Anfang mitliefern, damit die Ansicht sofort weiß, wozu die Token gehören
-        geliefert = sum(1 for e in ein if e["typ"] == "t")
-        ein = [{**a["eintrag"], "verpasst": max(0, a["n"] - geliefert)}] + ein
-    return {"seq": LIVE["seq"], "eintraege": ein, "jetzt": time.time(), "laeuft": a is not None}
+def live(seit: int, boot: str | None = None) -> dict:
+    """Einträge nach Nummer „seit“ (höchstens die letzten 600). Billig, wenn nichts Neues da ist: von hinten gelesen.
+    Passt „boot“ nicht (Server neu gestartet), gilt seit = 0."""
+    if boot and boot != LIVE["boot"]:
+        seit = 0
+    with _live_lock:
+        seq = LIVE["seq"]
+        ein = []
+        if seit < seq:
+            for e in reversed(LIVE["eintraege"]):
+                if e["s"] <= seit or len(ein) >= 600:
+                    break
+                ein.append(e)
+            ein.reverse()
+        a = LIVE["antwort"]
+        if a and a.get("eintrag") and (not ein or ein[0]["s"] > a["eintrag"]["s"]) and a["eintrag"]["s"] > seit:
+            # Einstieg mitten in einer (langen) Antwort: ihren Anfang mitliefern, damit die Ansicht sofort weiß, wozu die Token gehören
+            geliefert = sum(1 for e in ein if e["typ"] == "t")
+            ein = [{**a["eintrag"], "verpasst": max(0, a["n"] - geliefert)}] + ein
+    # luecke: zwischen „seit“ und dem ersten gelieferten Eintrag fehlt etwas (Browser war lange weg) – der Anfang der Antwort kann fehlen
+    return {"seq": seq, "boot": LIVE["boot"], "eintraege": ein, "luecke": bool(ein) and ein[0]["s"] > seit + 1,
+            "jetzt": time.time(), "laeuft": LIVE["antwort"] is not None}
