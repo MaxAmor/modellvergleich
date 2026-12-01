@@ -642,6 +642,15 @@ class Handler(BaseHTTPRequestHandler):
         if pfad == "/api/gpu":
             g = gpu_status()
             return self._json(200 if g else 404, g or {"fehler": "keine Auslastung verfügbar (GPU-Modus oder GPU-Server, siehe Einrichtung)"})
+        if pfad == "/api/laeufe":           # Lauf-Historie: alle Durchläufe mit Einstellungen
+            from arena import herausforderer as hf
+            return self._json(200, hf.laeufe())
+        if pfad == "/api/lauf":             # Ergebnisse nur aus einem Durchlauf
+            from arena import herausforderer as hf
+            try:
+                return self._json(200, hf.lauf_ergebnisse((parse_qs(urlparse(self.path).query).get("id") or [""])[0]))
+            except ValueError as fehler:
+                return self._json(404, {"fehler": str(fehler)})
         if pfad == "/api/pruefer/stand":    # vor einem Lauf: Prüfer verfügbar? (Schlüssel, Limit, Restguthaben)
             from arena import pruefer
             return self._json(200, pruefer.stand("frisch=1" in self.path))

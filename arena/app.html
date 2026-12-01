@@ -680,6 +680,20 @@ select option:has(.opt-av) > span:last-child, select selectedcontent > span:last
 .mw-av.rang-av{width:24px;height:24px;border-radius:7px;font-size:9.5px}
 .mw-av.rang-av img{padding:2px}
 .marke.ladefehler{background:color-mix(in srgb,#e5484d 14%,transparent);color:#c62a2f}
+.rang-sicht{display:inline-flex;gap:2px;padding:2px;border-radius:999px;background:rgba(20,30,60,.07);align-self:center}
+.rang-sicht button{border:0;background:transparent;font-size:12.5px;font-weight:700;padding:4px 12px;border-radius:999px;color:var(--ink-3);cursor:pointer}
+.rang-sicht button.an{background:#fff;color:var(--ink);box-shadow:0 1px 4px rgba(20,30,60,.12)}
+.lauf-liste{display:flex;flex-direction:column;gap:8px}
+.lauf-karte{border:1px solid var(--linie);border-radius:14px;background:rgba(255,255,255,.6);padding:10px 12px}
+.lauf-kopf{display:flex;align-items:center;gap:10px;flex-wrap:wrap;width:100%;border:0;background:none;padding:0;font:inherit;color:inherit;cursor:pointer;text-align:left}
+.lauf-pfeil{font-weight:800;transition:transform .15s;color:var(--ink-3)}.lauf-karte.offen .lauf-pfeil{transform:rotate(90deg)}
+.lauf-status{font-size:11.5px;font-weight:700;padding:1px 9px;border-radius:999px;background:rgba(20,30,60,.07)}
+.lauf-status.lauf-l{background:rgba(42,120,214,.13);color:#1d5fae}.lauf-status.lauf-f{background:var(--good-bg);color:#0b7a44}.lauf-status.lauf-a{background:var(--warn-bg);color:#7a5200}.lauf-status.lauf-e{background:var(--crit-bg);color:#a62828}
+.lauf-av{display:inline-flex;gap:3px}.lauf-kopf > .klein{margin-left:auto}
+.lauf-chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px}.lauf-chip{font-size:11.5px;padding:2px 8px;border-radius:999px;background:rgba(20,30,60,.06);color:var(--ink-2)}
+.lauf-chip.modus{background:rgba(42,120,214,.1);color:#1d5fae}
+.lauf-inhalt{margin-top:10px;display:flex;flex-direction:column;gap:10px}.lauf-ds > small{font-weight:700;color:var(--ink-2)}
+.lauf-tab td,.lauf-tab th{padding:6px 8px}
 .rang-modus{display:inline-flex;gap:4px;flex-wrap:wrap}.rang-modus .chip{font-size:12px;padding:3px 10px;border-radius:999px;border:1px solid var(--linie);background:var(--glas-2);color:var(--ink-2);cursor:pointer}
 .rang-modus .chip.an{background:var(--ink);color:#fff;border-color:transparent}
 .marke.denkt{background:rgba(160,124,255,.16);color:#6a3fd1;cursor:help}
@@ -1016,6 +1030,66 @@ function prueferWahl(mitKi) {
       st?.gesetzt ? el("button", { class: "cl-link", onclick: () => prueferStand(true) }, "neu prüfen") : null));
 }
 
+/* Rangliste: alles zusammen („Gesamt“) oder jeder Durchlauf für sich („Läufe“) */
+AR.rangSicht = (() => { try { return localStorage.getItem("mv-rang-sicht") === "laeufe" ? "laeufe" : "gesamt"; } catch { return "gesamt"; } })();
+AR.laeufe = null; AR.laeufeZeit = 0; AR.laufOffen = new Set(); AR.laufDaten = {};
+function sichtSchalter() {
+  return el("span", { class: "rang-sicht", role: "group", "aria-label": "Ansicht der Ergebnisse" }, [["gesamt", "Gesamt", "Alle Ergebnisse je Modell und Datensatz zusammen"], ["laeufe", "Läufe", "Jeder Durchlauf für sich – mit seinen Einstellungen"]].map(([k, t, tip]) =>
+    el("button", { class: AR.rangSicht === k ? "an" : "", title: tip, "aria-pressed": String(AR.rangSicht === k),
+      onclick: () => { AR.rangSicht = k; try { localStorage.setItem("mv-rang-sicht", k); } catch {} $("#ar-rang")._html = null; zeichneArena(); } }, t)));
+}
+const STATUS_LAUF = { laeuft: ["läuft", "lauf-l"], fertig: ["fertig", "lauf-f"], angehalten: ["angehalten", "lauf-a"], fehler: ["Fehler", "lauf-e"] };
+const datumZeit = (iso) => { try { return new Date(iso).toLocaleString(LOC(), { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }); } catch { return iso; } };
+const dauerText = (s) => s == null ? "" : s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min` : s >= 60 ? `${Math.round(s / 60)} min` : `${Math.round(s)} s`;
+async function zeichneLaeufe() {
+  const box = $("#ar-rang"), job = S.arena?.job || {};
+  const kopf = el("div", { style: "display:flex;align-items:baseline;gap:12px;margin-bottom:10px;flex-wrap:wrap" }, sichtSchalter(), el("h2", { style: "margin:0;font-size:20px" }, "Läufe"),
+    el("span", { class: "klein" }, "jeder Durchlauf für sich – nur die Antworten, die in diesem Lauf entstanden sind"));
+  if (!AR.laeufe || Date.now() - AR.laeufeZeit > (job.laeuft ? 4000 : 20000)) {
+    AR.laeufeZeit = Date.now();
+    try { AR.laeufe = await api("api/laeufe"); } catch { AR.laeufe = AR.laeufe || []; }
+    for (const id of AR.laufOffen) if (job.laeuft && job.lauf_id === id) delete AR.laufDaten[id];   // laufenden Lauf frisch holen
+  }
+  const liste = AR.laeufe || [];
+  if (!liste.length) { tausche(box, kopf, el("div", { class: "leerzustand" }, el("b", {}, "Noch keine Läufe"), "Ab jetzt wird jeder gestartete Benchmark hier mit seinen Einstellungen festgehalten.")); return; }
+  const karten = liste.slice(0, 40).map((l) => {
+    const [st, cls] = STATUS_LAUF[l.ende || "angehalten"] || [l.ende, ""];
+    const offen = AR.laufOffen.has(l.id), dauer = l.ende_zeit ? (new Date(l.ende_zeit) - new Date(l.start)) / 1000 : (Date.now() - new Date(l.start)) / 1000;
+    const neu = Math.max(0, (l.i || 0) - (l.vorher || 0));
+    const chips = [
+      ...(l.datensaetze || []).map((d) => el("span", { class: "lauf-chip" }, (S.datensaetze.find((x) => x.id === d) || {}).name || d)),
+      ...(l.modi || []).map((m) => el("span", { class: "lauf-chip modus" }, MODI[m]?.name || m)),
+      l.grenzen ? el("span", { class: "lauf-chip", title: "Token-Grenze je Antwort: direkt / mit Reasoning" }, `Grenze ${tokText(l.grenzen.antwort)} / ${tokText(l.grenzen.denken)}`) : null,
+      l.pruefer === false ? el("span", { class: "lauf-chip", title: "Freie Antworten ohne Prüfer-KI nur geschätzt" }, "ohne Prüfer") : null,
+      l.neu ? el("span", { class: "lauf-chip", title: "Vorhandene Ergebnisse der gewählten Modelle wurden verworfen" }, "komplett neu") : null];
+    const inhalt = offen ? laufTabelle(l) : null;
+    return el("div", { class: "lauf-karte" + (offen ? " offen" : "") },
+      el("button", { class: "lauf-kopf", "aria-expanded": String(offen), onclick: () => { offen ? AR.laufOffen.delete(l.id) : AR.laufOffen.add(l.id); box._html = null; zeichneLaeufe(); } },
+        el("span", { class: "lauf-pfeil" }, "›"), el("b", {}, datumZeit(l.start)), el("span", { class: "lauf-status " + cls }, st),
+        el("span", { class: "lauf-av" }, (l.modelle || []).slice(0, 8).map((t) => modellAv(t, "rang-av"))),
+        el("span", { class: "klein" }, `${(l.modelle || []).length} ${(l.modelle || []).length === 1 ? "Modell" : "Modelle"} · ${neu.toLocaleString(LOC())} neue Antworten · ${dauerText(dauer)}`)),
+      el("div", { class: "lauf-chips" }, chips.filter(Boolean)), inhalt, l.fehler ? el("div", { class: "box fehler", style: "margin-top:8px" }, l.fehler) : null);
+  });
+  tausche(box, kopf, el("div", { class: "lauf-liste" }, karten));
+}
+function laufTabelle(l) {
+  const d = AR.laufDaten[l.id];
+  if (!d) { api("api/lauf?id=" + encodeURIComponent(l.id)).then((x) => { AR.laufDaten[l.id] = x; $("#ar-rang")._html = null; zeichneLaeufe(); }).catch(() => {}); return lade("lädt Ergebnisse …", false); }
+  const teile = d.datensaetze.filter((x) => x.zeilen.length).map((x) => {
+    const name_ = (S.datensaetze.find((y) => y.id === x.datensatz) || {}).name || x.datensatz;
+    const modi = [...new Set(x.zeilen.flatMap((z) => Object.keys(z.modi)))];
+    const zeilen = x.zeilen.flatMap((z) => modi.filter((m) => z.modi[m]).map((m) => ({ tag: z.modell, m, g: z.modi[m].gesamt }))).sort((a, b) => (b.g.treffer ?? -1) - (a.g.treffer ?? -1));
+    return el("div", { class: "lauf-ds" }, el("small", {}, name_),
+      el("div", { class: "rang-scroll" }, el("table", { class: "rang lauf-tab" },
+        el("tr", {}, ["Modell", "Modus", x.typ === "fragen" ? "Richtig" : "Treffer", "Antworten", "Token", "Tok/s", ""].map((t) => el("th", {}, t))),
+        zeilen.map((z) => el("tr", {}, el("td", {}, el("span", { class: "nm" }, modellAv(z.tag, "rang-av"), el("b", {}, name(z.tag)))), el("td", {}, MODI[z.m]?.name || z.m),
+          el("td", {}, el("b", {}, pz(z.g.treffer))), el("td", {}, (z.g.anzahl || 0).toLocaleString(LOC())), el("td", {}, tokText(z.g.tokens_aus)), el("td", {}, z.g.tok_s == null ? "–" : zahl(z.g.tok_s, 0)),
+          el("td", {}, abgMarke(z.g.abgeschnitten), z.g.geschaetzt ? el("span", { class: "marke", title: `${z.g.geschaetzt} freie Antworten ohne Prüfer nur geschätzt` }, "teils geschätzt") : null,
+            z.m === "antwort" || z.m === "blind" ? denktMarke({ denkt: z.g.denkt_anteil, denkJe: z.g.denk_tokens_je, denkN: z.g.denk_gezaehlt }, "direkt") : null))))));
+  });
+  return el("div", { class: "lauf-inhalt" }, teile.length ? teile : el("p", { class: "klein" }, "In diesem Lauf wurden keine neuen Antworten gespeichert (alles war schon gerechnet oder er wurde sofort angehalten)."));
+}
+
 /* Ranglisten vergleichen immer einen Modus: Direkt, Reasoning usw. werden nicht vermischt
    (sonst zählt bei Modellen, die zusätzlich mit Reasoning gerechnet wurden, ein anderer Durchschnitt) */
 const RANG_GRUPPEN = { direkt: { name: "Direkt", modi: ["antwort", "blind"] }, denken: { name: "Mit Reasoning", modi: ["denken"] },
@@ -1188,7 +1262,7 @@ function zeichneArena() {
   }
   const scroll = document.querySelector("#ar-links .ma-liste.modelle")?.scrollTop || 0;
   if (tausche($("#ar-links"), ...L)) { const liste = document.querySelector("#ar-links .ma-liste.modelle"); if (liste && scroll) liste.scrollTop = scroll; }
-  if (mehrere) zeichneRanglisteMehrere(gewDs); else zeichneRangliste(ds);
+  if (AR.rangSicht === "laeufe") zeichneLaeufe(); else if (mehrere) zeichneRanglisteMehrere(gewDs); else zeichneRangliste(ds);
 }
 
 /* Fortschritt eines laufenden Vergleichs – oben über der Rangliste, bleibt beim Scrollen sichtbar */
@@ -1251,7 +1325,7 @@ function liveTeil(job) {
 /* Gesamt-Rangliste über mehrere Datensätze: je Datensatz die Trefferquote, dazu der Durchschnitt */
 async function zeichneRanglisteMehrere(liste) {
   const schluessel = liste.map((d) => d.id).join("|") + "|" + S.einst.demo;
-  const kopf = el("div", { style: "display:flex;align-items:baseline;gap:12px;margin-bottom:10px;flex-wrap:wrap" }, el("h2", { style: "margin:0;font-size:20px" }, "Gesamt-Rangliste"), el("span", { class: "klein" }, `${liste.length} Datensätze`));
+  const kopf = el("div", { style: "display:flex;align-items:baseline;gap:12px;margin-bottom:10px;flex-wrap:wrap" }, sichtSchalter(), el("h2", { style: "margin:0;font-size:20px" }, "Gesamt-Rangliste"), el("span", { class: "klein" }, `${liste.length} Datensätze`));
   // neu laden bei anderer Auswahl; während eines Laufs im Hintergrund auffrischen – die alten Zahlen bleiben so lange stehen (kein Flackern)
   if (AR.mehr.schluessel !== schluessel || (AR.mehr.alt && !AR.mehr.laedt)) {
     if (AR.mehr.schluessel === schluessel) { AR.mehr.alt = false; AR.mehr.laedt = true; }
@@ -1333,7 +1407,7 @@ function zeichneRangliste(ds) {
   const zeilen = alle.map((x) => { const da = gm.filter((k) => x.modi[k]);
     return { tag: x.modell, vorl: !x.fertig, gb: x.vram_gb, lade: x.ladefehler, fehlt: !da.length && !x.ladefehler, ...werte(x.modi, da), modus: Object.fromEntries(nur.map((k) => [k, x.modi[k]?.gesamt?.treffer])), ...tokenVon(x.modi, da) }; })
     .sort((a, b) => (!!a.lade - !!b.lade) || (a.fehlt - b.fehlt) || (b.treffer ?? -1) - (a.treffer ?? -1));
-  const kopf = el("div", { style: "display:flex;align-items:baseline;gap:12px;margin-bottom:10px;flex-wrap:wrap" }, el("h2", { style: "margin:0;font-size:20px" }, "Rangliste"), el("span", { class: "klein" }, ds.name), RG.schalter, tokGesamt(zeilen));
+  const kopf = el("div", { style: "display:flex;align-items:baseline;gap:12px;margin-bottom:10px;flex-wrap:wrap" }, sichtSchalter(), el("h2", { style: "margin:0;font-size:20px" }, "Rangliste"), el("span", { class: "klein" }, ds.name), RG.schalter, tokGesamt(zeilen));
   if (!zeilen.length) { tausche($("#ar-rang"), kopf, el("div", { class: "leerzustand" }, el("b", {}, "Noch keine Ergebnisse"), "Wähle links Modelle und lass sie antreten. Beim ersten Durchlauf wird jedes Modell auf allen Antworten bewertet.")); return; }
   const maxT = Math.max(...zeilen.map((z) => z.treffer || 0), 0.01), laeuft = J.job?.laeuft;
   const tab = el("table", { class: "rang" },
@@ -1355,7 +1429,7 @@ function zeichneRanglisteFragen(ds) {
     return { tag: x.modell, vorl: !x.fertig, gb: x.vram_gb, lade: x.ladefehler, fehlt: !da.length && !x.ladefehler, treffer: avg((y) => y.treffer), je: Object.fromEntries(fm.filter((k) => x.modi[k]).map((k) => [k, x.modi[k].gesamt.treffer])), rechnungen: x.modi.rechner?.gesamt?.rechnungen,
       ohneWz: x.modi.rechner?.gesamt?.ohne_werkzeug, sek: avg((y) => y.sekunden), ...tokenVon(x.modi, da), geschaetzt: da.reduce((a, k) => a + (x.modi[k].gesamt.geschaetzt || 0), 0), themen: x.modi[da[0]]?.themen || {} }; })
     .sort((a, b) => (!!a.lade - !!b.lade) || (a.fehlt - b.fehlt) || (b.treffer ?? -1) - (a.treffer ?? -1));
-  const kopf = el("div", { style: "display:flex;align-items:baseline;gap:12px;margin-bottom:10px;flex-wrap:wrap" }, el("h2", { style: "margin:0;font-size:20px" }, "Rangliste"), el("span", { class: "klein" }, ds.name + " · Fragen"), RG.schalter, tokGesamt(zeilen));
+  const kopf = el("div", { style: "display:flex;align-items:baseline;gap:12px;margin-bottom:10px;flex-wrap:wrap" }, sichtSchalter(), el("h2", { style: "margin:0;font-size:20px" }, "Rangliste"), el("span", { class: "klein" }, ds.name + " · Fragen"), RG.schalter, tokGesamt(zeilen));
   if (!zeilen.length) { tausche($("#ar-rang"), kopf, el("div", { class: "leerzustand" }, el("b", {}, "Noch keine Ergebnisse"), "Wähle links Modelle und lass sie antreten – jedes Modell beantwortet alle Fragen.")); return; }
   const themen = (ds.faecher || []).slice(0, 6), maxT = Math.max(...zeilen.map((z) => z.treffer || 0), 0.01);
   const tab = el("table", { class: "rang" },

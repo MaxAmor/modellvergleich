@@ -367,6 +367,12 @@
     "Nur geschätzt über Wortüberlappung mit der Soll-Lösung – kostenlos, bei Rechenwegen ungenau.": "Only estimated via word overlap with the reference solution – free, inaccurate for worked solutions.",
     "Freie Antworten werden in diesem Lauf ohne Prüfer-KI nur geschätzt": "Free answers are only estimated without AI grader in this run",
     "braucht Prüfer": "needs grader", "Kein Prüfer-Schlüssel hinterlegt.": "No grader key stored.",
+    "Ansicht der Ergebnisse": "Results view", "Gesamt": "Overall", "Läufe": "Runs", "Alle Ergebnisse je Modell und Datensatz zusammen": "All results per model and dataset combined",
+    "Jeder Durchlauf für sich – mit seinen Einstellungen": "Every run on its own – with its settings", "jeder Durchlauf für sich – nur die Antworten, die in diesem Lauf entstanden sind": "every run on its own – only the answers produced in that run",
+    "Noch keine Läufe": "No runs yet", "Ab jetzt wird jeder gestartete Benchmark hier mit seinen Einstellungen festgehalten.": "From now on every benchmark you start is recorded here with its settings.",
+    "angehalten": "stopped", "Token-Grenze je Antwort: direkt / mit Reasoning": "Token limit per answer: direct / with reasoning", "ohne Prüfer": "without grader",
+    "Freie Antworten ohne Prüfer-KI nur geschätzt": "Free answers only estimated without AI grader", "komplett neu": "recomputed", "Vorhandene Ergebnisse der gewählten Modelle wurden verworfen": "Existing results of the selected models were discarded",
+    "Modus": "Mode", "In diesem Lauf wurden keine neuen Antworten gespeichert (alles war schon gerechnet oder er wurde sofort angehalten).": "No new answers were stored in this run (everything was computed already or it was stopped right away).",
     "Keine Antwort (leer)": "No answer (empty)",
     " – älteres Modell, neuere sind meist besser": " – older model, newer ones are usually better", "Modell hat keinen Reasoning-Modus": "Model has no reasoning mode", "Modell kann keine Bilder lesen": "Model can’t read images",
   };
@@ -483,6 +489,7 @@
     [/^(?:(\d+) von (\d+) Fragen haben eine freie Antwort|Der Datensatz hat Fragen mit freier Antwort) – sicher bewerten kann sie nur die Prüfer-KI\. ?(Gerade nicht verfügbar, ohne Prüfer wird nur geschätzt\. )?(.*)$/,
       "$1/$2 questions have a free answer – only the AI grader can grade them reliably. $3$4", true],
     [/^Gerade nicht verfügbar, ohne Prüfer wird nur geschätzt\. $/, "Currently unavailable – without grader answers are only estimated. "],
+    [/^Grenze (.+) \/ (.+)$/, "limit $1 / $2"], [/^(\d+) (Modell|Modelle) · (.+) neue Antworten · (.+)$/, "$1 model(s) · $3 new answers · $4"],
     [/^Bewertungen · (.+)$/, "gradings · $1"], [/^· ([\d.,]+) Antworten$/, "· $1 answers"], [/^(.+) Mrd\. Parameter$/, "$1 B parameters"],
     [/^(.+) · (\d+) P\. · (\d+) Antworten$/, "$1 · $2 pts. · $3 answers"], [/^Restzeit: (.+)$/, "Time left: $1"],
   ];

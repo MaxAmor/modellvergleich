@@ -492,6 +492,7 @@ def _lauf(ds: str, tag: str, modi: tuple, eintraege: list[dict]):
                 lauf[e["id"]] = {k: r.get(k) for k in ("gueltig", "punkte", "note", "note_modell", "feedback", "tipp", "sekunden", "abbildung", "abgeschnitten", "grenze", "grenze_art", "tokens_aus", "tokens_ein", "gen_s", "denk_tokens") if (k != "abbildung" or r.get(k)) and (k not in ("grenze", "grenze_art") or k in r)}
                 if not r.get("gueltig") and r.get("roh"):
                     lauf[e["id"]]["roh"] = str(r["roh"])[:300]   # Grund für „ungültig“ (Format, Fehler, Ladefehler) nachvollziehbar halten
+                lauf[e["id"]]["lauf"] = JOB.get("lauf_id")   # zu welchem Durchlauf die Antwort gehört (Lauf-Historie)
                 ref = (e.get("lehrkraft") or {}).get("note")
                 _live(r, (r.get("note") == ref) if r.get("gueltig") and ref is not None else (False if not r.get("gueltig") else None),
                       e.get("aufgabe_text") or e.get("aufgabe") or e["id"], f"Note {r.get('note')} · Referenz {ref}" if r.get("gueltig") else "ungültige Antwort")
@@ -561,6 +562,7 @@ def _lauf_fragen(ds: str, tag: str, liste: list[dict], ordner: Path, modi: tuple
                     r = {"gueltig": False, "antwort": f"FEHLER: {fehler}", "richtig": False, "sekunden": 0}
                 folge.clear()
                 lauf[f["id"]] = {k: r.get(k) for k in ("gueltig", "antwort", "richtig", "wertung", "erklaerung", "geschaetzt", "sekunden", "rechnungen", "hinweis", "abgeschnitten", "grenze", "grenze_art", "tokens_aus", "tokens_ein", "gen_s", "denk_tokens") if k in r}
+                lauf[f["id"]]["lauf"] = JOB.get("lauf_id")   # zu welchem Durchlauf die Antwort gehört (Lauf-Historie)
                 _live(r, bool(r.get("richtig")), f.get("frage") or f["id"], ("Antwort: " + " ".join(str(r.get("antwort") or "").split())[:60]) if r.get("gueltig") else "ungültige Antwort")
                 JOB["i"] += 1
                 if (v := _vram_belegt()) is None:
@@ -636,6 +638,7 @@ def _lauf_alle(plaene: list, modelle: list[str]):
     finally:
         # wie der Lauf endete – auch für Skripte, die auf das Ende warten (ein sofortiges Anhalten ist sonst kaum zu sehen)
         JOB["ende"] = "fehler" if JOB.get("fehler") else "angehalten" if _stopp.is_set() else "fertig"
+        lauf_ende(JOB.get("lauf_id"), {"ende": JOB["ende"], "fehler": JOB.get("fehler"), "i": JOB.get("i"), "tok": JOB.get("tok_lauf")})
         JOB["laeuft"] = False
         _stopp.clear()
         kern.setze_grenzen(None)   # Grenzen gelten nur für diesen Lauf (Chat/Pipeline wieder mit Standardwerten)
@@ -692,11 +695,92 @@ def starte(ds, modelle: list[str], modi: list[str] | None = None, neu: bool = Fa
         JOB.clear()
         JOB["grenzen"] = g
         JOB["pruefer"] = fr.MIT_PRUEFER
+        JOB["lauf_id"] = lauf_neu({"datensaetze": liste, "modelle": list(modelle), "modi": sorted({m for _, mt in plaene for m in mt}),
+                                   "grenzen": g, "pruefer": fr.MIT_PRUEFER, "neu": bool(neu), "n": n, "vorher": erledigt})
         JOB.update(laeuft=True, datensatz=liste[0], datensaetze=liste, ds_nr=1, modelle=list(modelle), modi=list(plaene[0][1]), nr=1, modell=modelle[0], modus=None,
                    i=erledigt, n=n, typ="fragen" if set(plaene[0][1]) <= set(FRAGEN_MODI) else "bewertung",
                    start=time.time(), start_i=erledigt, fehler=None)
         threading.Thread(target=_lauf_alle, args=(plaene, list(modelle)), daemon=True).start()
     return status()
+
+
+# ---------------------------------------------------------------- Lauf-Historie
+LAEUFE_DATEI = einstellungen.DATEN_DIR / "laeufe.json"
+_laeufe_sperre = threading.Lock()
+
+
+def _laeufe_lesen() -> list[dict]:
+    try:
+        return json.loads(LAEUFE_DATEI.read_text(encoding="utf8"))
+    except Exception:
+        return []
+
+
+def _laeufe_schreiben(liste: list[dict]):
+    LAEUFE_DATEI.parent.mkdir(parents=True, exist_ok=True)
+    tmp = LAEUFE_DATEI.with_suffix(".tmp")
+    tmp.write_text(json.dumps(liste[:300], ensure_ascii=False), encoding="utf8")
+    tmp.replace(LAEUFE_DATEI)
+
+
+def lauf_neu(info: dict) -> str:
+    lid = datetime.now().strftime("%Y%m%d-%H%M%S")
+    with _laeufe_sperre:
+        liste = [x for x in _laeufe_lesen() if x.get("id") != lid]
+        liste.insert(0, {"id": lid, "start": datetime.now().isoformat(timespec="seconds"), "ende": None, **info})
+        _laeufe_schreiben(liste)
+    return lid
+
+
+def lauf_ende(lid: str | None, info: dict):
+    if not lid:
+        return
+    with _laeufe_sperre:
+        liste = _laeufe_lesen()
+        for x in liste:
+            if x.get("id") == lid:
+                x.update(info, ende_zeit=datetime.now().isoformat(timespec="seconds"))
+        _laeufe_schreiben(liste)
+
+
+def laeufe() -> list[dict]:
+    """Alle Durchläufe (neueste zuerst); der laufende mit aktuellem Stand."""
+    liste = _laeufe_lesen()
+    for x in liste:
+        if JOB.get("laeuft") and x.get("id") == JOB.get("lauf_id"):
+            x.update(ende="laeuft", i=JOB.get("i"), tok=JOB.get("tok_lauf"))
+    return liste
+
+
+def lauf_ergebnisse(lid: str) -> dict:
+    """Ergebnisse nur aus den Antworten dieses Durchlaufs – je Datensatz und Modell, dieselben Kennzahlen wie die Rangliste."""
+    info = next((x for x in laeufe() if x.get("id") == lid), None)
+    if not info:
+        raise ValueError("Lauf nicht gefunden")
+    aus = []
+    for ds in info.get("datensaetze") or []:
+        try:
+            fragen_ds = typ_von(ordner_von(ds)) == "fragen"
+            liste = lade_fragen(ordner_von(ds)) if fragen_ds else kern.lade_eintraege(ordner_von(ds))
+        except Exception:
+            continue
+        zeilen = []
+        for tag in info.get("modelle") or []:
+            p = datei(ds, tag)
+            if not p.exists():
+                continue
+            try:
+                d = json.loads(p.read_text(encoding="utf8"))
+            except Exception:
+                continue
+            nur = {m: {k: v for k, v in (x or {}).items() if v.get("lauf") == lid} for m, x in (d.get("laeufe") or {}).items()}
+            if not any(nur.values()):
+                continue
+            d2 = {**d, "laeufe": nur}
+            zeilen.append({"modell": tag, "antworten": sum(len(x) for x in nur.values()),
+                           "modi": auswerten_fragen(d2, liste) if fragen_ds else auswerten(d2, liste)})
+        aus.append({"datensatz": ds, "typ": "fragen" if fragen_ds else "bewertung", "zeilen": zeilen})
+    return {"lauf": info, "datensaetze": aus}
 
 
 def stoppe():
@@ -745,7 +829,7 @@ def auswerten(d: dict, eintraege: list[dict]) -> dict:
 
 
 def status() -> dict:
-    j = {k: JOB.get(k) for k in ("laeuft", "stoppt", "live", "tok_lauf", "datensatz", "datensaetze", "ds_nr", "modelle", "modi", "nr", "modell", "modus", "i", "n", "fehler", "grenzen", "ende", "pruefer")}
+    j = {k: JOB.get(k) for k in ("laeuft", "stoppt", "live", "tok_lauf", "datensatz", "datensaetze", "ds_nr", "modelle", "modi", "nr", "modell", "modus", "i", "n", "fehler", "grenzen", "ende", "pruefer", "lauf_id")}
     if JOB.get("laeuft") and JOB.get("i", 0) > JOB.get("start_i", 0):
         pro = (time.time() - JOB["start"]) / (JOB["i"] - JOB["start_i"])
         j["rest_s"] = round(pro * (JOB["n"] - JOB["i"]))
