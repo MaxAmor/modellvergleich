@@ -359,6 +359,8 @@
     "Spalte = ein Token · Knoten = Kandidaten mit echter Wahrscheinlichkeit · Linien: gewähltes Token → Kandidaten der nächsten Stelle": "Column = one token · nodes = candidates with their real probability · lines: chosen token → candidates at the next position",
     "denkt immer": "always thinks",
     "Ollama kann das bei diesem Modell nicht abschalten – im Vergleich mit Modellen, die sofort antworten, hat es also mehr Rechenzeit.": "Ollama can’t turn this off for this model – compared with models that answer right away it gets more compute.",
+    "Prüfer nicht verfügbar – freie Antworten werden gerade nur geschätzt. ": "Grader unavailable – free answers are currently only estimated. ",
+    "Schlüssel oder Limit beim Anbieter prüfen (Zahnrad → Prüfer); geschätzte Antworten sind in der Rangliste markiert.": "Check the key or the limit at the provider (gear → Grader); estimated answers are marked in the ranking.",
     "Keine Antwort (leer)": "No answer (empty)",
     " – älteres Modell, neuere sind meist besser": " – older model, newer ones are usually better", "Modell hat keinen Reasoning-Modus": "Model has no reasoning mode", "Modell kann keine Bilder lesen": "Model can’t read images",
   };

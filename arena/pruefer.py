@@ -27,6 +27,21 @@ def modell() -> str:
     return einstellungen.get("pruefer_modell")
 
 
+# Dauerhafter Anbieter-Fehler (Schlüssel ungültig, Guthaben/Limit aufgebraucht): nicht wiederholen, 10 min nicht mehr fragen
+SPERRE = {"bis": 0.0, "grund": None}
+
+
+def gesperrt() -> str | None:
+    return SPERRE["grund"] if time.time() < SPERRE["bis"] else None
+
+
+def _dauerfehler(code: int, text: str) -> str | None:
+    if code in (401, 402) or (code == 403 and re.search(r"limit|credit|quota|key|balance", text, re.I)):
+        m = re.search(r'"message"\s*:\s*"([^"]+)', text)
+        return f"HTTP {code}: {(m.group(1) if m else text)[:160]}"
+    return None
+
+
 def _anfrage(body: dict, k: str) -> dict:
     req = urllib.request.Request(einstellungen.get("pruefer_url"), data=json.dumps(body).encode(), headers={
         "Authorization": f"Bearer {k}", "Content-Type": "application/json", "X-Title": "Modellvergleich"})
@@ -162,10 +177,16 @@ def urteil_frage(f: dict, ist: str) -> dict:
         body = {"model": modell(), "messages": msgs, "temperature": 0, "max_tokens": 6000}
         if versuch:
             body["reasoning"] = {"enabled": False}
+        if (g := gesperrt()):
+            raise RuntimeError(g)
         try:
             antwort = _anfrage(body, k)
-        except urllib.error.HTTPError as fehler:   # 403/429/5xx: Anbieter-Limit oder Störung → kurz warten, nochmal
-            letzter = f"HTTP {fehler.code}: {fehler.read().decode(errors='replace')[:120]}"
+        except urllib.error.HTTPError as fehler:   # 429/5xx: kurze Störung → warten, nochmal; Limit/Schlüssel → sofort aufgeben
+            text = fehler.read().decode(errors="replace")
+            if (dauer := _dauerfehler(fehler.code, text)):
+                SPERRE.update(bis=time.time() + 600, grund=dauer)
+                raise RuntimeError(dauer) from None
+            letzter = f"HTTP {fehler.code}: {text[:120]}"
             time.sleep(3 * (versuch + 1) ** 2)
             continue
         roh = antwort["choices"][0]["message"].get("content") or ""

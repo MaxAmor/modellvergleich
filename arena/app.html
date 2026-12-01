@@ -394,6 +394,7 @@ main{padding-bottom:20px}
 .md-hinweise .md-warn.ladefehler{background:var(--crit-bg);color:#a3262a}
 .neu-rechnen{display:flex;align-items:flex-start;gap:8px;margin-top:10px;font-size:13.5px;color:var(--ink-2);cursor:pointer;line-height:1.35}
 .neu-rechnen input{margin-top:2px;accent-color:#c62a2f}.neu-rechnen.an{color:#a3262a}
+.al-pruefer{margin-top:10px;font-size:13px;line-height:1.4}
 .al-ansicht{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
 .al-schalter{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--linie);background:#fff;border-radius:999px;padding:4px 11px 4px 8px;font-size:12.5px;font-weight:600;color:var(--ink-3);cursor:pointer}
 .al-schalter-punkt{width:22px;height:12px;border-radius:999px;background:rgba(20,30,60,.15);position:relative;transition:background .15s}
@@ -1162,6 +1163,8 @@ function zeichneLauf(job) {
     el("div", { class: "al-ansicht", role: "group", "aria-label": "Anzeige während des Laufs" },
       ansichtSchalter("live", "Live-Werte", "Tempo, Trefferquote, Zeit und Token des aktuellen Modells", job),
       ansichtSchalter("innen", "Blick ins Modell", "Aufbau des Modells und jedes Token mit seiner Wahrscheinlichkeit", job)),
+    job.pruefer_fehler ? el("div", { class: "box warn al-pruefer" }, el("b", {}, "Prüfer nicht verfügbar – freie Antworten werden gerade nur geschätzt. "),
+      job.pruefer_fehler, " ", el("span", {}, "Schlüssel oder Limit beim Anbieter prüfen (Zahnrad → Prüfer); geschätzte Antworten sind in der Rangliste markiert.")) : "",
     AR.ansicht.live ? liveTeil(job) : ""));
 }
 /* Was während eines Laufs angezeigt wird – pro Browser gemerkt */

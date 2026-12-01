@@ -742,6 +742,8 @@ def auswerten(d: dict, eintraege: list[dict]) -> dict:
 
 def status() -> dict:
     j = {k: JOB.get(k) for k in ("laeuft", "stoppt", "live", "tok_lauf", "datensatz", "datensaetze", "ds_nr", "modelle", "modi", "nr", "modell", "modus", "i", "n", "fehler", "grenzen", "ende")}
+    from arena import pruefer
+    j["pruefer_fehler"] = pruefer.gesperrt()   # z. B. Guthaben-Limit erreicht – freie Antworten werden dann nur geschätzt
     if JOB.get("laeuft") and JOB.get("i", 0) > JOB.get("start_i", 0):
         pro = (time.time() - JOB["start"]) / (JOB["i"] - JOB["start_i"])
         j["rest_s"] = round(pro * (JOB["n"] - JOB["i"]))
