@@ -11,12 +11,12 @@ services:
       - "${BIND:-127.0.0.1}:${PORT:-8720}:8720"      # Standard: nur auf diesem Rechner erreichbar
     environment:
       OLLAMA_URL: ${OLLAMA_URL:-http://ollama:11434}  # Startwert, der Assistent kann ihn ändern
-      ERLAUBTE_HOSTS: ${ERLAUBTE_HOSTS:-localhost,127.0.0.1,[::1]}
-      PRUEFER_API_KEY: ${PRUEFER_API_KEY:-}
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS:-${ERLAUBTE_HOSTS:-localhost,127.0.0.1,[::1]}}   # alte Namen (ERLAUBTE_HOSTS, PRUEFER_*) gelten weiter
+      GRADER_API_KEY: ${GRADER_API_KEY:-${PRUEFER_API_KEY:-}}
       KAGGLE_USERNAME: ${KAGGLE_USERNAME:-}
       KAGGLE_KEY: ${KAGGLE_KEY:-}
-      PRUEFER_URL: ${PRUEFER_URL:-}
-      PRUEFER_MODELL: ${PRUEFER_MODELL:-}
+      GRADER_URL: ${GRADER_URL:-${PRUEFER_URL:-}}
+      GRADER_MODEL: ${GRADER_MODEL:-${PRUEFER_MODELL:-}}
       GPU_STATUS_URL: ${GPU_STATUS_URL:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"          # erreicht ein Ollama, das direkt auf dem Rechner läuft

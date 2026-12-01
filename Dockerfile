@@ -11,7 +11,7 @@ RUN find . -name __pycache__ -prune -exec rm -rf {} + \
  && mkdir -p /data && chown app /data
 
 USER app
-ENV HOST=0.0.0.0 PORT=8720 DATEN_DIR=/data PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+ENV HOST=0.0.0.0 PORT=8720 DATA_DIR=/data PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 EXPOSE 8720
 VOLUME ["/data"]
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \

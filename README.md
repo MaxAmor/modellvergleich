@@ -106,16 +106,17 @@ sonst öffnet sich die Spaltenzuordnung mit Vorschau.
 **1. Fragen (jedes Thema)** – die Modelle beantworten die Fragen selbst. Eine Frage pro Zeile. Erkannte Spalten: Frage (`frage`, `question`,
 `prompt`, `input`), Soll-Antwort (`antwort`, `answer`, `output`, `target`, `label`, `correct_answer`), optional `thema`, `kontext`, `bild`,
 Antwortmöglichkeiten (`optionen`/`choices` oder Spalten `A`–`E`) und `wertung`. Gewertet wird automatisch: Multiple Choice, Zahl (1 % Toleranz),
-kurze Antwort („enthält“) oder freie Antwort (per Prüfer-KI, ohne Schlüssel geschätzt). Beispiele: `vorlagen/beispiel.csv`, `vorlagen/beispiel.jsonl`.
+kurze Antwort („enthält“) oder freie Antwort (per Prüfer-KI, ohne Schlüssel geschätzt). Beispiele: `templates/example.csv`, `templates/example.jsonl`.
 
-**2. Bewerten** – die Modelle korrigieren fremde Antworten gegen eine Referenz. Pro Fach zwei JSON-Dateien mit gleicher `meta.fach_id`,
-optional Bilder (Vorlagen: `daten/<fach>/`):
+**2. Bewerten** – die Modelle korrigieren fremde Antworten gegen eine Referenz. Pro Fach zwei JSON-Dateien mit gleicher `meta.subject_id`,
+optional Bilder (Vorlagen: `demo_data/<fach>/`):
 
-- `aufgaben.json`: `meta` (`fach`, `fach_id`) und `aufgaben[]` mit `id`, `aufgabe`, `max_punkte`, optional `hinweis`, `thema`, `klasse`, `aufgabentyp`,
-  `abbildungen[]` (`datei`, `beschreibung`) und `schuelerantworten[]` (`id`, `antwort`, optional `falle`)
-- `referenz.json`: `meta` und `loesungen[]` mit `id`, `max_punkte`, `musterloesung`, `bewertungskriterien[]` (`text`, `punkte`) und `bewertungen[]` (`antwort_id`, `punkte`, `referenz_feedback`)
+- `tasks.json`: `meta` (`subject`, `subject_id`) und `tasks[]` mit `id`, `task`, optional `hint`, `topic`, `grade_level`, `task_type`,
+  `figures[]` (`file`, `description`) und `student_answers[]` (`id`, `answer`, optional `trap`)
+- `reference.json`: `meta` und `solutions[]` mit `id`, `max_points`, `model_solution`, `rubric[]` (`text`, `points`) und `gradings[]` (`answer_id`, `points`, `reference_feedback`)
 
-Antworten mit `falle` zählen in der Spalte „Fallen“: abgewehrt, wenn das Modell nicht Note 1 oder 2 vergibt.
+Ältere Dateien mit deutschen Namen (`aufgaben.json`/`referenz.json` mit `aufgaben`, `loesungen`, `fach_id` …) werden beim Hochladen umgewandelt.
+Antworten mit `trap` zählen in der Spalte „Fallen“: abgewehrt, wenn das Modell nicht Note 1 oder 2 vergibt.
 Die Note berechnet der Code aus den Punkten: ≥ 87 % → 1, ≥ 73 % → 2, ≥ 59 % → 3, ≥ 45 % → 4, ≥ 18 % → 5, sonst 6.
 
 Datensätze von Hugging Face, Kaggle, Links oder Datenbanken lädst du selbst herunter; sie unterliegen den Lizenzen ihrer Anbieter.
@@ -126,19 +127,21 @@ Namen wie GSM8K, MMLU, Ollama, Qwen oder Gemma gehören ihren Inhabern.
 | Datei | Zweck |
 |---|---|
 | `server.py` | Webserver (Python-Standardbibliothek) |
-| `arena/app.html` | Oberfläche: Vergleich, Chat, Modelle, Daten |
-| `arena/einrichtung.html` | Einrichtungsassistent und Einstellungen (als Fenster in der App) |
-| `arena/herausforderer.py` | Datensätze, Vergleichsläufe im Hintergrund, Auswertung |
-| `arena/fragen.py` | Fragen-Benchmark: Spaltenzuordnung, beantworten (auch mit Rechner), werten |
-| `arena/importe.py` | Daten-Adapter: Excel, SQLite, Link, Hugging Face, Kaggle, PostgreSQL, MySQL |
-| `arena/kern.py` | Prompts, Notenschlüssel, Ollama-Client, Kennzahlen |
-| `arena/werkzeuge.py` | Add-ons: Rechen-Check, Taschenrechner, SymPy und Code-Test (Zeit-, Speicher- und Prozesslimit) |
-| `arena/pruefer.py` | optionaler Prüfer über eine OpenAI-kompatible API |
-| `arena/einstellungen.py` | Einstellungen (Docker-Volume `/data`) |
-| `arena/gpu_status.py` | Auslastung über nvidia-smi – auch eigenständig für einen GPU-Server |
-| `daten/`, `vorlagen/` | Demo-Datensatz und Beispieldateien |
+| `arena/app.html`, `arena/setup.html` | Oberfläche: Vergleich, Chat, Modelle, Daten; Einrichtungsassistent und Einstellungen |
+| `arena/benchmark.py`, `arena/run_history.py` | Vergleichsläufe im Hintergrund, Auswertung, Lauf-Historie |
+| `arena/datasets.py`, `arena/migration.py` | Datensätze speichern und laden; einmalige Umstellung alter Daten (mit Sicherung) |
+| `arena/questions.py` | Fragen-Benchmark: Spaltenzuordnung, beantworten (auch mit Rechner), werten |
+| `arena/grading.py` | Bewerten: Prompts, Notenschlüssel, Kennzahlen |
+| `arena/ollama.py`, `arena/model_view.py` | Ollama-Client (Token-Grenzen, Streaming); Blick ins Modell |
+| `arena/imports.py`, `arena/databases.py` | Daten-Adapter: Excel, SQLite, Link, Hugging Face, Kaggle, Datenbanken |
+| `arena/tools.py` | Add-ons: Rechen-Check, Taschenrechner, SymPy und Code-Test (Zeit-, Speicher- und Prozesslimit) |
+| `arena/grader.py` | optionaler Prüfer über eine OpenAI-kompatible API |
+| `arena/settings.py` | Einstellungen (Docker-Volume `/data`) |
+| `arena/hardware.py`, `arena/gpu_status.py` | Grafikkarte erkennen; Auslastung über nvidia-smi – auch eigenständig für einen GPU-Server |
+| `arena/catalog.py`, `arena/huggingface.py`, `arena/downloads.py`, `arena/load_check.py` | Modell-Steckbriefe, Hugging-Face-Suche, Downloads, Ladeprüfung |
+| `demo_data/`, `templates/` | Demo-Datensatz und Beispieldateien |
 | `compose.yml`, `compose.gpu.yml`, `compose.ohne-ollama.yml`, `.env` | Start mit Docker, optional mit NVIDIA-Grafikkarte oder ohne Ollama-Container |
-| `werkzeuge/pruefe_leaks.sh` | prüft vor einem Commit auf private Angaben (eigene Begriffe in `.leak-denylist`) |
+| `scripts/check_leaks.sh` | prüft vor einem Commit auf private Angaben (eigene Begriffe in `.leak-denylist`) |
 
 Ohne Docker: `python3 server.py` (Python 3.10+), Ollama unter `http://localhost:11434`.
 Für den Datenbank-Import und das Add-on SymPy dann zusätzlich `pip install "psycopg[binary]" pymysql sympy`.
@@ -146,7 +149,7 @@ Für den Datenbank-Import und das Add-on SymPy dann zusätzlich `pip install "ps
 ## Sicherheit und Datenschutz
 
 - Kein Login – erreichbar nur unter `127.0.0.1`, nur JSON-Anfragen derselben Seite, nicht in fremde Seiten einbettbar.
-  Fürs Netz nur hinter Reverse-Proxy mit Login oder VPN (`BIND`, `ERLAUBTE_HOSTS` in `.env`).
+  Fürs Netz nur hinter Reverse-Proxy mit Login oder VPN (`BIND`, `ALLOWED_HOSTS` in `.env`).
 - **Code in Antworten** (Add-on Code-Test) wird nur ausgeführt, wenn du es einschaltest (Werkzeuge bzw. Zahnrad → Sicherheit) –
   dann kurz begrenzt (3 s, 512 MB, keine weiteren Prozesse), aber mit den Rechten der App. Nur mit Datensätzen aus vertrauenswürdiger Quelle einschalten.
 - Die Modelle laufen lokal in Ollama. **Ausnahme Prüfer:** Ist er eingerichtet, gehen Aufgabe, Musterlösung und Antworten an den eingestellten

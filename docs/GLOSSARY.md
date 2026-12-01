@@ -277,3 +277,57 @@ CSS prefixes: `al-` (progress)→`progress-`, `in-` (model view)→`mv-`, `lauf-
 7. Log one line: how many files were converted and where the backup is.
 8. Tests: a fixture data dir in the old layout (copy of what `tests/` creates today) must convert, and all characterization
    tests must pass against the new names.
+
+## Backend additions and deviations (phase 2 backend)
+
+The table above did not cover every payload. The backend makes **all** API fields English; these are the names it uses
+(request fields in the same words). Values that the UI compares as codes stay as they are and are listed explicitly.
+
+**Files/folders added to the map**: `<data>/datensaetze/`→`datasets/`, `<data>/papierkorb/`→`trash/`; `vorlagen/beispiel.*`→`templates/example.*`;
+new modules `arena/datasets.py`, `run_history.py`, `migration.py`, `hardware.py`, `huggingface.py`, `catalog.py` (split out of
+`herausforderer.py` and `server.py`). Dataset meta also maps `lizenz`→`license`, `hinweis`→`note`, schema `…aufgaben/1`→`…tasks/1`,
+`…referenz/1`→`…reference/1`; student answers `falle`→`trap`; own solutions in result files `loesung/endergebnis/testeingaben`→`solution/final_result/test_inputs`.
+Env: `CHECK_OLLAMA_UPDATES=0` disables the GitHub release check (tests, offline).
+
+**Routes**: as in the table, plus `/bild?ds=&pfad=`→`/image?dataset=&path=`, `/vorlage/…`→`/templates/example.csv|.jsonl` and
+`/templates/<subject>/tasks.json|reference.json`, `/static/<name>.js|.css` (split frontend files). `POST /api/grader/review` is not provided:
+the old `/api/pruefer` had no handler (dead), and `grader.review_grading` had no caller – removed.
+
+**Status** `/api/status`: `ok, models, vision, extra[{tag, size_gb, parameters, quantization, family}], gpu, use_grader` (a grader key is set),
+`setup_done, ollama{version, latest, update, bundled}, load_error{<tag>: failure record}, error`. `latest` comes from a background cache only.
+**Settings** GET adds `base_models[{tag, name, gpu_class, gpu_class_short, target_gb}], max_model_gb, detected{name, vram_gb, estimated, vendor,
+source, others[{name, vram_gb, kind: amd-apu|intel-card|intel-igpu}]}, sympy_available`; POST also takes `grader_key_delete`, `kaggle_delete`.
+**Benchmark start** body: `datasets, dataset, models, modes, recompute, limits, use_grader`, optional `resume_run_id` (restart continues that run entry).
+`job.live.phase` values stay `laedt`/`antwortet`. **Dataset list** items: `id, name, own, kind (questions|grading), subjects, tasks, answers,
+scorings, images, free_answers, error`. **Upload** files: `{name, content}` / `{name, image}` / `{name, text}` (old `inhalt`/`bild` accepted).
+**Dataset content** tasks: questions = dataset fields + `kind: "question"`, `figures`; grading = `id, subject, topic, grade_level, task_type, hint,
+max_points, model_solution, rubric, task, figures[{path, description}], answers[{id, answer, trap, reference{points, grade, feedback}}]`.
+**Entries delete** → `{token, deleted, …descriptor}`; **runs delete** → `{deleted}`.
+**Models** `/api/models`: `models[{tag, family, parameters, quantization, format, capabilities, context, layers, architecture, experts, experts_active,
+file_gb, error, loaded{vram_gb, total_gb}, date, outdated, duplicates, successor, load_error}], ollama`.
+**Downloads**: `model, title, status, completed, total, fraction, speed, seconds_left, step, error, detail, started_at, ended_at`;
+status values stay `wartet/laeuft/fertig/fehler/abgebrochen`.
+**Hugging Face**: search `{results[{id, downloads, parameters, q4_gb, vision, license, tight, date}], too_large, blocked}`, sort values stay
+`beliebt/trend/neu`; files `{repo, files[{file, quant, gb, fits, tight}], vision, hidden, license}`; suggestions `[{id, vendor, reason_text,
+parameters, q4, vision, license, downloads, date}]`; download body `{repo, quant, title}`.
+**Setup**: search `{current, candidates[{url, ok, version, models, error}], in_container}`; gpu-status `{ok, name, vram_max_gb, utilization, error}`;
+gpu-test `{model, seconds, total_gb, vram_gb, gpu_share}`; grader-test `{ok, answer, seconds}`; reset body `{confirmation}`; pull body `{model, title}`.
+**Imports**: preview `{import_id, source, count, total, columns, rows, suggestion}`; mapping keys `question, answer, options, topic, context, id,
+image, scoring` (German keys accepted); file import body `{name, data|text, images[{name, image}]}` → `{kind: sqlite|saved|preview, sqlite_id, tables,
+name, dataset, preview}`; sqlite `{sqlite_id, table, query}`; hf `{dataset, config, split, count}`; kaggle `{ref, file}`, search `{q, sort}` →
+`{results[{ref, title, subtitle, size, downloads, votes, license, updated}]}`, files `{ref, files[{name, size, readable}]}`; templates
+`{templates[{…, title, info}]}`; apply `{import_id, name, mapping, count}`. DB kinds `{kinds[{id, name, group, family, port, fields, labels,
+placeholders, hint, ssl}]}`, request `kind` + form fields `host, port, database, user, password, ssl, query, uri, url, account, token, warehouse,
+schema, role, collection` (German names accepted).
+**Grader review-chat** body `{question, answers{model: text}, reference, image}` → `{model, seconds, cost, conclusion, ranking, letters,
+reviews{<model>: {correctness, helpfulness, reference, comment, letter, summary}}}`.
+**Chat** body `{model, messages, think, system, system_mode, temperature}`; first line `{before{loaded, unloaded, images, messages, think, options,
+system, model, url}}`, then Ollama's lines, last line `{after{vram_gb, total_gb, context, kept_until}}`.
+**Question / pipeline streams**: events `{node, status, short, seconds, input, output}`; node ids (`frage, abbildung, antworten, wertung, laden, loesen,
+werkzeug, bewerten, note, ergebnis, referenz, vergleich`) and status values (`laeuft, fertig, fehler, aus`) stay; the last line is
+`{done: true, result, reference?, error?}`. Question body `{model, dataset, question_id, image, think}`; result adds `expected, image, label`;
+`wertung` output `{expected, actual, scoring, explanation, estimated}`. Pipeline body `{model, dataset, task_id, answer_id, answer, think, image,
+solve, with_tools, model_solution, examples, ocr}`; result = grading answer fields + `max_points, image`; `reference` = `{points, grade, feedback}`;
+tool output `{tool, findings[{ok, text}], summary}`; own solution `{solution, final_result, code, test_inputs, seconds}`.
+**Run reconstruction** (answers without `run`): one `legacy-YYYY-MM-DD` run per day, where the day is the answer's own timestamp (`time`)
+if it has one, else the day the result file was started (`started_at`), else the file's modification day.
