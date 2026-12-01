@@ -699,7 +699,7 @@ select option:has(.opt-av) > span:last-child, select selectedcontent > span:last
 .lauf-karte{position:relative}.lauf-weg{position:absolute;right:10px;top:12px;opacity:.55}.lauf-weg:hover{opacity:1}.lauf-karte{padding-right:44px}
 /* Löschen je Modell: direkt am Namen – sichtbar auch bei breiten Läufen, ohne Spalten zu verdecken */
 /* rechts angeheftet: auch bei breiten Läufen (viele Datensätze) immer sichtbar */
-.lauf-tab .weg-zelle{position:sticky;right:0;width:34px;padding:0 4px 0 10px;background:linear-gradient(90deg,rgba(255,255,255,0),#fbfcfe 35%)}
+.lauf-tab .weg-zelle{position:sticky;right:0;width:36px;padding:0 4px;text-align:center;background:#fbfcfe;box-shadow:-8px 0 8px -6px rgba(20,30,60,.12)}
 .lauf-tab .modell-weg{color:var(--ink-3)}.lauf-tab .modell-weg:hover,.lauf-tab .modell-weg:focus-visible{color:#d13438;background:var(--crit-bg)}
 .lauf-tab .modell-weg:disabled{color:var(--ink-3);opacity:.35}
 .lauf-param .rek{border-style:dashed;color:#7a5200;cursor:help}
@@ -707,6 +707,8 @@ select option:has(.opt-av) > span:last-child, select selectedcontent > span:last
 .lauf-chip{font-size:11px;padding:1px 7px;border-radius:999px;background:rgba(20,30,60,.06);color:var(--ink-2)}.lauf-chip.modus{background:rgba(42,120,214,.1);color:#1d5fae}
 .lauf-inhalt{margin:10px 0 0 22px}
 .lauf-tab td,.lauf-tab th{padding:7px 8px}
+.lauf-tab .nm{flex-wrap:wrap;row-gap:3px;max-width:380px}   /* Markierungen umbrechen statt die Tabelle zu verbreitern */
+.lauf-tab .nm-kopf{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
 @media (max-width:700px){.lauf-zahlen{margin-left:0;width:100%}.lauf-param,.lauf-inhalt{margin-left:0}}
 .rang-modus{display:inline-flex;gap:4px;flex-wrap:wrap}.rang-modus .chip{font-size:12px;padding:3px 10px;border-radius:999px;border:1px solid var(--linie);background:var(--glas-2);color:var(--ink-2);cursor:pointer}
 .rang-modus .chip.an{background:var(--ink);color:#fff;border-color:transparent}
@@ -1149,7 +1151,7 @@ function laufTabelle(l) {
     el("tr", {}, el("th", {}, "#"), el("th", {}, "Modell"), el("th", {}, dsL.length > 1 ? "Ø" : "Richtig"), ...(dsL.length > 1 ? dsL.map((x) => el("th", { title: x.datensatz }, dsName(x.datensatz))) : []),
       el("th", {}, "Antworten"), el("th", {}, "Token"), el("th", {}, "Tok/s"), el("th", { class: "weg-zelle" }, "")),
     rang.map((r, i) => el("tr", {}, el("td", {}, String(i + 1)),
-      el("td", {}, el("span", { class: "nm" }, modellAv(r.tag, "rang-av"), el("b", {}, name(r.tag)), mehrModi ? el("span", { class: "lauf-chip modus" }, MODI[r.modus]?.name || r.modus) : null,
+      el("td", {}, el("span", { class: "nm" }, el("span", { class: "nm-kopf" }, modellAv(r.tag, "rang-av"), el("b", {}, name(r.tag))), mehrModi ? el("span", { class: "lauf-chip modus" }, MODI[r.modus]?.name || r.modus) : null,
         abgMarke(r.abg), r.gesch ? el("span", { class: "marke", title: `${r.gesch} freie Antworten ohne Prüfer nur geschätzt` }, "teils geschätzt") : null, r.denk ? denktMarke(r.denk, "direkt") : null)),
       el("td", {}, el("span", { class: "balken" }, el("i", { style: `width:${Math.round((r.schnitt || 0) / maxT * 90)}px` }), el("b", {}, pz(r.schnitt)))),
       ...(dsL.length > 1 ? dsL.map((x) => el("td", {}, r.je[x.datensatz] == null ? "–" : pz(r.je[x.datensatz]))) : []),
