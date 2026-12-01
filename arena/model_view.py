@@ -1,4 +1,4 @@
-"""Model view ("Blick ins Modell") – real data only.
+"""Model view ("Modell-Monitor") – real data only.
 
 architecture(): the actual structure from the GGUF file (Ollama /api/show, verbose): layers and their kind
 (full attention, sliding window, linear/recurrent, Mamba/SSM), heads, widths, experts and the weight

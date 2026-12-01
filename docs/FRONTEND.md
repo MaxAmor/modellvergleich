@@ -7,7 +7,7 @@ Plain HTML + classic scripts, no build step. UI text is German; `i18n.js` transl
 | `/` | `arena/app.html` | app page |
 | `/setup` | `arena/setup.html` | setup wizard / settings (also shown in an iframe dialog from the app) |
 | `/i18n.js` | `arena/i18n.js` | `window.I18N` (`code`, `locale`, `t`, `set`, `untranslated`), fires `i18n:change` |
-| `/model_view.js` | `arena/model_view.js` | `window.ModelView` – live "Blick ins Modell" card |
+| `/model_view.js` | `arena/model_view.js` | `window.ModelView` – live "Modell-Monitor" card |
 | `/static/<name>.js`, `/static/<name>.css` | `arena/static/` | split scripts and styles (flat folder) |
 
 Script order in `app.html` (classic scripts sharing the global scope): `static/migrate_storage.js`, `i18n.js`, KaTeX,

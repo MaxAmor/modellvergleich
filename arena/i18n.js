@@ -318,7 +318,7 @@
     "In diesem Lauf insgesamt erzeugte Token, daneben der Schnitt pro Antwort des aktuellen Modells": "Tokens generated in this run in total, next to it the current model’s average per answer",
     "Die letzten Antworten von links nach rechts: grün = richtig, rot = falsch": "The latest answers from left to right: green = correct, red = wrong",
     "Teilweise gerechnet – es geht dort weiter": "Partly run – continues from there", "veraltet": "outdated",
-    "Blick ins Modell": "Inside the model", "wartet": "waiting", "liest den Prompt": "reading the prompt", "denkt": "thinking", "antwortet": "answering",
+    "Modell-Monitor": "Model monitor", "wartet": "waiting", "liest den Prompt": "reading the prompt", "denkt": "thinking", "antwortet": "answering",
     "✓ richtig": "✓ correct", "✗ falsch": "✗ wrong", "Einbettung": "Embedding", "Ausgabe": "Output", "Feed-Forward": "Feed-forward",
     "volle Attention": "full attention", "Sliding-Window-Attention": "sliding-window attention", "lineare Attention (rekurrent)": "linear attention (recurrent)",
     "Mamba / Zustandsraum": "Mamba / state space", "lese den Aufbau des Modells …": "reading the model’s architecture …", "wartet auf die erste Antwort …": "waiting for the first answer …",

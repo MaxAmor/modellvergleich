@@ -82,13 +82,13 @@
     const phase = { waiting: "wartet", reading: "liest den Prompt", thinking: "denkt", answering: "antwortet", grading: "wird bewertet", done: "fertig" }[V.phase] || V.phase;
     V.header.replaceChildren(
       el("div", { class: "mv-title" }, typeof modelAvatar === "function" && V.model ? modelAvatar(V.model, "ranking-av") : null,
-        el("b", {}, "Blick ins Modell"), el("span", {}, V.model ? modelName(V.model) : ""),
+        el("b", {}, "Modell-Monitor"), el("span", {}, V.model ? modelName(V.model) : ""),
         el("span", { class: "mv-phase ph-" + V.phase + (V.verdict === true ? " ok" : V.verdict === false ? " wrong" : "") },
           V.phase === "done" && V.verdict != null ? (V.verdict ? "✓ richtig" : "✗ falsch") : phase),
         el("span", { class: "mv-view", role: "group", "aria-label": "Ansicht" }, [["layers", "Schichten", "Der echte Aufbau des Modells – jedes Token läuft durch alle Schichten"],
           ["decisions", "Entscheidungen", "Netz der echten Kandidaten: je Token die 8 Möglichkeiten, die das Modell erwogen hat, mit ihrer Wahrscheinlichkeit"]].map(([k, t, tip]) =>
           el("button", { class: V.view === k ? "on" : "", "aria-pressed": String(V.view === k), title: tip, onclick: () => switchView(k) }, t))),
-        V.tokensPerSecond ? el("span", { class: "mv-speed", title: "Echter Abstand der letzten Token" }, formatNumber(V.tokensPerSecond, 0) + " Token/s") : null),
+        el("span", { class: "mv-speed", title: "Echter Abstand der letzten Token" }, (V.tokensPerSecond ? formatNumber(V.tokensPerSecond, 0) : "–") + " Token/s")),
       el("div", { class: "mv-chips" }, chips));
   }
 

@@ -132,7 +132,7 @@ Namen wie GSM8K, MMLU, Ollama, Qwen oder Gemma gehören ihren Inhabern.
 | `arena/datasets.py`, `arena/migration.py` | Datensätze speichern und laden; einmalige Umstellung alter Daten (mit Sicherung) |
 | `arena/questions.py` | Fragen-Benchmark: Spaltenzuordnung, beantworten (auch mit Rechner), werten |
 | `arena/grading.py` | Bewerten: Prompts, Notenschlüssel, Kennzahlen |
-| `arena/ollama.py`, `arena/model_view.py` | Ollama-Client (Token-Grenzen, Streaming); Blick ins Modell |
+| `arena/ollama.py`, `arena/model_view.py` | Ollama-Client (Token-Grenzen, Streaming); Modell-Monitor |
 | `arena/imports.py`, `arena/databases.py` | Daten-Adapter: Excel, SQLite, Link, Hugging Face, Kaggle, Datenbanken |
 | `arena/tools.py` | Add-ons: Rechen-Check, Taschenrechner, SymPy und Code-Test (Zeit-, Speicher- und Prozesslimit) |
 | `arena/grader.py` | optionaler Prüfer über eine OpenAI-kompatible API |

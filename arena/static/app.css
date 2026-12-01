@@ -364,7 +364,7 @@ main{padding-bottom:20px}
 .pick-caps svg{width:12.5px;height:12.5px}
 .bench-main{display:flex;flex-direction:column;gap:12px;min-width:0}
 #bench-progress{position:sticky;top:10px;z-index:5}
-.bench-main:has(#bench-model-view:not([hidden])) #bench-progress{position:static}   /* not sticky with "Blick ins Modell" – otherwise the card covers the view */
+.bench-main:has(#bench-model-view:not([hidden])) #bench-progress{position:static}   /* not sticky with the model monitor – otherwise the card covers the view */
 .mv-stats .mv-missed{color:#ffd28c}
 .bench-main{min-width:0}.mv-card{min-width:0;overflow:hidden}.mv-stage > *,.mv-bottom > *{min-width:0}
 .progress-card{padding:16px 18px;border-radius:22px;display:flex;flex-direction:column;gap:10px;box-shadow:0 10px 30px rgba(20,30,70,.10)}
@@ -395,11 +395,13 @@ main{padding-bottom:20px}
 #bench-model-view{margin-bottom:16px}
 .mv-card{border-radius:var(--r);padding:16px 18px 12px;color:#e8edf8;background:radial-gradient(900px 300px at 20% 0%,rgba(77,163,255,.16),transparent 60%),radial-gradient(700px 260px at 90% 100%,rgba(47,207,138,.12),transparent 60%),#0c1222;box-shadow:0 10px 34px rgba(30,40,80,.25)}
 .mv-header{display:flex;flex-direction:column;gap:8px;margin-bottom:8px}
-.mv-title{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.mv-title b{font-size:16px}.mv-title > span{color:rgba(232,237,248,.7);font-size:14px}
-.mv-phase{font-size:12px;font-weight:700;padding:2px 10px;border-radius:999px;background:rgba(255,255,255,.1);color:#fff!important}
+.mv-title{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.mv-title b{font-size:16px;white-space:nowrap}.mv-title > span{color:rgba(232,237,248,.7);font-size:14px}
+.mv-title > span:nth-of-type(1){max-width:22em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* fixed width: the phase text changes several times per answer – the switch next to it must not move */
+.mv-phase{font-size:12px;font-weight:700;padding:2px 10px;border-radius:999px;background:rgba(255,255,255,.1);color:#fff!important;width:10.5em;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:none}
 .mv-phase.ph-thinking{background:rgba(180,140,255,.28)}.mv-phase.ph-answering{background:rgba(95,224,160,.22)}.mv-phase.ph-reading{background:rgba(255,190,90,.25)}
 .mv-phase.ok{background:rgba(47,207,138,.45)}.mv-phase.wrong{background:rgba(229,72,77,.5)}
-.mv-speed{margin-left:auto;font-variant-numeric:tabular-nums;font-size:13px!important}
+.mv-speed{margin-left:auto;font-variant-numeric:tabular-nums;font-size:13px!important;min-width:6.5em;text-align:right;white-space:nowrap}
 .mv-view{display:inline-flex;gap:2px;padding:2px;border-radius:999px;background:rgba(255,255,255,.08)}
 .mv-view button{border:0;background:transparent;color:rgba(232,237,248,.7);font-size:12px;font-weight:600;padding:3px 11px;border-radius:999px;cursor:pointer}
 .mv-view button.on{background:rgba(255,255,255,.9);color:#0c1222}
