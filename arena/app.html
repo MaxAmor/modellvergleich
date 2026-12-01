@@ -696,7 +696,9 @@ select option:has(.opt-av) > span:last-child, select selectedcontent > span:last
 .lauf-sieger small{font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--ink-3);font-weight:700}.lauf-sieger > span:last-child{font-weight:800;color:#0b7a44}
 .lauf-av{display:inline-flex;gap:3px}
 .lauf-zahlen{margin-left:auto;display:flex;gap:14px;font-size:12.5px;color:var(--ink-3)}.lauf-zahlen b{color:var(--ink);font-weight:700}
-.lauf-karte{position:relative}.lauf-weg{position:absolute;right:8px;bottom:8px;opacity:.55}.lauf-weg:hover{opacity:1}.lauf-karte{padding-right:40px}
+.lauf-karte{position:relative}.lauf-weg{position:absolute;right:10px;top:12px;opacity:.55}.lauf-weg:hover{opacity:1}.lauf-karte{padding-right:44px}
+/* Löschen je Modell: direkt am Namen – sichtbar auch bei breiten Läufen, ohne Spalten zu verdecken */
+.lauf-tab .modell-weg{width:22px;height:22px;opacity:.35;flex:none}.lauf-tab tr:hover .modell-weg,.lauf-tab .modell-weg:focus-visible{opacity:1}
 .lauf-param .rek{border-style:dashed;color:#7a5200;cursor:help}
 .lauf-param{display:flex;flex-wrap:wrap;gap:4px;margin:7px 0 0 22px}.lauf-param span{font-size:11.5px;padding:1px 8px;border-radius:999px;border:1px solid var(--linie);color:var(--ink-3)}
 .lauf-chip{font-size:11px;padding:1px 7px;border-radius:999px;background:rgba(20,30,60,.06);color:var(--ink-2)}.lauf-chip.modus{background:rgba(42,120,214,.1);color:#1d5fae}
@@ -1124,6 +1126,16 @@ function laufRang(l) {
   return Object.values(zeilen).map((r) => { const w = Object.values(r.je).filter((t) => t != null); return { ...r, dsL, schnitt: w.length ? w.reduce((a, b) => a + b, 0) / w.length : null, tokS: r.zeit ? r.tok / r.zeit : null }; })
     .sort((a, b) => (b.schnitt ?? -1) - (a.schnitt ?? -1));
 }
+// Antworten eines Modells aus einem Lauf löschen (der Lauf bleibt mit den übrigen Modellen)
+function modellWeg(l, r) {
+  const gesperrt = !!S.arena?.job?.laeuft;
+  return el("button", { class: "weg modell-weg", html: ic("x"), disabled: gesperrt, "aria-label": "Antworten dieses Modells aus diesem Lauf löschen",
+    title: gesperrt ? "Während ein Benchmark läuft, werden keine Läufe gelöscht" : "Antworten dieses Modells aus diesem Lauf löschen",
+    onclick: async () => {
+      if (!confirm(`Antworten von ${name(r.tag)} aus dem Lauf vom ${datumZeit(l.start)} löschen? Sie verschwinden auch aus der Gesamt-Rangliste. Das lässt sich nicht rückgängig machen.`)) return;
+      try { const x = await api("api/arena/lauf-loeschen", { id: l.id, modell: r.tag }); toast(`${(x.geloescht || 0).toLocaleString(LOC())} Antworten gelöscht`); } catch (e) { toast(e.message); }
+      AR.laeufe = null; AR.laufDaten = {}; AR.mehr.schluessel = ""; $("#ar-rang")._html = null; await ladeDatensaetze(); zeichneArena(); } });
+}
 function laufTabelle(l) {
   const rang = laufRang(l);
   if (!rang) return el("div", { class: "lauf-inhalt" }, lade("lädt Ergebnisse …", false));
@@ -1132,19 +1144,13 @@ function laufTabelle(l) {
   const dsName = (id) => { const n = (S.datensaetze.find((y) => y.id === id) || {}).name || id; return n.length > 20 ? n.slice(0, 19) + "…" : n; };
   return el("div", { class: "lauf-inhalt" }, el("div", { class: "rang-scroll" }, el("table", { class: "rang lauf-tab" },
     el("tr", {}, el("th", {}, "#"), el("th", {}, "Modell"), el("th", {}, dsL.length > 1 ? "Ø" : "Richtig"), ...(dsL.length > 1 ? dsL.map((x) => el("th", { title: x.datensatz }, dsName(x.datensatz))) : []),
-      el("th", {}, "Antworten"), el("th", {}, "Token"), el("th", {}, "Tok/s"), el("th", {}, "")),
+      el("th", {}, "Antworten"), el("th", {}, "Token"), el("th", {}, "Tok/s")),
     rang.map((r, i) => el("tr", {}, el("td", {}, String(i + 1)),
-      el("td", {}, el("span", { class: "nm" }, modellAv(r.tag, "rang-av"), el("b", {}, name(r.tag)), mehrModi ? el("span", { class: "lauf-chip modus" }, MODI[r.modus]?.name || r.modus) : null,
+      el("td", {}, el("span", { class: "nm" }, modellWeg(l, r), modellAv(r.tag, "rang-av"), el("b", {}, name(r.tag)), mehrModi ? el("span", { class: "lauf-chip modus" }, MODI[r.modus]?.name || r.modus) : null,
         abgMarke(r.abg), r.gesch ? el("span", { class: "marke", title: `${r.gesch} freie Antworten ohne Prüfer nur geschätzt` }, "teils geschätzt") : null, r.denk ? denktMarke(r.denk, "direkt") : null)),
       el("td", {}, el("span", { class: "balken" }, el("i", { style: `width:${Math.round((r.schnitt || 0) / maxT * 90)}px` }), el("b", {}, pz(r.schnitt)))),
       ...(dsL.length > 1 ? dsL.map((x) => el("td", {}, r.je[x.datensatz] == null ? "–" : pz(r.je[x.datensatz]))) : []),
-      el("td", {}, r.n.toLocaleString(LOC())), el("td", {}, tokText(r.tok || null)), el("td", {}, r.tokS == null ? "–" : zahl(r.tokS, 0)),
-      el("td", {}, el("button", { class: "weg", html: ic("x"), disabled: !!S.arena?.job?.laeuft,
-        title: S.arena?.job?.laeuft ? "Während ein Benchmark läuft, werden keine Läufe gelöscht" : "Antworten dieses Modells aus diesem Lauf löschen",
-        onclick: async () => {
-          if (!confirm(`Antworten von ${name(r.tag)} aus dem Lauf vom ${datumZeit(l.start)} löschen? Sie verschwinden auch aus der Gesamt-Rangliste. Das lässt sich nicht rückgängig machen.`)) return;
-          try { const x = await api("api/arena/lauf-loeschen", { id: l.id, modell: r.tag }); toast(`${(x.geloescht || 0).toLocaleString(LOC())} Antworten gelöscht`); } catch (e) { toast(e.message); }
-          AR.laeufe = null; AR.laufDaten = {}; AR.mehr.schluessel = ""; $("#ar-rang")._html = null; await ladeDatensaetze(); zeichneArena(); } })))))));
+      el("td", {}, r.n.toLocaleString(LOC())), el("td", {}, tokText(r.tok || null)), el("td", {}, r.tokS == null ? "–" : zahl(r.tokS, 0)))))));
 }
 
 /* Ranglisten vergleichen immer einen Modus: Direkt, Reasoning usw. werden nicht vermischt
