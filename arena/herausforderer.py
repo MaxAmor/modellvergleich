@@ -833,12 +833,15 @@ def alte_laeufe_rekonstruieren():
     return sum(g["n"] for g in gruppen.values())
 
 
-def lauf_loeschen(lid: str) -> dict:
-    """Einen Lauf mit allen seinen Antworten entfernen – sie fehlen danach auch in der Gesamt-Rangliste."""
+def lauf_loeschen(lid: str, modell: str | None = None) -> dict:
+    """Einen Lauf mit allen seinen Antworten entfernen – sie fehlen danach auch in der Gesamt-Rangliste.
+    Mit modell: nur die Antworten dieses Modells aus dem Lauf (der Lauf bleibt)."""
     if JOB.get("laeuft"):
         raise RuntimeError("Während ein Benchmark läuft, werden keine Läufe gelöscht – erst anhalten.")
     weg = 0
     for p, d in _ergebnisdateien():
+        if modell and d.get("modell") != modell:
+            continue
         geaendert = False
         for modus, lauf in list((d.get("laeufe") or {}).items()):
             alt = [k for k, v in (lauf or {}).items() if isinstance(v, dict) and v.get("lauf") == lid]
@@ -856,7 +859,16 @@ def lauf_loeschen(lid: str) -> dict:
             else:
                 p.unlink(missing_ok=True)
     with _laeufe_sperre:
-        _laeufe_schreiben([x for x in _laeufe_lesen() if x.get("id") != lid])
+        liste = _laeufe_lesen()
+        if modell:   # Lauf bleibt, ohne dieses Modell
+            for x in liste:
+                if x.get("id") == lid:
+                    x["modelle"] = [t for t in x.get("modelle") or [] if t != modell]
+                    x["i"] = max(x.get("vorher") or 0, (x.get("i") or 0) - weg)
+            liste = [x for x in liste if x.get("id") != lid or x["modelle"]]
+        else:
+            liste = [x for x in liste if x.get("id") != lid]
+        _laeufe_schreiben(liste)
     return {"geloescht": weg}
 
 

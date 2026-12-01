@@ -961,7 +961,7 @@ class Handler(BaseHTTPRequestHandler):
             if pfad == "/api/arena/eintraege-wiederherstellen":
                 return self._json(200, hf.stelle_wieder_her(str(d.get("datensatz") or ""), str(d.get("token") or "")))
             if pfad == "/api/arena/lauf-loeschen":
-                return self._json(200, hf.lauf_loeschen(str(d.get("id") or "")))
+                return self._json(200, hf.lauf_loeschen(str(d.get("id") or ""), str(d["modell"]) if d.get("modell") else None))
             if pfad == "/api/arena/ergebnis-loeschen":
                 hf.loesche_ergebnis(str(d.get("datensatz") or ""), str(d.get("modell") or ""))
                 return self._json(200, {"ok": True})
