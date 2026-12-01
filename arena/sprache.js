@@ -353,6 +353,10 @@
     "Zustand": "State", "Einbettungs-Matrix": "Embedding matrix", "Ausgabe-Matrix": "Output matrix",
     "wird bewertet": "being graded", "Die Ansicht wurde mitten in dieser Antwort geöffnet – deren Anfang liegt nicht mehr im Puffer. Die Werte gelten ab dem Einstieg.":
       "The view was opened in the middle of this answer – its beginning is no longer in the buffer. The values apply from that point on.",
+    "Ansicht": "View", "Schichten": "Layers", "Entscheidungen": "Decisions", "gewählt": "chosen", "liest den Prompt …": "reading the prompt …",
+    "Der echte Aufbau des Modells – jedes Token läuft durch alle Schichten": "The model’s real architecture – every token passes through all layers",
+    "Netz der echten Kandidaten: je Token die 8 Möglichkeiten, die das Modell erwogen hat, mit ihrer Wahrscheinlichkeit": "Network of the real candidates: for each token the 8 options the model considered, with their probability",
+    "Spalte = ein Token · Knoten = Kandidaten mit echter Wahrscheinlichkeit · Linien: gewähltes Token → Kandidaten der nächsten Stelle": "Column = one token · nodes = candidates with their real probability · lines: chosen token → candidates at the next position",
     "Keine Antwort (leer)": "No answer (empty)",
     " – älteres Modell, neuere sind meist besser": " – older model, newer ones are usually better", "Modell hat keinen Reasoning-Modus": "Model has no reasoning mode", "Modell kann keine Bilder lesen": "Model can’t read images",
   };

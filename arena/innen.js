@@ -9,6 +9,8 @@
               canvas: null, strip: null, spark: null, kopf: null, statistik: null, phase: "warten", wertung: null, prompt: null, sichtbar: false, tokS: null,
               boot: null, holt: false, imBild: true, zeig: 0, neu: [], dirty: 0, zuletzt: 0, netzNeu: true, statisch: null, sum: null,
               wahl: null, fest: false, insp: null };   // wahl: Schicht-Inspektor (Index, "ein" = Einbettung, "aus" = Ausgabe)
+  // Ansicht: „schichten“ (Aufbau des Modells) oder „entscheidungen“ (Netz aus den echten Kandidaten je Token)
+  V.ansicht = (() => { try { return localStorage.getItem("mv-innen-ansicht"); } catch { return null; } })() === "entscheidungen" ? "entscheidungen" : "schichten";
   const RUHIG = window.matchMedia?.("(prefers-reduced-motion: reduce)");   // weniger Bewegung: keine wandernden Impulse
   const FPS = 30;
   const VERZ = 0.7;   // s: Wiedergabe-Verzögerung, damit die Token eines Abrufs im echten Abstand laufen
@@ -83,6 +85,9 @@
         el("b", {}, "Blick ins Modell"), el("span", {}, V.modell ? name(V.modell) : ""),
         el("span", { class: "in-phase ph-" + V.phase + (V.wertung === true ? " ok" : V.wertung === false ? " falsch" : "") },
           V.phase === "fertig" && V.wertung != null ? (V.wertung ? "✓ richtig" : "✗ falsch") : phase),
+        el("span", { class: "in-ansicht", role: "group", "aria-label": "Ansicht" }, [["schichten", "Schichten", "Der echte Aufbau des Modells – jedes Token läuft durch alle Schichten"],
+          ["entscheidungen", "Entscheidungen", "Netz der echten Kandidaten: je Token die 8 Möglichkeiten, die das Modell erwogen hat, mit ihrer Wahrscheinlichkeit"]].map(([k, t, tip]) =>
+          el("button", { class: V.ansicht === k ? "an" : "", "aria-pressed": String(V.ansicht === k), title: tip, onclick: () => ansichtWechseln(k) }, t))),
         V.tokS ? el("span", { class: "in-tempo", title: "Echter Abstand der letzten Token" }, zahlDe(V.tokS, 0) + " Token/s") : null),
       el("div", { class: "in-chips" }, chips));
   }
@@ -156,7 +161,7 @@
     V.zeig++; zaehle(tok);
     const z = V.zeiten || (V.zeiten = []); z.push(tok.tz); if (z.length > 12) z.shift();   // Tempo aus den letzten 12 Abständen
     if (z.length > 2) { const dt = z[z.length - 1] - z[0]; V.tokS = dt > 0 ? (z.length - 1) / dt : V.tokS; }
-    V.letzte = tok; V.neu.push(tok); V.dirty |= 2;
+    V.letzte = tok; V.neu.push(tok); V.dirty |= 2; V.entNeu = true;
   }
   // gesammelte Token eines Frames auf einmal in die Leiste (ein Layout statt eines je Token)
   function leisteFlush() {
@@ -228,8 +233,89 @@
     if (V.kandOffen && V.letzte && jetzt - (V.kandZeit || 0) > 0.1) { V.kandZeit = jetzt; V.kandOffen = false; kandidatenZeichnen(V.letzte); }   // ≤ 10×/s
     if ((V.dirty & 1) || (V.statOffen && jetzt - (V.statZeit || 0) > 0.4)) { V.statZeit = jetzt; V.statOffen = false; kopfZeichnen(); sparkZeichnen(); statistikZeichnen(); }
     V.dirty = 0;
-    netz(jetzt);
+    if (V.ansicht === "entscheidungen") entscheidungen(jetzt); else netz(jetzt);
   }
+  function ansichtWechseln(k) {
+    V.ansicht = k; try { localStorage.setItem("mv-innen-ansicht", k); } catch {}
+    if (V.wahl != null) waehle(null, false);
+    V.netzNeu = V.entNeu = true; V.ent = null; V.dirty = 1; kopfZeichnen(); wecken();
+  }
+
+  // ---- Ansicht „Entscheidungen“: nur echte Daten von Ollama. Spalte = ein erzeugtes Token, Knoten = die Kandidaten, die das Modell
+  //      an dieser Stelle erwogen hat (Fläche ~ Wahrscheinlichkeit), Linien: vom gewählten Token zu den Kandidaten der nächsten Stelle
+  //      (das gewählte Token bestimmt, was danach möglich ist). Der gegangene Pfad liegt in der Mitte.
+  function entscheidungen(jetzt) {
+    const c = V.canvas, d = window.devicePixelRatio || 1, w = c.width, h = c.height, x = c.getContext("2d");
+    const ts = [];
+    for (let i = V.tokens.length - 1; i >= 0 && ts.length < 40; i--) { const t = V.tokens[i]; if (t.tz <= jetzt) ts.unshift(t); }
+    const neu = ts[ts.length - 1], f = neu && !RUHIG?.matches ? Math.min(1, (jetzt - neu.tz) / 0.22) : 1;
+    if (!V.entNeu && !V.netzNeu && f >= 1) return;   // nur zeichnen, wenn sich etwas geändert hat
+    V.entNeu = V.netzNeu = false;
+    x.clearRect(0, 0, w, h);
+    x.font = `${10.5 * d}px system-ui`; x.textAlign = "left"; x.fillStyle = "rgba(255,255,255,.55)";
+    x.fillText(T("Spalte = ein Token · Knoten = Kandidaten mit echter Wahrscheinlichkeit · Linien: gewähltes Token → Kandidaten der nächsten Stelle"), 12 * d, 16 * d);
+    if (!ts.length) { x.fillText(T(V.phase === "laedt" ? "liest den Prompt …" : "wartet auf die erste Antwort …"), 12 * d, h / 2); V.ent = null; return; }
+    const oben = 30 * d, unten = h - 22 * d, mitte = (oben + unten) / 2, K = 8;
+    const sp = Math.max(46 * d, Math.min(78 * d, (w - 40 * d) / Math.min(14, ts.length)));
+    const n = Math.min(ts.length, Math.floor((w - 40 * d) / sp)), sicht = ts.slice(-n);
+    const gap = Math.min(30 * d, (unten - oben) / K);
+    const spalteX = (i) => w - 20 * d - sp * 0.5 - (n - 1 - i) * sp + sp * (1 - f);
+    // Knoten je Spalte: gewähltes Token in der Mitte, die anderen abwechselnd darüber/darunter nach Rang
+    const spalten = sicht.map((t, i) => {
+      const alt = (t.alt?.length ? t.alt : [[t.t, t.p ?? 0]]).slice(0, K).map(([tok, lp]) => ({ tok, p: pct(lp), gew: tok === t.t }));
+      if (!alt.some((k) => k.gew)) alt.unshift({ tok: t.t, p: t.p == null ? 1 : pct(t.p), gew: true });   // gewähltes Token außerhalb der Top-8 (selten)
+      const gew = alt.find((k) => k.gew), rest = alt.filter((k) => !k.gew).sort((a, b) => b.p - a.p);
+      const xx = spalteX(i);
+      const knoten = [{ ...gew, x: xx, y: mitte }, ...rest.map((k, r) => ({ ...k, x: xx, y: mitte + (r % 2 ? 1 : -1) * Math.ceil((r + 1) / 2) * gap }))];
+      knoten.forEach((k) => { k.r = (2.2 + 10 * Math.sqrt(k.p)) * d; });
+      return { t, knoten, gew: knoten[0] };
+    });
+    V.ent = spalten;
+    // Linien zuerst
+    for (let i = 0; i + 1 < spalten.length; i++) {
+      const von = spalten[i].gew, nach = spalten[i + 1];
+      const alpha = i === spalten.length - 2 ? f : 1;
+      for (const k of nach.knoten) {
+        x.globalAlpha = alpha * (k.gew ? 0.9 : 0.12 + 0.55 * k.p);
+        x.strokeStyle = k.gew ? (nach.t.d ? FARBE.denken : farbeP(k.p)) : "rgba(140,185,255,1)";
+        x.lineWidth = (k.gew ? 2.2 : 0.6 + 2.5 * k.p) * d;
+        x.beginPath(); x.moveTo(von.x, von.y); x.bezierCurveTo(von.x + sp * 0.45, von.y, k.x - sp * 0.45, k.y, k.x, k.y); x.stroke();
+      }
+    }
+    x.globalAlpha = 1;
+    // Knoten und Beschriftung
+    spalten.forEach((s, i) => {
+      const neuste = i === spalten.length - 1;
+      for (const k of s.knoten) {
+        x.globalAlpha = neuste ? f : 1;
+        x.fillStyle = k.gew ? (s.t.d ? FARBE.denken : farbeP(k.p)) : `rgba(140,185,255,${0.18 + 0.7 * k.p})`;
+        x.beginPath(); x.arc(k.x, k.y, k.r, 0, 7); x.fill();
+        if (k.gew) { x.strokeStyle = "rgba(255,255,255,.85)"; x.lineWidth = 1.2 * d; x.stroke(); }
+        if (!k.gew && (k.p >= 0.08 || neuste)) {
+          x.fillStyle = "rgba(220,230,255,.75)"; x.font = `${9.5 * d}px ui-monospace,monospace`; x.textAlign = "left";
+          x.fillText(kurz(k.tok) + (neuste || k.p >= 0.08 ? " " + prozent(k.p) : ""), k.x + k.r + 3 * d, k.y + 3 * d);
+        }
+      }
+      x.globalAlpha = neuste ? f : 1;
+      x.fillStyle = "#fff"; x.font = `600 ${10.5 * d}px ui-monospace,monospace`; x.textAlign = "center";
+      x.fillText(kurz(s.t.t), s.gew.x, unten + 14 * d);
+    });
+    x.globalAlpha = 1;
+    // Maus über einem Knoten: Token und Wahrscheinlichkeit
+    const hv = V.entHover;
+    if (hv) {
+      let best = null;
+      for (const s of spalten) for (const k of s.knoten) { const dd = Math.hypot(k.x - hv.x, k.y - hv.y); if (dd <= k.r + 6 * d && (!best || dd < best.dd)) best = { k, dd, s }; }
+      if (best) {
+        const t = `${sichtbarText(best.k.tok)} · ${prozent(best.k.p)}${best.k.gew ? " · " + T("gewählt") : ""}`;
+        x.font = `${11 * d}px system-ui`; const tw = x.measureText(t).width + 12 * d, bx = Math.min(w - tw - 4 * d, Math.max(4 * d, best.k.x - tw / 2)), by = best.k.y - best.k.r - 26 * d;
+        x.fillStyle = "rgba(10,15,30,.92)"; x.beginPath(); x.roundRect(bx, Math.max(2 * d, by), tw, 20 * d, 6 * d); x.fill();
+        x.fillStyle = "#fff"; x.textAlign = "left"; x.fillText(t, bx + 6 * d, Math.max(2 * d, by) + 14 * d);
+      }
+    }
+  }
+  const kurz = (t) => { const s = sichtbarText(String(t)); return s.length > 9 ? s.slice(0, 8) + "…" : s; };
+  const prozent = (p) => (p >= 0.995 ? ">99,5" : zahlDe(p * 100, p < 0.1 ? 1 : 0)) + " %";
   // Lage der Schichten im Canvas – fürs Zeichnen und für den Inspektor (Treffer unter der Maus)
   function lage(a, w, h, d) {
     const n = a.schichten.length, links = 70 * d, rechts = w - 56 * d, unten = h - 24 * d;
@@ -355,7 +441,7 @@
   const GRUPPE = { attention: "Attention", ssm: "Zustand (SSM)", ffn: "Feed-Forward", norm: "Normierung", sonst: "Sonstiges" };
 
   function trefferBei(ev) {
-    const a = V.aufbau[V.modell]; if (!a) return null;
+    const a = V.aufbau[V.modell]; if (!a || V.ansicht !== "schichten") return null;
     const c = V.canvas, d = window.devicePixelRatio || 1, r = c.getBoundingClientRect();
     const px = (ev.clientX - r.left) * (c.width / r.width), py = (ev.clientY - r.top) * (c.height / r.height);
     const L = lage(a, c.width, c.height, d);
@@ -373,7 +459,10 @@
   }
   function inspektorEreignisse() {
     const c = V.canvas;
-    c.addEventListener("pointermove", (ev) => { if (ev.pointerType === "mouse" && !V.fest) waehle(trefferBei(ev)); });
+    c.addEventListener("pointermove", (ev) => {
+      if (V.ansicht === "entscheidungen") { const r = c.getBoundingClientRect(); V.entHover = { x: (ev.clientX - r.left) * (c.width / r.width), y: (ev.clientY - r.top) * (c.height / r.height) }; V.entNeu = true; wecken(); return; }
+      if (ev.pointerType === "mouse" && !V.fest) waehle(trefferBei(ev)); });
+    c.addEventListener("pointerleave", () => { if (V.entHover) { V.entHover = null; V.entNeu = true; } });
     c.addEventListener("pointerleave", (ev) => { if (ev.pointerType === "mouse" && !V.fest) waehle(null); });
     c.addEventListener("click", (ev) => { const t = trefferBei(ev); if (t == null || (V.fest && t === V.wahl)) waehle(null, false); else waehle(t, true); });
     c.addEventListener("keydown", (ev) => {
