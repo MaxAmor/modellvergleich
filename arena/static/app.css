@@ -380,13 +380,13 @@ main{padding-bottom:20px}
 .progress-step{display:flex;flex-direction:column}
 .progress-step small{font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3)}
 .progress-step b{font-size:14px;font-variant-numeric:tabular-nums}
-.progress-stop{margin-left:auto}
+.progress-stop{margin-left:0}
 .pick-state{flex:none;font-size:11.5px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(20,30,60,.06);color:var(--ink-2);font-variant-numeric:tabular-nums}
 .pick-state.load-error{background:var(--crit-bg);color:#a3262a}
 .models-hints .models-warn.load-error{background:var(--crit-bg);color:#a3262a}
 .recompute{display:flex;align-items:flex-start;gap:8px;margin-top:10px;font-size:13.5px;color:var(--ink-2);cursor:pointer;line-height:1.35}
 .recompute input{margin-top:2px;accent-color:#c62a2f}.recompute.on{color:#a3262a}
-.progress-view{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.progress-view{display:flex;gap:6px;flex-wrap:wrap;margin-left:auto;margin-right:10px}   /* links neben „Anhalten“ */
 .progress-switch{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--linie);background:#fff;border-radius:999px;padding:4px 11px 4px 8px;font-size:12.5px;font-weight:600;color:var(--ink-3);cursor:pointer}
 .progress-switch-dot{width:22px;height:12px;border-radius:999px;background:rgba(20,30,60,.15);position:relative;transition:background .15s}
 .progress-switch-dot::after{content:"";position:absolute;top:2px;left:2px;width:8px;height:8px;border-radius:50%;background:#fff;transition:left .15s}

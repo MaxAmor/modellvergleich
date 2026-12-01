@@ -384,13 +384,13 @@ function renderProgress(job) {
       step(job.model_index, job.models.length, "Modell"),
       multipleDatasets ? step(job.dataset_index, job.datasets.length, "Datensatz") : "",
       el("div", { class: "progress-step" }, el("small", {}, "Antworten"), el("b", {}, `${(job.done || 0).toLocaleString(locale())} von ${(job.total || 0).toLocaleString(locale())}`)),
+      el("div", { class: "progress-view", role: "group", "aria-label": "Anzeige während des Laufs" },
+        panelToggle("live", "Live-Werte", "Tempo, Trefferquote, Zeit und Token des aktuellen Modells", job),
+        panelToggle("modelView", "Blick ins Modell", "Aufbau des Modells und jedes Token mit seiner Wahrscheinlichkeit", job)),
       el("button", { class: "btn small progress-stop", disabled: stopping, title: "Bisherige Ergebnisse bleiben erhalten", onclick: async () => {
         bench.stopping = true; renderProgress(job);   // show right away that the click arrived
         try { await api("api/benchmark/stop", {}); } catch (e) { bench.stopping = false; toast("Anhalten fehlgeschlagen: " + e.message); }
         await loadDatasets(); renderBenchmark(); } }, stopping ? "Hält an …" : "Anhalten")),
-    el("div", { class: "progress-view", role: "group", "aria-label": "Anzeige während des Laufs" },
-      panelToggle("live", "Live-Werte", "Tempo, Trefferquote, Zeit und Token des aktuellen Modells", job),
-      panelToggle("modelView", "Blick ins Modell", "Aufbau des Modells und jedes Token mit seiner Wahrscheinlichkeit", job)),
     bench.panels.live ? livePart(job) : ""));
 }
 /* what is shown during a run – remembered per browser */
