@@ -1,1316 +1,1301 @@
 #!/usr/bin/env python3
-"""Modellvergleich Webserver: Einrichtung + Arena + Chat + Daten.
+"""Modellvergleich web server: setup wizard, benchmark, chat and data.
 
-    python3 server.py                 # http://127.0.0.1:8720 (beim ersten Start: Einrichtungsassistent)
+    python3 server.py                 # http://127.0.0.1:8720 (first start: setup wizard)
     HOST=0.0.0.0 PORT=8720 python3 server.py
 
-POST /api/pipeline   → NDJSON-Stream: ein Ereignis pro Schritt (start/fertig/übersprungen) mit Eingabe, Ausgabe, Dauer
-POST /api/chat       → freier Chat mit einem Modell (Streaming, optional mit Bildern)
-POST /api/arena/*   → Arena: Datensätze hochladen, Läufe starten/stoppen
-GET  /api/status     → Ollama erreichbar? Welche Modelle?
-Nur Standardbibliothek. Die KI läuft in Ollama (eigener Container, eigener Rechner oder GPU-Server), dieser Server leitet nur weiter.
+Every route is one entry in GET_ROUTES / POST_ROUTES (path → handler). A handler gets a Request and returns a dict
+(sent as JSON) or writes the response itself (files, NDJSON streams) and returns None. Errors: raise HttpError, or let the
+route's error policy translate ValueError/RuntimeError/… into {"error": "…"} with a fitting status code.
+Standard library only. The models run in Ollama (own container, own computer or GPU server); this server only forwards.
 """
+from __future__ import annotations
+
+import base64
+import ctypes
 import json
 import re
-import os
+import shutil
+import sys
 import threading
 import time
 import urllib.error
 import urllib.request
-from urllib.parse import parse_qs, urlparse
+import uuid
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
-from arena import einstellungen, gpu_status as gpu_mod, innen, kern, ladepruefung
-from arena.werkzeuge import pruefe
+from arena import (benchmark, catalog, databases, datasets, downloads, grader, grading, hardware, huggingface, imports, load_check,
+                   migration, model_view, ollama, questions, settings, tools)
 
-HIER = Path(__file__).resolve().parent
-APP = HIER / "arena" / "app.html"
-EINRICHTUNG = HIER / "arena" / "einrichtung.html"
-PORT = int(os.environ.get("PORT") or "8720")
-HOST = os.environ.get("HOST") or "127.0.0.1"
-MAX_BODY = 45 * 1024 * 1024   # auch größere Excel- oder SQLite-Dateien (Base64)
-ERLAUBT = {m["tag"] for m in kern.MODELLE}
-# Erlaubte Host-Namen im Browser (Schutz vor DNS-Rebinding). "*" = alle. Beispiel: localhost,meinserver.lan
-ERLAUBTE_HOSTS = {h.strip().lower() for h in (os.environ.get("ERLAUBTE_HOSTS") or "localhost,127.0.0.1,[::1]").split(",") if h.strip()}
-# Kandidaten für die automatische Suche im Assistenten: eigener Container, Ollama auf dem Rechner selbst, lokal
-OLLAMA_KANDIDATEN = ["http://ollama:11434", "http://host.docker.internal:11434", "http://localhost:11434"]
-
-_status = {"zeit": 0, "daten": None}
-_lock = threading.Lock()
-
-
-def modell_erlaubt(m) -> bool:
-    return m in ERLAUBT or m in (ollama_status().get("modelle") or [])
-
-
-# Grafikspeicher gängiger NVIDIA-Karten (kleinste Variante) – im Container ist nur der Name sichtbar, nicht der Speicher
-VRAM_TABELLE = [
-    (r"5090 laptop", 24), (r"5080 laptop", 16), (r"5070 ti laptop", 12), (r"5070 laptop", 8), (r"5060 laptop", 8), (r"5050 laptop", 8),
-    (r"4090 laptop", 16), (r"4080 laptop", 12), (r"4070 laptop", 8), (r"4060 laptop", 8), (r"4050 laptop", 6),
-    (r"3080 ti laptop", 16), (r"3080 laptop", 8), (r"3070 ti laptop", 8), (r"3070 laptop", 8), (r"3060 laptop", 6),
-    (r"3050 ti laptop", 4), (r"3050 laptop", 4), (r"2080 super.*laptop|2080.*(max-q|laptop)", 8), (r"2070.*(max-q|laptop)", 8),
-    (r"2060.*(max-q|laptop)", 6), (r"1660 ti.*(max-q|laptop)", 6), (r"1650.*(max-q|laptop)", 4),
-    (r"5090", 32), (r"5080", 16), (r"5070 ti", 16), (r"5070", 12), (r"5060 ti", 8), (r"5060", 8),
-    (r"4090", 24), (r"4080", 16), (r"4070 ti super", 16), (r"4070", 12), (r"4060 ti", 8), (r"4060", 8),
-    (r"3090", 24), (r"3080 ti", 12), (r"3080", 10), (r"3070", 8), (r"3060 ti", 8), (r"3060", 12), (r"3050", 6),
-    (r"2080 ti", 11), (r"2080", 8), (r"2070", 8), (r"2060 super", 8), (r"2060", 6), (r"1660", 6), (r"1650", 4),
-    (r"1080 ti", 11), (r"1080", 8), (r"1070", 8), (r"1060", 3), (r"titan rtx", 24), (r"a6000", 48), (r"a5000", 24), (r"a4000", 16), (r"a2000", 6),
-]
-
-
-_hw_cache: dict = {"zeit": 0.0, "wert": None}
-
-
-def hardware_erkennen(frisch: bool = False) -> dict:
-    """Wie _hardware_erkennen, aber 60 s zwischengespeichert – die Einstellungsseite soll ohne Wartezeit öffnen."""
-    if frisch or not _hw_cache["wert"] or time.time() - _hw_cache["zeit"] > 60:
-        _hw_cache.update(wert=_hardware_erkennen(), zeit=time.time())
-    return _hw_cache["wert"]
+ROOT = Path(__file__).resolve().parent
+ARENA = ROOT / "arena"
+TEMPLATES = ROOT / "templates"
+PORT = int(settings.env("PORT") or "8720")
+HOST = settings.env("HOST") or "127.0.0.1"
+MAX_BODY = 45 * 1024 * 1024        # also larger Excel or SQLite files (base64)
+REQUEST_TIMEOUT_S = 60             # incomplete requests don't hold a thread (streams keep sending)
+STATUS_CACHE_S = 15
+SQLITE_KEEP_S = 3600
+MAX_MODELS_PER_RUN = 30
+MAX_DATASETS_PER_RUN = 50
+MAX_DELETED_IDS = 20000
+CHAT_HISTORY = 16
+CHAT_MESSAGE_CHARS = 8000
+CHAT_IMAGES = 4
+CHAT_IMAGE_CHARS = 8_000_000
+CHAT_CONTEXT = 16384
+CHAT_MAX_TOKENS = 8192             # the stop button in the browser ends earlier
+CHAT_TIMEOUT_S = 600
+SYSTEM_PROMPT_CHARS = 6000
+PIPELINE_ANSWER_CHARS = 6000
+GPU_TEST_OPTIONS = {"num_predict": 4, "num_ctx": 2048}
+GPU_TEST_TIMEOUT_S = 600
+BASE_MODEL_TAGS = {model["tag"] for model in grading.BASE_MODELS}
+# Allowed host names in the browser (protection against DNS rebinding). "*" = all. Example: localhost,myserver.lan
+ALLOWED_HOSTS = {host.strip().lower() for host in (settings.env("ALLOWED_HOSTS", "ERLAUBTE_HOSTS") or "localhost,127.0.0.1,[::1]").split(",") if host.strip()}
+# Candidates for the automatic search in the wizard: own container, Ollama on the host itself, local
+OLLAMA_CANDIDATES = ["http://ollama:11434", "http://host.docker.internal:11434", "http://localhost:11434"]
+OLLAMA_URL_PATTERN = re.compile(r"^https?://[\w.\-]+(?::\d{1,5})?/?$|^https?://\[[0-9a-fA-F:]+\](?::\d{1,5})?/?$")
+GPU_STATUS_URL_PATTERN = re.compile(r"^https?://[\w.\-\[\]:]+(/[\w./-]*)?$")
+IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif"}
+STATIC_TYPES = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8"}
+NDJSON = "application/x-ndjson"
+DEFAULT_SYSTEM_PROMPT = ("Du bist ein hilfreicher, genauer Assistent für Schulaufgaben (Klasse 7–11). "
+                         "Antworte knapp und auf Deutsch, außer du wirst anders angesprochen.")
+SCORING_LABELS = {"choice": "Multiple Choice", "number": "Zahl", "contains": "kurze Antwort", "exact": "exakt", "free": "freie Antwort"}
+QUIET_PATHS = {"/api/downloads", "/api/status", "/api/gpu", "/api/settings", "/api/benchmark", "/api/default-system-prompt", "/api/model-view/live"}
 
 
-def _amd_integriert() -> set[str]:
-    """PCI-Adressen eingebauter AMD-Grafik (APU, z. B. Radeon im Ryzen): laut KFD-Topologie ohne eigenen Speicher
-    (local_mem_size 0) – der „VRAM“ ist vom Arbeitsspeicher abgezweigt und Ollama nutzt solche Chips nicht."""
-    aus = set()
-    for p in Path("/sys/class/kfd/kfd/topology/nodes").glob("*/properties"):
+class HttpError(Exception):
+    """Ends a request with this status and {"error": message, **extra}."""
+
+    def __init__(self, status: int, message: str, **extra) -> None:
+        super().__init__(message)
+        self.status, self.message, self.extra = status, message, extra
+
+
+def first_existing(*paths: Path) -> Path:
+    """The frontend files are being renamed; serve whichever name exists."""
+    return next((path for path in paths if path.is_file()), paths[0])
+
+
+# ---------------------------------------------------------------- Ollama status (cached)
+class OllamaStatus:
+    """Installed models, vision models, GPU label, Ollama version – cached for 15 s (the UI polls it).
+    No network request beyond Ollama itself: the latest Ollama release comes from load_check's background cache."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._time = 0.0
+        self._data: dict | None = None
+
+    def invalidate(self, *_) -> None:
+        with self._lock:
+            self._time = 0.0
+
+    def get(self) -> dict:
+        with self._lock:
+            if self._data and time.time() - self._time < STATUS_CACHE_S:
+                return self._data
+        data = self._read()
+        with self._lock:
+            self._data, self._time = data, time.time()
+        return data
+
+    @staticmethod
+    def _read() -> dict:
         try:
-            werte = dict(z.split(" ", 1) for z in p.read_text().splitlines() if " " in z)
-            if int(werte.get("simd_count", 0)) > 0 and int(werte.get("local_mem_size", 1)) == 0:
-                loc = int(werte.get("location_id", -1))
-                aus.add(f"{(loc >> 8) & 0xff:02x}:{(loc >> 3) & 0x1f:02x}.{loc & 0x7}")
-        except (OSError, ValueError):
-            pass
-    return aus
+            tags = ollama.get("/api/tags", timeout=4)
+        except urllib.error.HTTPError as error:
+            return {"ok": False, "error": ollama.read_http_error(error)}
+        except (OSError, ValueError) as error:
+            return {"ok": False, "error": str(error)}
+        installed = {model["name"]: model for model in tags.get("models", [])}
+        models = [tag for tag in installed if tag in BASE_MODEL_TAGS] + sorted(tag for tag in installed if tag not in BASE_MODEL_TAGS)
+        extra = [{"tag": tag, "size_gb": round(installed[tag].get("size", 0) / 1e9, 2),
+                  **{key: catalog.model_info(tag).get(key) for key in ("parameters", "quantization", "family")}}
+                 for tag in models if tag not in BASE_MODEL_TAGS]
+        return {"ok": bool(models), "models": models, "vision": [tag for tag in models if "vision" in (catalog.model_info(tag).get("capabilities") or [])],
+                "extra": extra, "gpu": hardware.label(), "use_grader": bool(settings.grader_key()), "setup_done": bool(settings.get("setup_done")),
+                "ollama": load_check.info(), "load_error": load_check.known_failures()}
+
+    def models(self, refresh_if_missing: str | list | None = None) -> list[str]:
+        """Installed models; with refresh_if_missing the cache is refreshed once when one of them is missing."""
+        installed = self.get().get("models") or []
+        wanted = [refresh_if_missing] if isinstance(refresh_if_missing, str) else (refresh_if_missing or [])
+        if any(model not in installed for model in wanted):
+            self.invalidate()
+            installed = self.get().get("models") or []
+        return installed
 
 
-# Intel-Grafikkarten (Arc) nach PCI-Gerätekennung; alles andere von Intel ist Prozessorgrafik
-INTEL_ARC = {0x56a0: ("Intel Arc A770", 16), 0x56a1: ("Intel Arc A750", 8), 0x56a2: ("Intel Arc A580", 8), 0x56a5: ("Intel Arc A380", 6),
-             0x56a6: ("Intel Arc A310", 4), 0x56a3: ("Intel Arc A380", 6), 0x56a4: ("Intel Arc A310", 4),
-             0xe20b: ("Intel Arc B580", 12), 0xe20c: ("Intel Arc B570", 10)}
+STATUS = OllamaStatus()
 
 
-def _weitere_grafik() -> list[dict]:
-    """Grafik, die Ollama im Container nicht nutzt – nur zur Info im Assistenten:
-    AMD-Prozessorgrafik (APU), Intel-Prozessorgrafik und Intel-Arc-Karten."""
-    integriert, aus = _amd_integriert(), []
-    for d in sorted(Path("/sys/class/drm").glob("card[0-9]*/device")):
+def is_known_model(model) -> bool:
+    return model in BASE_MODEL_TAGS or model in STATUS.models()
+
+
+# ---------------------------------------------------------------- request / response helpers
+@dataclass
+class Request:
+    handler: "Handler"
+    path: str
+    query: dict = field(default_factory=dict)
+    body: dict = field(default_factory=dict)
+
+    def arg(self, name: str, default: str = "") -> str:
+        return (self.query.get(name) or [default])[0]
+
+    def text(self, name: str, default: str = "", limit: int | None = None) -> str:
+        value = str(self.body.get(name) or default).strip()
+        return value[:limit] if limit else value
+
+    @property
+    def model(self) -> str:
+        return str(self.body.get("model") or "")
+
+
+class NdjsonStream:
+    """One JSON object per line, flushed immediately (progress of a pipeline or question)."""
+
+    def __init__(self, handler: "Handler") -> None:
+        self.handler = handler
+        handler.send_response(200)
+        handler.send_header("Content-Type", NDJSON)
+        handler.send_header("Cache-Control", "no-store")
+        handler.send_header("X-Accel-Buffering", "no")
+        handler.end_headers()
+
+    def send(self, **event) -> None:
+        self.handler.wfile.write((json.dumps(event, ensure_ascii=False) + "\n").encode())
+        self.handler.wfile.flush()
+
+    def step(self, node: str, compute: Callable[[], tuple], input=None):
+        """Run one pipeline step: "running", then "finished" with output and short text – or "failed" (and re-raise)."""
+        self.send(node=node, status="laeuft")
+        started = time.time()
         try:
-            hersteller = (d / "vendor").read_text().strip()
-            adresse = d.resolve().name[-7:]   # „0000:05:00.0“ → „05:00.0“
-            if hersteller == "0x1002" and adresse in integriert:
-                gb = int((d / "mem_info_vram_total").read_text()) / 1024**3
-                aus.append({"name": "AMD Radeon (im Prozessor)", "vram_gb": round(gb, 1), "art": "amd-apu"})
-            elif hersteller == "0x8086":
-                geraet = int((d / "device").read_text().strip(), 16)
-                if geraet in INTEL_ARC:
-                    n, gb = INTEL_ARC[geraet]
-                    aus.append({"name": n, "vram_gb": gb, "art": "intel-karte"})
-                elif not any(x["art"] == "intel-igpu" for x in aus):
-                    aus.append({"name": "Intel-Grafik (im Prozessor)", "vram_gb": None, "art": "intel-igpu"})
-        except (OSError, ValueError):
-            pass
-    return aus
+            output, short = compute()
+        except Exception as error:   # shown in the step, then the stream ends with the error
+            self.send(node=node, status="fehler", seconds=round(time.time() - started, 2), input=input, output={"error": str(error)}, short="Fehler")
+            raise
+        self.send(node=node, status="fertig", seconds=round(time.time() - started, 2), input=input, output=output, short=short)
+        return output
 
 
-def _hardware_erkennen() -> dict:
-    """Grafikkarte erkennen: GPU-Server bzw. nvidia-smi (genau), sonst NVIDIA-Treiber (/proc, Speicher geschätzt) oder AMD (sysfs).
-    Prozessorgrafik und Intel-Karten werden nie als Grafikkarte gezählt (Ollama im Container nutzt sie nicht), nur unter „weitere“ gemeldet."""
-    er = _hardware_karte()
-    er["weitere"] = _weitere_grafik()
-    return er
-
-
-def _hardware_karte() -> dict:
-    g = gpu_status()
-    if g and g.get("jetzt"):
-        j = g["jetzt"]
-        return {"name": j["name"].replace("NVIDIA ", "").replace("GeForce ", ""), "vram_gb": round(j["vram_max_gb"]), "geschaetzt": False,
-                "hersteller": "nvidia", "quelle": "server" if einstellungen.get("gpu_status_url") else "nvidia-smi"}
-    name, vram, geschaetzt = os.environ.get("GPU_NAME") or None, None, False
-    for info in sorted(Path("/proc/driver/nvidia/gpus").glob("*/information")):
-        try:
-            for zeile in info.read_text().splitlines():
-                if zeile.startswith("Model:"):
-                    name = zeile.split(":", 1)[1].strip().replace("NVIDIA ", "").replace("GeForce ", "")
-                    klein = name.lower()
-                    vram = next((gb for muster, gb in VRAM_TABELLE if re.search(muster, klein)), None)
-                    geschaetzt = vram is not None
-                    return {"name": name, "vram_gb": vram, "geschaetzt": geschaetzt, "hersteller": "nvidia"}
-        except OSError:
-            pass
-    integriert = _amd_integriert()
-    for d in sorted(Path("/sys/class/drm").glob("card*/device")):
-        try:
-            if d.resolve().name[-7:] in integriert:
-                continue   # Prozessorgrafik, kein eigener Grafikspeicher
-            gesamt = int((d / "mem_info_vram_total").read_text())
-            if gesamt > 2 * 1024**3:
-                return {"name": name or "AMD-Grafikkarte", "vram_gb": round(gesamt / 1024**3), "geschaetzt": False, "hersteller": "amd"}
-        except (OSError, ValueError):
-            pass
-    return {"name": name, "vram_gb": None, "geschaetzt": False, "hersteller": None}
-
-
-def hardware_text() -> str:
-    e = einstellungen.lade()
-    if e.get("gpu_name"):
-        return e["gpu_name"]
-    if e.get("vram_gb"):
-        return f"Grafikkarte · {e['vram_gb']:g} GB"
-    er = hardware_erkennen()
-    return er["name"] if er.get("name") and er.get("quelle") in ("server", "nvidia-smi") else "ohne Grafikkarte"
-
-
-def status_neu(*_):
-    with _lock:
-        _status["zeit"] = 0
-
-
-def ollama_status():
-    with _lock:
-        if time.time() - _status["zeit"] < 15 and _status["daten"]:
-            return _status["daten"]
-    try:
-        tags = kern._get("/api/tags", timeout=4)
-        alle = {m["name"]: m for m in tags.get("models", [])}
-        da = [m for m in alle if m in ERLAUBT] + sorted(m for m in alle if m not in ERLAUBT)
-        vision = [m for m in da if "vision" in modell_info(m).get("faehigkeiten", [])]
-        extra = [{"tag": m, "groesse_gb": round(alle[m].get("size", 0) / 1e9, 2), **{k: modell_info(m).get(k) for k in ("parameter", "quantisierung", "familie")}}
-                 for m in da if m not in ERLAUBT]
-        daten = {"ok": bool(da), "modelle": da, "vision": vision, "extra": extra, "gpu": hardware_text(),
-                 "pruefer": bool(einstellungen.pruefer_key()), "eingerichtet": bool(einstellungen.get("eingerichtet")),
-                 "ollama": ladepruefung.info(), "ladefehler": ladepruefung.alle()}
-    except Exception as fehler:
-        daten = {"ok": False, "fehler": str(fehler)}
-    with _lock:
-        _status.update(zeit=time.time(), daten=daten)
-    return daten
-
-
-_info_cache = {}
-
-
-def modell_info(modell):
-    """Steckbrief eines Modells aus Ollama (/api/show + /api/tags), zwischengespeichert."""
-    if modell in _info_cache:
-        return _info_cache[modell]
-    info = {"tag": modell}
-    try:
-        sh = kern._post("/api/show", {"model": modell}, timeout=8)
-        d = sh.get("details", {})
-        mi = sh.get("model_info", {}) or {}
-        info.update(familie=d.get("family"), parameter=d.get("parameter_size"), quantisierung=d.get("quantization_level"),
-                    format=d.get("format"), faehigkeiten=sh.get("capabilities", []),
-                    kontext=next((v for k, v in mi.items() if k.endswith(".context_length")), None),
-                    schichten=next((v for k, v in mi.items() if k.endswith(".block_count")), None),
-                    architektur=mi.get("general.architecture"),
-                    experten=next((v for k, v in mi.items() if k.endswith(".expert_count")), None),
-                    experten_aktiv=next((v for k, v in mi.items() if k.endswith(".expert_used_count")), None))
-        for m in kern._get("/api/tags", timeout=4).get("models", []):
-            if m["name"] == modell:
-                info["datei_gb"] = round(m.get("size", 0) / 1e9, 2)
-    except Exception as fehler:
-        info["fehler"] = str(fehler)
-    _info_cache[modell] = info
-    return info
-
-
-# Erscheinungsmonat der Ollama-Basismodelle (Familie vor dem Doppelpunkt); HF-Modelle nehmen das Repo-Datum.
-BASIS_DATUM = {"qwen3.5": "2026-03", "qwen3": "2025-04", "qwen2.5": "2024-09", "gemma4": "2026-04", "gemma3": "2025-03",
-               "gemma2": "2024-06", "llama3.2": "2024-09", "llama3.1": "2024-07", "llama3": "2024-04", "phi4-mini": "2025-02",
-               "phi4": "2024-12", "phi3": "2024-04", "mistral": "2024-05", "deepseek-r1": "2025-01", "granite4": "2025-10",
-               "ministral-3": "2025-12", "gpt-oss": "2025-08"}
-
-
-def basis_schluessel(tag):
-    """Grober Schlüssel für „dasselbe Modell": hf.co/org/Qwen3.5-4B-GGUF:Q4_K_M und qwen3.5:4b → qwen3.5-4b."""
-    if tag.startswith("hf.co/"):
-        n = tag.split("/")[-1].split(":")[0]
-    else:
-        n = tag.replace(":latest", "").replace(":", "-")
-    n = re.sub(r"[-_.](gguf|instruct|it|chat)(?=$|[-_.])", "", n.lower().replace("_", "-"), flags=re.I)
-    return re.sub(r"([a-z])-(\d)", r"\1\2", n)
-
-
-def generation(schluessel):
-    """(familie, version) aus z. B. qwen3.5-4b → ("qwen", 3.5); Größenangaben wie mistral7b zählen nicht als Version."""
-    m = re.match(r"([a-z]+)(\d+(?:\.\d+)?)(?![\d.]*[bm](?![a-z]))", schluessel)
-    return (m.group(1), float(m.group(2))) if m else (None, None)
-
-
-def modell_datum(tag):
-    if tag.startswith("hf.co/"):
-        repo = "/".join(tag.split(":")[0].split("/")[1:3])
-        info = _sicher(hf_repo, repo) if re.fullmatch(r"[\w.-]+/[\w.-]+", repo) else None
-        return info.get("datum") if info else None
-    familie = tag.split(":")[0]
-    return BASIS_DATUM.get(familie)
-
-
-def modell_hinweise(liste):
-    """Erscheinungsdatum, Doppelte und veraltete Generationen für die installierten Modelle."""
-    from concurrent.futures import ThreadPoolExecutor
-    with ThreadPoolExecutor(8) as pool:
-        daten = dict(zip(liste, pool.map(modell_datum, liste)))
-    schluessel = {t: basis_schluessel(t) for t in liste}
-    grenze = time.strftime("%Y-%m", time.gmtime(time.time() - 730 * 86400))
-    aus = {}
-    for t in liste:
-        fam, ver = generation(schluessel[t])
-        doppelt = [o for o in liste if o != t and schluessel[o] == schluessel[t]]
-        neuer = [o for o in liste if fam and generation(schluessel[o])[0] == fam and (generation(schluessel[o])[1] or 0) > ver]
-        d = daten.get(t)
-        aus[t] = {"datum": d, "alt": bool(d) and d[:7] < grenze, "doppelt": doppelt,
-                  "nachfolger": max(neuer, key=lambda o: generation(schluessel[o])[1]) if neuer else None}
-    return aus
-
-
-def urteil(p, m):
-    return "richtig" if p == m else ("falsch" if p == 0 else "teilweise")
-
-
-# ---------------------------------------------------------------- Hugging Face: nur, was auf die eigene Grafikkarte passt
-def max_gb() -> float:   # Datei ≤ Grafikspeicher − 1,5 GB → bleibt Platz für den Kontext
-    return einstellungen.max_modell_gb(None if einstellungen.get("vram_gb") else hardware_erkennen().get("vram_gb"))
-
-
-def passt_gb() -> float:  # bis hier: „passt“, darüber: „knapp“
-    return max_gb() - 1.0
-GESPERRT = re.compile(r"uncensor|abliterat|heretic|nsfw|erotic|lewd|jailbreak", re.I)
-SCHWACH = re.compile(r"^(?:UD-)?(?:IQ1|IQ2|TQ1|TQ2|Q2)", re.I)   # zu stark komprimiert, für Schulaufgaben unbrauchbar
-_hf_cache = {}
-VORSCHLAEGE = [
-    ("unsloth/Qwen3.5-4B-GGUF", "Alibaba · Qwen 3.5", "Zwischengröße der Qwen-Reihe: Lohnt der Schritt von 2B auf 4B?"),
-    ("unsloth/gemma-4-E2B-it-GGUF", "Google · Gemma 4", "Kleinste Gemma 4 – direkter Vergleich mit der E4B."),
-    ("unsloth/Phi-4-mini-instruct-GGUF", "Microsoft · Phi-4 mini", "Neue Familie. Klein und auf logisches Denken getrimmt.", "3,8 Mrd."),
-    ("unsloth/DeepSeek-R1-0528-Qwen3-8B-GGUF", "DeepSeek · R1 (auf Qwen3 8B)", "DeepSeeks Denk-Modell in klein – denkt vor jeder Antwort."),
-    ("unsloth/Ministral-3-8B-Instruct-2512-GGUF", "Mistral · Ministral 3", "Europäischer Hersteller, liest auch Bilder."),
-    ("unsloth/gemma-3-12b-it-GGUF", "Google · Gemma 3", "Ältere Generation, aber größer: Was schlägt was?"),
-    ("bartowski/Llama-3.2-3B-Instruct-GGUF", "Meta · Llama 3.2", "Der bekannte Klassiker als Vergleich."),
-    ("unsloth/granite-4.0-h-tiny-GGUF", "IBM · Granite 4.0 H Tiny", "Hybrid-Architektur, sparsam im Speicher.", "7 Mrd. (aktiv 1)"),
-]
-
-
-def hf_json(url):
-    if url in _hf_cache and time.time() - _hf_cache[url][0] < 3600:
-        return _hf_cache[url][1]
-    with urllib.request.urlopen(url, timeout=15) as r:
-        d = json.load(r)
-    _hf_cache[url] = (time.time(), d)
-    return d
-
-
-_logo_fehlt = {}   # Organisation -> Zeitpunkt, an dem Hugging Face kein Bild hatte
-
-
-def hf_logo(org):
-    """Profilbild einer Hugging-Face-Organisation (oder eines Nutzers), einmal geladen und im Datenordner zwischengespeichert."""
-    ordner = einstellungen.DATEN_DIR / "logos"
-    for endung, typ in ((".png", "image/png"), (".jpg", "image/jpeg"), (".webp", "image/webp"), (".gif", "image/gif")):
-        if (ordner / (org + endung)).is_file():
-            return (ordner / (org + endung)).read_bytes(), typ
-    if time.time() - _logo_fehlt.get(org, 0) < 3600:
-        return None
-    for art in ("organizations", "users"):
-        try:
-            with urllib.request.urlopen(f"https://huggingface.co/api/{art}/{org}/avatar", timeout=5) as r:
-                url = json.load(r).get("avatarUrl") or ""
-            if not url.startswith(("https://cdn-avatars.huggingface.co/", "https://huggingface.co/")):
-                continue
-            with urllib.request.urlopen(url, timeout=8) as r:
-                typ = (r.headers.get("Content-Type") or "").split(";")[0].strip()
-                daten = r.read(512 * 1024 + 1)
-            endung = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif"}.get(typ)
-            if not endung or len(daten) > 512 * 1024:
-                continue
-            ordner.mkdir(parents=True, exist_ok=True)
-            (ordner / (org + endung)).write_bytes(daten)
-            return daten, typ
-        except Exception:
-            continue
-    _logo_fehlt[org] = time.time()
+def _status_from_benchmark(error: Exception) -> HttpError | None:
+    if isinstance(error, RuntimeError):
+        return HttpError(409, str(error))
+    if isinstance(error, ValueError):
+        return HttpError(400, str(error))
+    if isinstance(error, OSError):
+        return HttpError(400, "Speichern fehlgeschlagen (Name oder Datei ungültig).")
     return None
 
 
-def parameter_aus_name(n):
-    m = re.search(r"(\d+(?:\.\d+)?)B(?:-A(\d+(?:\.\d+)?)B)?(?![a-z])", n, re.I) or re.search(r"[-_]E(\d)B", n)
-    return (m.group(1) + " Mrd." + (f" (aktiv {m.group(2)})" if m.lastindex and m.lastindex > 1 and m.group(2) else "")) if m else None
-
-
-# Hilfsdateien für spekulatives Decoding (Draft-/MTP-Köpfe), keine eigenständigen Modelle
-HILFSDATEI = re.compile(r"(^|[-_/])(mtp|dflash|draft|eagle\d?|medusa)[-_.]", re.I)
-
-
-def hf_repo(repo):
-    info = hf_json(f"https://huggingface.co/api/models/{repo}?blobs=true")
-    m = re.match(r"([\d.]+)", parameter_aus_name(repo) or "")
-    mrd = float(m.group(1)) if m else None
-    dateien = []
-    for sb in info.get("siblings", []):
-        n = sb["rfilename"]
-        if not n.endswith(".gguf") or "mmproj" in n.lower() or "-of-" in n or "/" in n or HILFSDATEI.search(n):
-            continue
-        m = re.search(r"((?:UD-)?I?Q\d[\w]*?|F16|BF16|F32)(?=\.gguf$)", n, re.I)
-        quant = m.group(1) if m else None
-        gb = round(sb.get("size", 0) / 1e9, 2)
-        if not quant or SCHWACH.match(quant):
-            continue
-        if mrd and gb < mrd * 0.2:   # kleiner als jede brauchbare Quantisierung: Hilfs- oder Teildatei
-            continue
-        dateien.append({"datei": n, "quant": quant, "gb": gb, "passt": gb <= max_gb(), "knapp": passt_gb() < gb <= max_gb()})
-    dateien.sort(key=lambda d: d["gb"])
-    vision = any("mmproj" in sb["rfilename"].lower() for sb in info.get("siblings", []))
-    q4 = next((d for d in dateien if re.fullmatch(r"Q4_K_M", d["quant"], re.I)), None) or next((d for d in dateien if re.match(r"(UD-)?I?Q4", d["quant"], re.I) and d["passt"]), None)
-    return {"repo": repo, "dateien": dateien, "vision": vision, "q4": q4, "lizenz": (info.get("cardData") or {}).get("license"),
-            "downloads": info.get("downloads", 0), "parameter": parameter_aus_name(repo), "datum": (info.get("createdAt") or "")[:10] or None}
-
-
-def hf_suche(such, sortierung="beliebt"):
-    """Sortierung: beliebt (Downloads), trend (Hugging Face Trending), neu (die neuesten unter den beliebten)."""
-    from concurrent.futures import ThreadPoolExecutor
-    from urllib.parse import quote
-    suche = f"search={quote(such)}&" if such else ""
-    url = f"https://huggingface.co/api/models?{suche}filter=gguf&direction=-1&sort="
-    if sortierung == "trend":
-        liste = hf_json(url + "trendingScore&limit=100")
-    elif sortierung == "neu":   # neu und gefragt: Trending + Downloads zusammen, dann nach Datum
-        liste = hf_json(url + "trendingScore&limit=80") + hf_json(url + "downloads&limit=60")
-        liste = list({m["id"]: m for m in liste}.values())
-    else:
-        liste = hf_json(url + "downloads&limit=40")
-    # nur Sprachmodelle (auch solche, die Bilder lesen) – keine Bild-, Audio- oder Embedding-Modelle
-    liste = [m for m in liste if m.get("pipeline_tag") in (None, "text-generation", "image-text-to-text", "text2text-generation")]
-    gesperrt = [m["id"] for m in liste if GESPERRT.search(m["id"])]
-    kandidaten = [m["id"] for m in liste if not GESPERRT.search(m["id"])]
-    with ThreadPoolExecutor(8) as pool:
-        infos = list(pool.map(lambda r: (r, _sicher(hf_repo, r)), kandidaten))
-    treffer, zu_gross = [], 0
-    for repo, info in infos:
-        if not info or not info["q4"] or not info["q4"]["passt"]:
-            zu_gross += 1
-            continue
-        treffer.append({"id": repo, "downloads": info["downloads"], "parameter": info["parameter"], "q4_gb": info["q4"]["gb"],
-                        "vision": info["vision"], "lizenz": info["lizenz"], "knapp": info["q4"]["knapp"], "datum": info["datum"]})
-    if sortierung == "neu":
-        treffer.sort(key=lambda t: t["datum"] or "", reverse=True)
-    elif sortierung == "beliebt":
-        # Über zwei Jahre alte Modelle ans Ende – neuere sind fast immer besser (Reihenfolge sonst nach Downloads)
-        grenze = time.strftime("%Y-%m-%d", time.gmtime(time.time() - 730 * 86400))
-        treffer.sort(key=lambda t: bool(t["datum"]) and t["datum"] < grenze)
-    return {"treffer": treffer[:18], "zu_gross": zu_gross, "gesperrt": len(gesperrt)}
-
-
-def _sicher(f, *a):
-    try:
-        return f(*a)
-    except Exception:
-        return None
-
-
-def hf_vorschlaege():
-    from concurrent.futures import ThreadPoolExecutor
-    with ThreadPoolExecutor(8) as pool:
-        infos = list(pool.map(lambda v: (v, _sicher(hf_repo, v[0])), VORSCHLAEGE))
-    aus = []
-    for (repo, hersteller, warum, *param), info in infos:
-        if info and info["q4"] and info["q4"]["passt"]:
-            aus.append({"id": repo, "hersteller": hersteller, "warum": warum, "parameter": (param[0] if param else info["parameter"]), "q4": info["q4"], "vision": info["vision"],
-                        "lizenz": info["lizenz"], "downloads": info["downloads"], "datum": info["datum"]})
-    return aus
-
-
-STANDARD_SYSTEM = ("Du bist ein hilfreicher, genauer Assistent für Schulaufgaben (Klasse 7–11). "
-                   "Antworte knapp und auf Deutsch, außer du wirst anders angesprochen.")
-_gpu_cache = [0.0, None]
-_messung = gpu_mod.Messung()
-
-
-def gpu_status():
-    """Auslastung: eingetragener GPU-Server (gpu_status_url) > nvidia-smi im Container > nichts."""
-    url = einstellungen.get("gpu_status_url")
-    if url:
-        if time.time() - _gpu_cache[0] > 1.0:
-            try:
-                with urllib.request.urlopen(url, timeout=3) as r:
-                    _gpu_cache[1] = json.load(r)
-            except Exception:
-                _gpu_cache[1] = None
-            _gpu_cache[0] = time.time()
-        return _gpu_cache[1]
-    if gpu_mod.verfuegbar():
-        return _messung.status()
+def _status_from_import(error: Exception) -> HttpError | None:
+    if isinstance(error, urllib.error.URLError):
+        return HttpError(502, f"Quelle nicht erreichbar: {getattr(error, 'reason', error)}")
+    if isinstance(error, ValueError):
+        return HttpError(400, str(error))
+    if isinstance(error, OSError):
+        return HttpError(400, "Import fehlgeschlagen: Datei oder Name ungültig.")
+    if isinstance(error, RecursionError):
+        return HttpError(400, "Import fehlgeschlagen: Datei zu tief verschachtelt.")
+    if isinstance(error, (KeyError, TypeError, IndexError)):
+        return HttpError(400, f"Import fehlgeschlagen: {str(error)[:200] or type(error).__name__}")
     return None
 
 
-def uuid_kurz() -> str:
-    import uuid
-    return uuid.uuid4().hex[:12]
+def _status_from_value(error: Exception) -> HttpError | None:
+    return HttpError(400, str(error)) if isinstance(error, ValueError) else None
 
 
-def eindeutig(name: str) -> str:
-    """Datensatz-Name, der noch nicht vergeben ist (Name, Name (2), …)."""
-    from arena import herausforderer as hf
-    name = (name or "Datensatz").strip()[:70] or "Datensatz"
-    vorhanden = {d["name"] for d in hf.datensaetze()} | {d["id"] for d in hf.datensaetze()}
-    kandidat, n = name, 2
-    while kandidat in vorhanden or hf.slug(kandidat) in vorhanden:
-        kandidat, n = f"{name} ({n})", n + 1
-    return kandidat
+@dataclass(frozen=True)
+class Route:
+    handler: Callable[[Request], dict | list | None]
+    errors: Callable[[Exception], HttpError | None] = _status_from_value
+    needs_model: bool = False          # body.model must be an installed (or base) model
+    manages_models: bool = False       # only with "manage models" switched on
 
 
-# ---------------------------------------------------------------- Einrichtung
-URL_MUSTER = re.compile(r"^https?://[\w.\-]+(?::\d{1,5})?/?$|^https?://\[[0-9a-fA-F:]+\](?::\d{1,5})?/?$")
+# ---------------------------------------------------------------- pages and static files
+def page_app(request: Request) -> None:
+    request.handler.send_file(ARENA / "app.html", "text/html; charset=utf-8")
 
 
-def teste_ollama(url: str, timeout: float = 2.5) -> dict:
+def page_setup(request: Request) -> None:
+    request.handler.send_file(first_existing(ARENA / "setup.html", ARENA / "einrichtung.html"), "text/html; charset=utf-8")
+
+
+def redirect_setup(request: Request) -> None:
+    query = urlparse(request.handler.path).query
+    request.handler.redirect("/setup" + (f"?{query}" if query else ""))
+
+
+def script_i18n(request: Request) -> None:
+    request.handler.send_file(first_existing(ARENA / "i18n.js", ARENA / "sprache.js"), STATIC_TYPES[".js"])
+
+
+def script_model_view(request: Request) -> None:
+    request.handler.send_file(first_existing(ARENA / "model_view.js", ARENA / "innen.js"), STATIC_TYPES[".js"])
+
+
+def static_file(request: Request) -> None:
+    """Split-out frontend files: /static/<name>.js|.css (no subfolders)."""
+    name = request.path[len("/static/"):]
+    path = ARENA / "static" / name
+    if not re.fullmatch(r"[\w.-]+\.(js|css)", name) or not path.is_file():
+        raise HttpError(404, "nicht gefunden")
+    request.handler.send_file(path, STATIC_TYPES[path.suffix])
+
+
+def katex_file(request: Request) -> None:
+    """Formula rendering (KaTeX, shipped with the project)."""
+    name = request.path[len("/vendor/katex/"):]
+    content_type = {"katex.min.js": STATIC_TYPES[".js"], "katex.min.css": STATIC_TYPES[".css"]}.get(name) \
+        or ("font/woff2" if re.fullmatch(r"fonts/KaTeX_[A-Za-z0-9_-]+\.woff2", name) else None)
+    path = ARENA / "vendor" / "katex" / name
+    if not content_type or not path.is_file():
+        raise HttpError(404, "nicht gefunden")
+    request.handler.send_file(path, content_type, cache="max-age=2592000")
+
+
+def dataset_image(request: Request) -> None:
+    """Figure of a task: /image?dataset=<id>&path=<subject>/bilder/<file>"""
+    try:
+        base = datasets.dataset_folder(request.arg("dataset", datasets.DEMO_ID)).resolve()
+    except ValueError:
+        raise HttpError(404, "unbekannter Datensatz") from None
+    target = (base / request.arg("path")).resolve()
+    if base not in target.parents or not target.is_file() or target.suffix.lower() not in IMAGE_TYPES:
+        raise HttpError(404, "Bild nicht gefunden")
+    request.handler.send_file(target, IMAGE_TYPES[target.suffix.lower()])
+
+
+def template_file(request: Request) -> None:
+    """Example files for own datasets: /templates/example.csv|.jsonl and /templates/<subject>/tasks.json|reference.json (demo)."""
+    parts = request.path.split("/")[2:]
+    if len(parts) == 1 and parts[0] in ("example.csv", "example.jsonl"):
+        path, content_type = TEMPLATES / parts[0], "text/csv; charset=utf-8" if parts[0].endswith(".csv") else NDJSON + "; charset=utf-8"
+        download = parts[0]
+    elif len(parts) == 2 and re.fullmatch(r"[a-z]+", parts[0]) and parts[1] in ("tasks.json", "reference.json"):
+        path, content_type, download = grading.DEMO_DATA / parts[0] / parts[1], "application/json; charset=utf-8", f"{parts[0]}-{parts[1]}"
+    else:
+        raise HttpError(404, "nicht gefunden")
+    if not path.is_file():
+        raise HttpError(404, "nicht gefunden")
+    request.handler.send_file(path, content_type, download=download)
+
+
+# ---------------------------------------------------------------- status, settings, hardware
+def get_status(request: Request) -> dict:
+    return STATUS.get()
+
+
+def get_default_system_prompt(request: Request) -> dict:
+    return {"system": DEFAULT_SYSTEM_PROMPT}
+
+
+def get_gpu(request: Request) -> dict:
+    status = hardware.gpu_status()
+    if not status:
+        raise HttpError(404, "keine Auslastung verfügbar (GPU-Modus oder GPU-Server, siehe Einrichtung)")
+    return status
+
+
+def get_settings(request: Request) -> dict:
+    return {**settings.public(), "base_models": grading.BASE_MODELS, "max_model_gb": hardware.max_model_gb(), "detected": hardware.detect(),
+            "sympy_available": tools.sympy_available()}
+
+
+def _vram_setting(value):
+    if value in (None, "", 0):
+        return None
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        raise HttpError(400, "Grafikspeicher als Zahl in GB angeben") from None
+    if not 0 < value <= 256:
+        raise HttpError(400, "Grafikspeicher zwischen 1 und 256 GB")
+    return value
+
+
+SETTING_SWITCHES = ("manage_models", "run_code", "setup_done", "show_demo", "tool_calculator", "tool_sympy")
+
+
+def post_settings(request: Request) -> dict:
+    body, changes = request.body, {}
+    if "ollama_url" in body:
+        url = str(body["ollama_url"]).strip()
+        if not OLLAMA_URL_PATTERN.match(url):
+            raise HttpError(400, "Ungültige Ollama-Adresse (Beispiel: http://localhost:11434)")
+        changes["ollama_url"] = url.rstrip("/")
+    if "vram_gb" in body:
+        changes["vram_gb"] = _vram_setting(body["vram_gb"])
+    if "gpu_status_url" in body:
+        url = str(body["gpu_status_url"] or "").strip()
+        if url and not GPU_STATUS_URL_PATTERN.match(url):
+            raise HttpError(400, "Ungültige Adresse für die Auslastung (Beispiel: http://gpu-server:11435/gpu)")
+        changes["gpu_status_url"] = url
+        hardware.invalidate_gpu_status()
+    if "gpu_name" in body:
+        changes["gpu_name"] = str(body["gpu_name"] or "").strip()[:60]
+    if "grader_url" in body:
+        url = str(body["grader_url"]).strip()
+        if not re.match(r"^https?://\S+$", url) or len(url) > 300:
+            raise HttpError(400, "Ungültige Prüfer-Adresse")
+        changes["grader_url"] = url
+        if url != settings.get("grader_url") and not body.get("grader_key"):
+            changes["grader_key"] = ""   # the key belongs to the address: a new address without a new key drops the old key
+    if "grader_model" in body:
+        changes["grader_model"] = str(body["grader_model"]).strip()[:200]
+    if body.get("grader_key"):
+        changes["grader_key"] = str(body["grader_key"]).strip()[:500]
+    if body.get("grader_key_delete"):
+        changes["grader_key"] = ""
+    if "kaggle_user" in body:
+        changes["kaggle_user"] = str(body["kaggle_user"] or "").strip()[:100]
+    if body.get("kaggle_key"):
+        changes["kaggle_key"] = str(body["kaggle_key"]).strip()[:200]
+    if body.get("kaggle_delete"):
+        changes["kaggle_user"], changes["kaggle_key"] = "", ""
+    changes.update({key: bool(body[key]) for key in SETTING_SWITCHES if key in body})
+    settings.save(changes)
+    hardware.invalidate_detection()
+    STATUS.invalidate()
+    return settings.public()
+
+
+# ---------------------------------------------------------------- setup wizard
+def test_ollama(url: str, timeout: float = 2.5) -> dict:
     url = url.rstrip("/")
     try:
-        with urllib.request.urlopen(url + "/api/version", timeout=timeout) as r:
-            version = json.load(r).get("version")
-        with urllib.request.urlopen(url + "/api/tags", timeout=timeout) as r:
-            modelle = [m["name"] for m in json.load(r).get("models", [])]
-        return {"url": url, "ok": True, "version": version, "modelle": modelle}
-    except Exception as fehler:
-        return {"url": url, "ok": False, "fehler": str(getattr(fehler, "reason", fehler))[:120]}
+        with urllib.request.urlopen(url + "/api/version", timeout=timeout) as response:
+            version = json.load(response).get("version")
+        with urllib.request.urlopen(url + "/api/tags", timeout=timeout) as response:
+            models = [model["name"] for model in json.load(response).get("models", [])]
+        return {"url": url, "ok": True, "version": version, "models": models}
+    except urllib.error.HTTPError as error:
+        error.close()
+        return {"url": url, "ok": False, "error": f"HTTP {error.code}"}
+    except (OSError, ValueError) as error:
+        return {"url": url, "ok": False, "error": str(getattr(error, "reason", error))[:120]}
 
 
-def ollama_suche() -> dict:
-    """Probiert eigene Einstellung + übliche Adressen parallel durch."""
-    from concurrent.futures import ThreadPoolExecutor
-    urls = list(dict.fromkeys([kern.ollama_url()] + OLLAMA_KANDIDATEN))
+def get_setup_search(request: Request) -> dict:
+    """Tries the own setting and the usual addresses in parallel."""
+    urls = list(dict.fromkeys([ollama.ollama_url()] + OLLAMA_CANDIDATES))
     with ThreadPoolExecutor(len(urls)) as pool:
-        ergebnisse = list(pool.map(teste_ollama, urls))
-    return {"aktuell": kern.ollama_url(), "kandidaten": ergebnisse, "im_container": Path("/.dockerenv").exists()}
+        results = list(pool.map(test_ollama, urls))
+    return {"current": ollama.ollama_url(), "candidates": results, "in_container": Path("/.dockerenv").exists()}
+
+
+def post_setup_ollama(request: Request) -> dict:
+    hardware.invalidate_detection()
+    url = request.text("url")
+    if not OLLAMA_URL_PATTERN.match(url):
+        raise HttpError(400, "Ungültige Adresse (Beispiel: http://localhost:11434)")
+    return test_ollama(url, timeout=5)
+
+
+def post_setup_gpu_status(request: Request) -> dict:
+    hardware.invalidate_detection()
+    url = request.text("url")
+    if not GPU_STATUS_URL_PATTERN.match(url):
+        raise HttpError(400, "Ungültige Adresse")
+    try:
+        with urllib.request.urlopen(url, timeout=4) as response:
+            now = json.load(response)["jetzt"]
+        return {"ok": True, "name": now["name"], "vram_max_gb": now["vram_max_gb"], "utilization": now["auslastung"]}
+    except urllib.error.HTTPError as error:
+        error.close()
+        return {"ok": False, "error": f"HTTP {error.code}"}
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        return {"ok": False, "error": str(getattr(error, "reason", error))[:120]}
+
+
+def post_setup_pull(request: Request) -> dict:
+    model = request.model
+    if model not in BASE_MODEL_TAGS:
+        raise HttpError(400, "Im Assistenten lassen sich nur die Basismodelle laden.")
+    return downloads.start(model, request.text("title", limit=80))
+
+
+def post_setup_gpu_test(request: Request) -> dict:
+    model = request.model
+    if model not in STATUS.models(refresh_if_missing=model):
+        raise HttpError(400, "Modell ist nicht installiert.")
+    started = time.time()
+    try:
+        ollama.post("/api/generate", {"model": model, "prompt": "Antworte mit OK.", "stream": False, "keep_alive": "5m", "options": GPU_TEST_OPTIONS},
+                    timeout=GPU_TEST_TIMEOUT_S)
+        loaded = next((item for item in ollama.get("/api/ps", timeout=5).get("models", []) if item.get("name") == model), {})
+    except urllib.error.HTTPError as error:
+        raise HttpError(502, f"Ollama: {ollama.read_http_error(error)}") from None
+    except (OSError, ValueError) as error:
+        raise HttpError(502, f"Ollama: {error}") from None
+    total, vram = loaded.get("size", 0), loaded.get("size_vram", 0)
+    return {"model": model, "seconds": round(time.time() - started, 1), "total_gb": round(total / 1024**3, 2),
+            "vram_gb": round(vram / 1024**3, 2), "gpu_share": round(vram / total, 2) if total else 0}
+
+
+def post_setup_reset(request: Request) -> dict:
+    if request.text("confirmation").lower() != "zurücksetzen":
+        raise HttpError(400, "Bitte zur Bestätigung „zurücksetzen“ eintippen.")
+    benchmark.delete_everything()   # RuntimeError while a run is active → 409
+    settings.reset()
+    imports.clear_pending()
+    SQLITE_UPLOADS.clear()
+    hardware.invalidate_detection()
+    STATUS.invalidate()
+    return {"ok": True}
+
+
+def post_setup_grader_test(request: Request) -> dict:
+    key = grader.api_key()
+    if not key:
+        raise HttpError(400, "Kein Schlüssel hinterlegt.")
+    started = time.time()
+    try:
+        response = grader.request({"model": grader.model(), "messages": [{"role": "user", "content": "Antworte nur mit: OK"}],
+                                   "max_tokens": 200, "temperature": 0}, key)
+    except urllib.error.HTTPError as error:
+        with error:
+            raise HttpError(502, f"API antwortet mit {error.code}: {error.read().decode(errors='replace')[:160]}") from None
+    except (OSError, ValueError, RuntimeError) as error:
+        raise HttpError(502, f"API nicht erreichbar: {error}") from None
+    text = (response.get("choices") or [{}])[0].get("message", {}).get("content") or ""
+    return {"ok": True, "answer": text.strip()[:80], "seconds": round(time.time() - started, 1)}
+
+
+# ---------------------------------------------------------------- downloads and models
+def get_downloads(request: Request) -> dict:
+    return {"downloads": downloads.list_downloads()}
+
+
+def post_downloads_cancel(request: Request) -> dict:
+    return {"ok": downloads.cancel(request.model)}
+
+
+def post_downloads_remove(request: Request) -> dict:
+    downloads.remove(request.model)
+    return {"ok": True}
+
+
+def _loaded_models() -> dict:
+    try:
+        return {item.get("name"): {"vram_gb": round(item.get("size_vram", 0) / 1024**3, 2), "total_gb": round(item.get("size", 0) / 1024**3, 2)}
+                for item in ollama.get("/api/ps", timeout=3).get("models", [])}
+    except (OSError, ValueError):
+        return {}   # Ollama busy or unreachable: shown as "not loaded"
+
+
+def get_models(request: Request) -> dict:
+    """Installed models with profile and memory state."""
+    STATUS.invalidate()
+    installed = STATUS.models()
+    loaded, hints, failures = _loaded_models(), catalog.hints(installed), load_check.known_failures()
+    return {"models": [{**catalog.model_info(tag), "loaded": loaded.get(tag), **hints.get(tag, {}), "load_error": failures.get(tag)} for tag in installed],
+            "ollama": load_check.info()}
+
+
+def post_models_probe(request: Request) -> dict:
+    """Can Ollama load the model (e.g. after an Ollama update)?"""
+    if benchmark.JOB.get("running"):
+        raise HttpError(409, "Während ein Benchmark läuft, wird nicht geprüft.")
+    result = load_check.probe(request.model)
+    STATUS.invalidate()
+    return {"load_error": result, "ollama": load_check.info()}
+
+
+def post_models_delete(request: Request) -> dict:
+    model = request.model
+    if model not in STATUS.models():
+        raise HttpError(400, "Modell ist nicht installiert.")
+    delete = urllib.request.Request(ollama.ollama_url() + "/api/delete", data=json.dumps({"model": model}).encode(), method="DELETE",
+                                    headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(delete, timeout=30) as response:
+            response.read()
+    except urllib.error.HTTPError as error:
+        raise HttpError(502, f"Ollama: {ollama.read_http_error(error)}") from None
+    STATUS.invalidate()
+    return {"ok": True}
+
+
+def get_logo(request: Request) -> None:
+    """Vendor logo from Hugging Face: /api/logo?org=Qwen"""
+    owner = request.arg("org")
+    logo = huggingface.logo(owner) if huggingface.is_valid_logo_owner(owner) else None
+    if not logo:
+        raise HttpError(404, "kein Logo")
+    request.handler.send_bytes(logo[0], logo[1], cache="max-age=604800")
+
+
+def _hugging_face(compute: Callable[[], dict | list]) -> dict | list:
+    try:
+        return compute()
+    except urllib.error.HTTPError as error:
+        error.close()
+        raise HttpError(502, f"Hugging Face nicht erreichbar: HTTP {error.code}") from None
+    except (OSError, ValueError, KeyError) as error:
+        raise HttpError(502, f"Hugging Face nicht erreichbar: {error}") from None
+
+
+def get_hf_search(request: Request) -> dict:
+    sort = request.arg("sort", "beliebt")
+    return _hugging_face(lambda: huggingface.search(request.arg("q")[:80], sort if sort in huggingface.SORTS else "beliebt"))
+
+
+def get_hf_suggestions(request: Request) -> list:
+    return _hugging_face(huggingface.suggestions)
+
+
+def get_hf_files(request: Request) -> dict:
+    repo = request.arg("repo")
+    if not huggingface.is_repo_name(repo) or huggingface.BLOCKED.search(repo):
+        raise HttpError(400, "ungültiges oder gesperrtes Repo")
+    return _hugging_face(lambda: huggingface.files_that_fit(repo))
+
+
+def post_hf_download(request: Request) -> dict:
+    repo, quant = request.text("repo"), request.text("quant")
+    if not huggingface.is_repo_name(repo) or (quant and not re.fullmatch(r"[\w.-]+", quant)):
+        raise HttpError(400, "ungültige Angaben")
+    if huggingface.BLOCKED.search(repo):
+        raise HttpError(400, "Dieses Modell ist für die Demo gesperrt.")
+    files = _hugging_face(lambda: huggingface.repo(repo))["files"]
+    file = next((item for item in files if item["quant"].lower() == quant.lower()), None)
+    if not file or not file["fits"]:
+        raise HttpError(400, f"Zu groß für deine Grafikkarte (max. {hardware.max_model_gb():g} GB, siehe Einrichtung).")
+    return downloads.start(f"hf.co/{repo}" + (f":{quant}" if quant else ""), request.text("title", limit=80))
+
+
+# ---------------------------------------------------------------- benchmark, datasets, results, runs
+def get_benchmark(request: Request) -> dict:
+    dataset = request.arg("dataset", datasets.DEMO_ID)
+    try:
+        results = benchmark.results(dataset)
+    except ValueError:
+        dataset, results = datasets.DEMO_ID, benchmark.results(datasets.DEMO_ID)
+    return {"job": benchmark.job_status(), "datasets": datasets.list_datasets(), "dataset": dataset, "results": results}
+
+
+def post_benchmark_start(request: Request) -> dict:
+    models = [str(model) for model in (request.body.get("models") or [])][:MAX_MODELS_PER_RUN]
+    if not models:
+        raise HttpError(400, "Wähle mindestens ein Modell.")
+    missing = [model for model in models if model not in STATUS.models(refresh_if_missing=models)]
+    if missing and STATUS.get().get("error"):   # not reachable at all (not just without models)
+        raise HttpError(502, "Ollama ist nicht erreichbar – prüfe die Verbindung (Zahnrad → Verbindung).")
+    if missing:
+        raise HttpError(400, f"Nicht in deinem Ollama installiert: {', '.join(missing)}")
+    chosen = [str(item) for item in (request.body.get("datasets") or [])][:MAX_DATASETS_PER_RUN] or request.text("dataset", datasets.DEMO_ID)
+    limits, use_grader = request.body.get("limits"), request.body.get("use_grader")
+    return benchmark.start_run(chosen, models, [str(mode) for mode in (request.body.get("modes") or [])], recompute=request.body.get("recompute") is True,
+                               limits=limits if isinstance(limits, dict) else None, use_grader=use_grader if isinstance(use_grader, bool) else None,
+                               resume_run_id=request.text("resume_run_id") or None)
+
+
+def post_benchmark_stop(request: Request) -> dict:
+    benchmark.stop_run()
+    return benchmark.job_status()
+
+
+def get_dataset_content(request: Request) -> dict:
+    dataset = request.arg("id", datasets.DEMO_ID)
+    try:
+        return {"id": dataset, "tasks": datasets.task_list(dataset)}
+    except ValueError as error:
+        raise HttpError(404, str(error)) from None
+
+
+def post_dataset_upload(request: Request) -> dict:
+    name = request.text("name")
+    if not name:
+        raise HttpError(400, "Gib dem Datensatz einen Namen.")
+    return datasets.save_upload(name, request.body.get("files") or [])
+
+
+def post_dataset_delete(request: Request) -> dict:
+    datasets.delete_dataset(request.text("dataset"))
+    return {"ok": True}
+
+
+def post_entries_delete(request: Request) -> dict:
+    return benchmark.delete_entries(request.text("dataset"), list(request.body.get("ids") or [])[:MAX_DELETED_IDS])
+
+
+def post_entries_restore(request: Request) -> dict:
+    return datasets.restore_entries(request.text("dataset"), request.text("token"))
+
+
+def post_results_delete(request: Request) -> dict:
+    benchmark.delete_result(request.text("dataset"), request.model)
+    return {"ok": True}
+
+
+def get_runs(request: Request) -> list:
+    return benchmark.list_runs()
+
+
+def get_run_detail(request: Request) -> dict:
+    try:
+        return benchmark.run_results(request.arg("id"))
+    except ValueError as error:
+        raise HttpError(404, str(error)) from None
+
+
+def post_runs_delete(request: Request) -> dict:
+    return benchmark.delete_run(request.text("id"), request.model or None)
+
+
+# ---------------------------------------------------------------- grader and model view
+def get_grader_status(request: Request) -> dict:
+    return grader.status(request.arg("refresh") == "1")
+
+
+def post_grader_review_chat(request: Request) -> dict:
+    try:
+        return grader.review_chat(request.body)
+    except ValueError:
+        raise
+    except urllib.error.HTTPError as error:
+        error.close()
+        raise HttpError(502, f"Prüfer nicht erreichbar: HTTP {error.code}") from None
+    except (OSError, RuntimeError, KeyError, TypeError) as error:
+        raise HttpError(502, f"Prüfer nicht erreichbar: {error}") from None
+
+
+def get_model_view_live(request: Request) -> dict:
+    try:
+        since = int(request.arg("since", "0"))
+    except ValueError:
+        since = 0
+    return model_view.live_since(since, request.arg("boot") or None)
+
+
+def get_model_view_architecture(request: Request) -> dict:
+    try:
+        return model_view.architecture(request.arg("model"))
+    except urllib.error.HTTPError as error:
+        raise HttpError(502, f"Aufbau nicht lesbar: {ollama.read_http_error(error)}") from None
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise HttpError(502, f"Aufbau nicht lesbar: {error}") from None
+
+
+# ---------------------------------------------------------------- imports
+class SqliteUploads:
+    """Uploaded SQLite files waiting for a table choice: id → (temporary path, time); deleted after an hour."""
+
+    def __init__(self) -> None:
+        self._files: dict[str, tuple[str, float]] = {}
+        self._lock = threading.Lock()
+
+    def remember(self, path: str) -> str:
+        now = time.time()
+        with self._lock:
+            for key, (old_path, stamp) in list(self._files.items()):
+                if now - stamp > SQLITE_KEEP_S:
+                    shutil.rmtree(Path(old_path).parent, ignore_errors=True)
+                    del self._files[key]
+            upload_id = uuid.uuid4().hex[:12]
+            self._files[upload_id] = (path, now)
+        return upload_id
+
+    def path(self, upload_id: str) -> str | None:
+        with self._lock:
+            return (self._files.get(upload_id) or (None,))[0]
+
+    def clear(self) -> None:
+        with self._lock:
+            for path, _ in self._files.values():
+                shutil.rmtree(Path(path).parent, ignore_errors=True)
+            self._files.clear()
+
+
+SQLITE_UPLOADS = SqliteUploads()
+
+
+def unique_dataset_name(name: str) -> str:
+    """A dataset name that isn't taken yet (name, name (2), …)."""
+    name = (name or "Datensatz").strip()[:70] or "Datensatz"
+    taken = {item["name"] for item in datasets.list_datasets()} | {item["id"] for item in datasets.list_datasets()}
+    candidate, number = name, 2
+    while candidate in taken or datasets.slug(candidate) in taken:
+        candidate, number = f"{name} ({number})", number + 1
+    return candidate
+
+
+def _is_sqlite(name: str, data: bytes) -> bool:
+    return name.lower().endswith((".db", ".sqlite", ".sqlite3")) or data[:15] == b"SQLite format 3"
+
+
+def _sqlite_choice(name: str, data: bytes) -> dict:
+    path, tables = imports.sqlite_tables(data)
+    return {"kind": "sqlite", "sqlite_id": SQLITE_UPLOADS.remember(path), "tables": tables, "name": name}
+
+
+def _decode(value) -> bytes:
+    return base64.b64decode(str(value).split(",")[-1])
+
+
+def post_import_file(request: Request) -> dict:
+    name = request.text("name", "datei")
+    data = _decode(request.body["data"]) if request.body.get("data") else str(request.body.get("text") or "").encode()
+    images = {}
+    for image in request.body.get("images") or []:
+        try:
+            images[Path(str(image.get("name"))).name] = _decode(image["image"])
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue   # an unreadable image is skipped, the questions still import
+    if _is_sqlite(name, data):
+        return _sqlite_choice(name, data)
+    rows = imports.read_file(name, data)
+    if not rows:
+        raise HttpError(400, f"{name}: keine Zeilen gefunden")
+    preview = imports.preview(rows, name)
+    if preview["suggestion"].get("question") and preview["suggestion"].get("answer"):
+        saved = datasets.save_question_list(unique_dataset_name(re.sub(r"\.[^.]+$", "", name)), questions.normalize_with(rows, preview["suggestion"]), images)
+        return {"kind": "saved", "dataset": saved, "preview": preview}
+    return {"kind": "preview", "preview": preview}
+
+
+def post_import_sqlite(request: Request) -> dict:
+    path = SQLITE_UPLOADS.path(request.text("sqlite_id"))
+    if not path:
+        raise HttpError(400, "SQLite-Datei abgelaufen – bitte erneut hineinziehen.")
+    rows = imports.sqlite_read(path, request.body.get("table"), request.body.get("query"))
+    return imports.preview(rows, "SQLite · " + (request.body.get("table") or "Abfrage"))
+
+
+def post_import_url(request: Request) -> dict:
+    name, data = imports.load_url(request.text("url"))
+    rows = imports.read_file(name, data)
+    if not rows:
+        raise HttpError(400, "Unter dem Link wurden keine Tabellenzeilen gefunden (CSV, Excel, JSON oder JSONL).")
+    return imports.preview(rows, name)
+
+
+def post_import_hf_splits(request: Request) -> dict:
+    return {"splits": imports.hf_splits(request.text("dataset"))}
+
+
+def post_import_hf(request: Request) -> dict:
+    dataset = request.text("dataset")
+    rows = imports.hf_rows(dataset, request.text("config", "default"), request.text("split", "test"), int(request.body.get("count") or 200))
+    if not rows:
+        raise HttpError(400, "Keine Zeilen geladen – Teil (Split) prüfen.")
+    return imports.preview(rows, f"{dataset} · {request.body.get('split')}")
+
+
+def post_import_db(request: Request) -> dict:
+    rows = databases.read(request.body)
+    if not rows:
+        raise HttpError(400, "Die Abfrage hat keine Zeilen geliefert.")
+    kind = databases.KIND_BY_ID[str(request.body.get("kind") or request.body.get("art"))]["name"]
+    location = request.body.get("database") or request.body.get("collection") or ""
+    return imports.preview(rows, f"{kind} · {location}".strip(" ·"))
+
+
+def post_import_kaggle_search(request: Request) -> dict:
+    return {"results": imports.kaggle_search(request.text("q"), request.text("sort", "votes"))}
+
+
+def post_import_kaggle_files(request: Request) -> dict:
+    return imports.kaggle_files(request.text("ref"))
+
+
+def post_import_kaggle(request: Request) -> dict:
+    name, data = imports.kaggle_file(request.text("ref"), request.text("file"))
+    if _is_sqlite(name, data):
+        return _sqlite_choice(name, data)
+    rows = imports.read_file(name, data)
+    if not rows:
+        raise HttpError(400, f"{name}: keine Tabellenzeilen gefunden")
+    return {"kind": "preview", "preview": imports.preview(rows, f"Kaggle · {name}")}
+
+
+def post_import_apply(request: Request) -> dict:
+    rows, source = imports.fetch(request.text("import_id"))
+    items = questions.normalize_with(rows, request.body.get("mapping") or {})
+    if request.body.get("count"):
+        items = items[:max(1, int(request.body["count"]))]
+    return datasets.save_question_list(unique_dataset_name(request.text("name") or source), items)
+
+
+# ---------------------------------------------------------------- chat
+def _chat_history(messages) -> list[dict]:
+    history = []
+    for message in (messages or [])[-CHAT_HISTORY:]:
+        if message.get("role") not in ("user", "assistant"):
+            continue
+        entry = {"role": message["role"], "content": str(message.get("content", ""))[:CHAT_MESSAGE_CHARS]}
+        if message.get("images"):
+            entry["images"] = [str(image)[:CHAT_IMAGE_CHARS] for image in message["images"][:CHAT_IMAGES]]
+        history.append(entry)
+    return history
+
+
+def post_chat(request: Request) -> None:
+    """Free chat, streamed straight from Ollama, framed by a "before" and an "after" line (for the flow graph)."""
+    model, history = request.model, _chat_history(request.body.get("messages"))
+    try:
+        temperature = min(max(float(request.body.get("temperature", 0.3)), 0.0), 2.0)
+    except (TypeError, ValueError):
+        raise HttpError(400, "ungültige Temperatur") from None
+    body = {"model": model, "stream": True, "think": bool(request.body.get("think")), "keep_alive": ollama.KEEP_ALIVE,
+            "options": {"temperature": temperature, "num_ctx": CHAT_CONTEXT, "num_predict": CHAT_MAX_TOKENS}, "messages": history}
+    # system prompt: own text, "standard" (school assistant) or none at all (empty)
+    system = DEFAULT_SYSTEM_PROMPT if request.body.get("system_mode") == "standard" else request.text("system", limit=SYSTEM_PROMPT_CHARS)
+    if system:
+        body["messages"] = [{"role": "system", "content": system}] + history
+    loaded_before = _loaded_models()
+    chat_request = urllib.request.Request(ollama.ollama_url() + "/api/chat", data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+    try:
+        response = urllib.request.urlopen(chat_request, timeout=CHAT_TIMEOUT_S)
+    except urllib.error.HTTPError as error:   # Ollama answered, but with an error → pass the message on
+        text = ollama.read_http_error(error)
+        if load_check.classify(text):
+            load_check.remember_failure(model, text)
+            raise HttpError(502, load_check.reason(text), load_error=True) from None
+        raise HttpError(502, f"Ollama: {text[:200]}") from None
+    except urllib.error.URLError as error:
+        raise HttpError(502, f"Ollama nicht erreichbar ({error.reason})") from None
+    with response:
+        stream = NdjsonStream(request.handler)
+        stream.send(before={"loaded": model in loaded_before, "unloaded": [tag for tag in loaded_before if tag != model],
+                            "images": sum(len(message.get("images", [])) for message in history), "messages": len(body["messages"]),
+                            "think": body["think"], "options": body["options"], "system": system, "model": catalog.model_info(model),
+                            "url": "POST /api/chat (Ollama, Streaming)"})
+        try:
+            for line in response:
+                request.handler.wfile.write(line)
+                request.handler.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError):
+            return   # the browser stopped → closing the Ollama connection makes the model stop
+    after = {}
+    try:
+        for item in ollama.get("/api/ps", timeout=3).get("models", []):
+            if item.get("name") == model:
+                after = {"vram_gb": round(item.get("size_vram", 0) / 1024**3, 2), "total_gb": round(item.get("size", 0) / 1024**3, 2),
+                         "context": item.get("context_length"), "kept_until": item.get("expires_at")}
+    except (OSError, ValueError):
+        pass   # memory state after the answer is optional
+    stream.send(after=after)
+
+
+# ---------------------------------------------------------------- question benchmark: ask one question (NDJSON steps)
+def post_question(request: Request) -> None:
+    model = request.model
+    content = datasets.load_dataset(request.text("dataset"))
+    question = (content.get("questions") or {}).get(request.body.get("question_id"))
+    if not question:
+        raise HttpError(400, "unbekannte Frage")
+    stream = NdjsonStream(request.handler)
+    try:
+        label = SCORING_LABELS[question["scoring"]]
+        stream.send(node="frage", status="fertig", short=(question.get("topic") + " · " if question.get("topic") else "") + label,
+                    input={"dataset": request.body.get("dataset")}, output=question)
+        image = None
+        if question.get("image"):
+            image_path = content["folder"] / question["image"]
+            if request.body.get("image", True) and ollama.supports_images(model) and image_path.is_file():
+                image = str(image_path)
+                stream.send(node="abbildung", status="fertig", short=f"Bild an das Modell gesendet ({round(image_path.stat().st_size / 1024)} KB)",
+                            output={"image": question["image"]})
+            else:
+                reason = "Modell kann keine Bilder lesen" if not ollama.supports_images(model) else "Schalter aus"
+                stream.send(node="abbildung", status="fertig", short="Bild nicht gesendet – " + reason)
+        else:
+            stream.send(node="abbildung", status="aus", short="keine Abbildung")
+        stream.send(node="antworten", status="laeuft")
+        started = time.time()
+        result = questions.answer_question(model, question, image, think=bool(request.body.get("think")))
+        stream.send(node="antworten", status="fertig", seconds=round(time.time() - started, 2), short=f"„{result['answer'][:60]}“",
+                    input={"messages": questions.build_prompt(question, bool(image))},
+                    output={"answer": result["answer"], "valid": result["valid"], "tokens": result.get("tokens_out")})
+        stream.send(node="wertung", status="fertig", short=("richtig" if result["correct"] else "falsch") + " · " + label,
+                    output={"expected": question["answer"], "actual": result["answer"], "scoring": result["scoring"],
+                            "explanation": result.get("explanation"), "estimated": result.get("estimated")})
+        stream.send(done=True, result={**result, "expected": question["answer"], "image": bool(image), "label": label})
+    except Exception as error:   # the stream has started: report any failure as the last line instead of a broken response
+        stream.send(done=True, error=str(error))
+
+
+# ---------------------------------------------------------------- grading pipeline (one student answer, live)
+def _verdict(points: float, max_points: float) -> str:
+    return "richtig" if points == max_points else ("falsch" if points == 0 else "teilweise")
+
+
+def post_pipeline(request: Request) -> None:
+    content = datasets.load_dataset(request.text("dataset", datasets.DEMO_ID))
+    if content["kind"] != "grading":
+        raise HttpError(400, "Der Datensatz enthält keine Bewertungsaufgaben.")
+    task = content["tasks"].get(request.body.get("task_id"))
+    if not task:
+        raise HttpError(400, "unbekannte Aufgabe")
+    _GradingPipeline(request, task, content).run()
+
+
+class _GradingPipeline:
+    """Load → figure → (solve) → (tool) → grade → grade by code → entry → reference → comparison, one NDJSON event per step."""
+
+    def __init__(self, request: Request, task: dict, content: dict) -> None:
+        body = request.body
+        self.request, self.task, self.content, self.model = request, task, content, request.model
+        self.think = bool(body.get("think"))
+        self.has_image = bool(task.get("image_files"))
+        self.with_image = bool(body.get("image")) and self.has_image and ollama.supports_images(self.model)
+        self.answer = str(body.get("answer", ""))[:PIPELINE_ANSWER_CHARS]
+        answer_id = body.get("answer_id") if body.get("answer_id") in content["answers"] else None
+        if answer_id and content["answers"][answer_id]["student_answer"].strip() != self.answer.strip():
+            answer_id = None   # edited → own answer, no reference
+        self.answer_id = answer_id
+        self.reference = content["answers"][answer_id]["reference"] if answer_id else None
+        self.entry = {**task, "student_answer": self.answer}
+        self.stream: NdjsonStream | None = None
+
+    def run(self) -> None:
+        self.stream = NdjsonStream(self.request.handler)
+        try:
+            self._load()
+            self._figure()
+            own_solution = self._solve()
+            tool_result = self._tool(own_solution)
+            graded = self._grade(own_solution, tool_result)
+            if not graded.get("valid"):
+                self.stream.send(node="note", status="fehler", short="kein gültiges JSON", output={"raw": graded.get("raw")})
+                self.stream.send(done=True, result={**graded, "max_points": self.task["max_points"], "grade": None, "image": self.with_image},
+                                 reference=self.reference)
+                return
+            self._grade_by_code(graded)
+            self._compare(graded)
+            self.stream.send(done=True, result={**graded, "max_points": self.task["max_points"], "image": self.with_image}, reference=self.reference)
+        except Exception as error:   # the stream has started: report any failure as the last line
+            self.stream.send(done=True, error=str(error))
+
+    def _load(self) -> None:
+        """Only what a student sees as well (tasks.json)."""
+        task = self.task
+        public = {"task_id": task["task_id"], "subject": task["subject"], "topic": task.get("topic"), "task": task["task_text"],
+                  "hint": task.get("hint"), "max_points": task["max_points"]}
+        student = {"id": self.answer_id or "eigene Eingabe", "answer": self.answer, **({"ocr": self.request.body["ocr"]} if self.request.body.get("ocr") else {})}
+        self.stream.step("laden", lambda: ({"task": public, "student_answer": student},
+                                           f"{task['task_id']} · {task['max_points']} P." + (" · mit Abbildung" if task.get("images") else "")),
+                         input={"dataset": self.request.body.get("dataset") or datasets.DEMO_ID, "task_id": task["task_id"]})
+
+    def _figure(self) -> None:
+        """Real image or only the text description?"""
+        if not self.has_image:
+            self.stream.send(node="abbildung", status="aus", short="keine Abbildung")
+            return
+        files = self.task["image_files"]
+        size_kb = round(sum(Path(file).stat().st_size for file in files if Path(file).is_file()) / 1024)
+        if self.with_image:
+            self.stream.send(node="abbildung", status="fertig", short=f"{len(files)} Bild an das Modell gesendet ({size_kb} KB)",
+                             input={"mode": "Bild"}, output={"images": [Path(file).name for file in files], "size_kb": size_kb})
+        else:
+            reason = "Modell kann keine Bilder lesen" if self.request.body.get("image") else "Schalter „Bild senden“ ist aus"
+            self.stream.send(node="abbildung", status="fertig", short="nur als Textbeschreibung – Bild nicht gesehen",
+                             input={"mode": "Beschreibung", "reason": reason},
+                             output={"descriptions": [figure.get("description") for figure in self.task.get("figures", [])]})
+
+    def _solve(self) -> dict | None:
+        body = self.request.body
+        if not body.get("solve") or body.get("model_solution"):
+            self.stream.send(node="loesen", status="aus")
+            return None
+        return self.stream.step("loesen", lambda: ((solution := grading.solve(self.model, self.entry, think=self.think, with_image=self.with_image)),
+                                                   f"Ergebnis: {str(solution.get('final_result'))[:40]}"),
+                                input={"model": self.model, "think": self.think, "messages": grading.prompt_solve(self.entry)})
+
+    def _tool(self, own_solution: dict | None) -> dict | None:
+        body = self.request.body
+        if not body.get("with_tools") or body.get("model_solution"):
+            self.stream.send(node="werkzeug", status="aus")
+            return None
+        code_allowed = bool(settings.get("run_code"))   # code from datasets is as foreign as own input
+        entry = self.entry
+        return self.stream.step("werkzeug", lambda: ((result := tools.check_answer(entry["subject"], entry.get("task_type", ""), self.answer, own_solution,
+                                                                                    code_allowed=code_allowed)),
+                                                     (result["tool"] or "kein Werkzeug") + ": " + result["summary"][:60]),
+                                input={"subject": entry["subject"], "own_solution_code": (own_solution or {}).get("code"),
+                                       "test_inputs": (own_solution or {}).get("test_inputs")})
+
+    def _grade(self, own_solution: dict | None, tool_result: dict | None) -> dict:
+        task, entry = self.task, self.entry
+        examples = None
+        if self.request.body.get("examples"):
+            examples = [other for other in self.content["entries"] if other["subject"] == task["subject"] and other["task_id"] != task["task_id"]][::7][:2]
+
+        def short(result: dict) -> str:
+            return f"{result.get('points')} von {task['max_points']} P." if result.get("valid") else "kein gültiges Ergebnis (2 Versuche)"
+        if self.request.body.get("model_solution"):
+            messages = grading.build_prompt(entry)
+            compute = lambda: ((result := grading.grade_with_solution(self.model, entry, think=self.think, with_image=self.with_image)), short(result))
+        else:
+            messages = grading.prompt_blind(entry, own_solution, tool_result, examples)
+            compute = lambda: ((result := grading.grade_blind(self.model, entry, own_solution, tool_result, examples, think=self.think,
+                                                              with_image=self.with_image)), short(result))
+        return self.stream.step("bewerten", compute, input={"model": self.model, "think": self.think,
+                                                            "json_schema": grading.json_schema(task["max_points"]), "messages": messages})
+
+    def _grade_by_code(self, graded: dict) -> None:
+        max_points = self.task["max_points"]
+        percent = round(graded["points"] / max_points * 100)
+        stated = "" if graded.get("grade_model") == graded["grade"] else f" (Modell sagte {graded.get('grade_model')})"
+        self.stream.step("note", lambda: ({"grade": graded["grade"], "calculation": f"{graded['points']} / {max_points} = {percent} % → Note {graded['grade']}",
+                                           "grade_key": grading.GRADE_TEXT, "grade_stated": graded.get("grade_model")},
+                                          f"{percent} % → Note {graded['grade']}{stated}"),
+                         input={"points": graded["points"], "max_points": max_points})
+        entry = {"answer_id": self.answer_id or "eigene-eingabe", "verdict": _verdict(graded["points"], max_points), "points": graded["points"],
+                 "feedback": graded["feedback"]}
+        self.stream.step("ergebnis", lambda: (entry, f"„{graded['feedback'][:50]}…“"), input={"answer_id": self.answer_id or "eigene Eingabe"})
+        self.entry_record = entry
+
+    def _compare(self, graded: dict) -> None:
+        if not self.reference:
+            self.stream.send(node="referenz", status="aus", short="eigene Antwort – keine Referenz")
+            self.stream.send(node="vergleich", status="aus", short="eigene Antwort – keine Referenz")
+            return
+        reference, answer = self.reference, self.content["answers"][self.answer_id]
+        self.stream.step("referenz", lambda: ({"model_solution": answer["model_solution"], "rubric": answer["rubric"], "reference_grading": reference},
+                                              f"Referenz: {reference['points']} P. → Note {reference['grade']}"),
+                         input={"file": "reference.json", "answer_id": self.answer_id})
+        deviation = abs(graded["grade"] - reference["grade"])
+        self.stream.step("vergleich", lambda: ({"grade_ai": graded["grade"], "grade_reference": reference["grade"], "deviation": deviation,
+                                                "hit": deviation == 0, "within_one": deviation <= 1},
+                                               "Treffer" if deviation == 0 else ("1 Note daneben" if deviation == 1 else f"{deviation} Noten daneben")),
+                         input={"ai": self.entry_record, "reference": reference})
+
+
+# ---------------------------------------------------------------- route table
+GET_ROUTES: dict[str, Route] = {
+    "/": Route(page_app), "/index.html": Route(page_app),
+    "/setup": Route(page_setup), "/setup/": Route(page_setup),
+    "/einrichtung": Route(redirect_setup), "/einrichtung/": Route(redirect_setup),
+    "/i18n.js": Route(script_i18n), "/model_view.js": Route(script_model_view),
+    "/image": Route(dataset_image),
+    "/api/status": Route(get_status),
+    "/api/settings": Route(get_settings),
+    "/api/default-system-prompt": Route(get_default_system_prompt),
+    "/api/gpu": Route(get_gpu),
+    "/api/setup/search": Route(get_setup_search),
+    "/api/downloads": Route(get_downloads),
+    "/api/models": Route(get_models),
+    "/api/logo": Route(get_logo),
+    "/api/hf/search": Route(get_hf_search), "/api/hf/files": Route(get_hf_files), "/api/hf/suggestions": Route(get_hf_suggestions),
+    "/api/benchmark": Route(get_benchmark),
+    "/api/datasets/content": Route(get_dataset_content),
+    "/api/runs": Route(get_runs), "/api/runs/detail": Route(get_run_detail),
+    "/api/grader/status": Route(get_grader_status),
+    "/api/model-view/live": Route(get_model_view_live), "/api/model-view/architecture": Route(get_model_view_architecture),
+    "/api/import/kaggle/templates": Route(lambda request: {"templates": imports.KAGGLE_TEMPLATES}),
+    "/api/import/hf/templates": Route(lambda request: {"templates": imports.HF_TEMPLATES}),
+    "/api/import/db/kinds": Route(lambda request: {"kinds": databases.public()}),
+}
+GET_PREFIXES: dict[str, Route] = {"/static/": Route(static_file), "/vendor/katex/": Route(katex_file), "/templates/": Route(template_file)}
+
+POST_ROUTES: dict[str, Route] = {
+    "/api/settings": Route(post_settings),
+    "/api/setup/ollama": Route(post_setup_ollama), "/api/setup/gpu-status": Route(post_setup_gpu_status),
+    "/api/setup/pull": Route(post_setup_pull), "/api/setup/gpu-test": Route(post_setup_gpu_test),
+    "/api/setup/reset": Route(post_setup_reset, errors=_status_from_benchmark), "/api/setup/grader-test": Route(post_setup_grader_test),
+    "/api/downloads/cancel": Route(post_downloads_cancel), "/api/downloads/remove": Route(post_downloads_remove),
+    "/api/models/probe": Route(post_models_probe, needs_model=True),
+    "/api/models/delete": Route(post_models_delete, manages_models=True),
+    "/api/hf/download": Route(post_hf_download, manages_models=True),
+    "/api/benchmark/start": Route(post_benchmark_start, errors=_status_from_benchmark),
+    "/api/benchmark/stop": Route(post_benchmark_stop, errors=_status_from_benchmark),
+    "/api/datasets/upload": Route(post_dataset_upload, errors=_status_from_benchmark),
+    "/api/datasets/delete": Route(post_dataset_delete, errors=_status_from_benchmark),
+    "/api/datasets/entries/delete": Route(post_entries_delete, errors=_status_from_benchmark),
+    "/api/datasets/entries/restore": Route(post_entries_restore, errors=_status_from_benchmark),
+    "/api/results/delete": Route(post_results_delete, errors=_status_from_benchmark),
+    "/api/runs/delete": Route(post_runs_delete, errors=_status_from_benchmark),
+    "/api/grader/review-chat": Route(post_grader_review_chat),
+    "/api/chat": Route(post_chat, needs_model=True),
+    "/api/question": Route(post_question, needs_model=True),
+    "/api/pipeline": Route(post_pipeline, needs_model=True),
+    **{path: Route(handler, errors=_status_from_import) for path, handler in {
+        "/api/import/file": post_import_file, "/api/import/sqlite": post_import_sqlite, "/api/import/url": post_import_url,
+        "/api/import/hf/splits": post_import_hf_splits, "/api/import/hf": post_import_hf, "/api/import/db": post_import_db,
+        "/api/import/kaggle/search": post_import_kaggle_search, "/api/import/kaggle/files": post_import_kaggle_files,
+        "/api/import/kaggle": post_import_kaggle, "/api/import/apply": post_import_apply}.items()},
+}
 
 
 class Handler(BaseHTTPRequestHandler):
-    timeout = 60   # unvollständige Anfragen halten keinen Thread fest (Streams senden laufend, sind davon nicht betroffen)
-    def end_headers(self):   # für jede Antwort: nicht in fremde Seiten einbetten, Typ nicht raten
+    timeout = REQUEST_TIMEOUT_S
+    server_version = "Modellvergleich/1.0"
+
+    def end_headers(self) -> None:   # every response: not embeddable in foreign pages, don't guess the type
         self.send_header("X-Frame-Options", "SAMEORIGIN")
         self.send_header("Content-Security-Policy", "frame-ancestors 'self'")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         super().end_headers()
 
-    server_version = "Modellvergleich/1.0"
-
-    RUHIG = ("/api/downloads", "/api/status", "/api/gpu", "/api/einstellungen", "/api/arena", "/api/standard-system", "/api/innen/live")
-
-    def log_message(self, fmt, *args):
-        # Routine-Abfragen der Oberfläche (alle paar Sekunden) nicht protokollieren, Fehler schon
-        if self.command == "GET" and self.path.split("?")[0] in self.RUHIG and len(args) > 1 and str(args[1])[:1] in "23":
+    def log_message(self, format: str, *args) -> None:
+        # routine polls of the UI (every few seconds) are not logged, errors are
+        if self.command == "GET" and self.path.split("?")[0] in QUIET_PATHS and len(args) > 1 and str(args[1])[:1] in "23":
             return
-        print(f"{self.address_string()} {fmt % args}", flush=True)
+        print(f"{self.address_string()} {format % args}", flush=True)
 
-    def _json(self, code, obj):
-        body = json.dumps(obj, ensure_ascii=False).encode()
-        self.send_response(code)
+    # ------------------------------------------------------------ responses
+    def send_json(self, status: int, payload) -> None:
+        body = json.dumps(payload, ensure_ascii=False).encode()
+        self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
 
-    def _datei(self, pfad: Path, typ: str):
-        body = pfad.read_bytes()
+    def send_bytes(self, body: bytes, content_type: str, cache: str = "no-cache", download: str | None = None) -> None:
         self.send_response(200)
-        self.send_header("Content-Type", typ)
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Cache-Control", cache)
+        if download:
+            self.send_header("Content-Disposition", f'attachment; filename="{download}"')
         self.end_headers()
         self.wfile.write(body)
 
-    def _host_ok(self) -> bool:
-        """Nur bekannte Host-Namen (Schutz vor DNS-Rebinding). Anpassen über ERLAUBTE_HOSTS."""
-        if "*" in ERLAUBTE_HOSTS:
+    def send_file(self, path: Path, content_type: str, cache: str = "no-cache", download: str | None = None) -> None:
+        if not path.is_file():
+            raise HttpError(404, "nicht gefunden")
+        self.send_bytes(path.read_bytes(), content_type, cache, download)
+
+    def redirect(self, location: str) -> None:
+        self.send_response(302)
+        self.send_header("Location", location)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    # ------------------------------------------------------------ checks
+    def _host_allowed(self) -> bool:
+        """Only known host names (protection against DNS rebinding). Adjust via ALLOWED_HOSTS."""
+        if "*" in ALLOWED_HOSTS:
             return True
         host = (self.headers.get("Host") or "").lower()
         name = host.rsplit(":", 1)[0] if not host.endswith("]") else host
-        if name in ERLAUBTE_HOSTS:
+        if name in ALLOWED_HOSTS:
             return True
-        self._json(403, {"fehler": f"Host „{host}“ nicht erlaubt. Ergänze ihn in ERLAUBTE_HOSTS (Datei .env)."})
+        self.send_json(403, {"error": f"Host „{host}“ nicht erlaubt. Ergänze ihn in ALLOWED_HOSTS (Datei .env)."})
         return False
 
-    def do_GET(self):
-        if not self._host_ok():
-            return
-        pfad = self.path.split("?")[0]
-        if pfad in ("/", "/index.html"):   # beim ersten Start öffnet die App den Einrichtungsassistenten als Fenster
-            return self._datei(APP, "text/html; charset=utf-8")
-        if pfad == "/api/modelle":          # installierte Modelle mit Steckbrief und Speicherstatus
-            status_neu()
-            installiert = ollama_status().get("modelle") or []
-            geladen = {}
-            try:
-                for m in kern._get("/api/ps", timeout=3).get("models", []):
-                    geladen[m.get("name")] = {"vram_gb": round(m.get("size_vram", 0) / 1024**3, 2), "gesamt_gb": round(m.get("size", 0) / 1024**3, 2)}
-            except Exception:
-                pass
-            hinweise = modell_hinweise(installiert)
-            fehler = ladepruefung.alle()
-            return self._json(200, {"modelle": [{**modell_info(m), "geladen": geladen.get(m), **hinweise.get(m, {}), "ladefehler": fehler.get(m)} for m in installiert],
-                                    "ollama": ladepruefung.info()})
-        if pfad == "/api/logo":             # Logo des Herstellers von Hugging Face: /api/logo?org=Qwen
-            org = (parse_qs(urlparse(self.path).query).get("org") or [""])[0]
-            logo = hf_logo(org) if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,95}", org) and ".." not in org else None
-            if not logo:
-                return self._json(404, {"fehler": "kein Logo"})
-            self.send_response(200)
-            self.send_header("Content-Type", logo[1])
-            self.send_header("Content-Length", str(len(logo[0])))
-            self.send_header("Cache-Control", "max-age=604800")
-            self.end_headers()
-            self.wfile.write(logo[0])
-            return
-        if pfad == "/api/import/kaggle/vorlagen":
-            from arena import importe as im
-            return self._json(200, {"vorlagen": im.VORLAGEN_KAGGLE})
-        if pfad == "/api/import/db/arten":
-            from arena import datenbanken as dbm
-            return self._json(200, {"arten": dbm.oeffentlich()})
-        if pfad == "/api/import/hf/vorlagen":
-            from arena import importe as im
-            return self._json(200, {"vorlagen": im.VORLAGEN_HF})
-        if pfad == "/api/datensatz":
-            from arena import herausforderer as hf
-            ds = (parse_qs(urlparse(self.path).query).get("id") or ["demo"])[0]
-            try:
-                return self._json(200, {"id": ds, "aufgaben": hf.aufgaben_liste(ds)})
-            except ValueError as fehler:
-                return self._json(404, {"fehler": str(fehler)})
-        if pfad == "/bild":                 # Abbildung einer Aufgabe: /bild?ds=<id>&pfad=<fach>/bilder/<datei>
-            from arena import herausforderer as hf
-            q = parse_qs(urlparse(self.path).query)
-            try:
-                basis = hf.ordner_von((q.get("ds") or ["demo"])[0]).resolve()
-            except ValueError:
-                return self._json(404, {"fehler": "unbekannter Datensatz"})
-            ziel = (basis / (q.get("pfad") or [""])[0]).resolve()
-            if basis in ziel.parents and ziel.is_file() and ziel.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp", ".gif"):
-                return self._datei(ziel, {".png": "image/png", ".webp": "image/webp", ".gif": "image/gif"}.get(ziel.suffix.lower(), "image/jpeg"))
-            return self._json(404, {"fehler": "Bild nicht gefunden"})
-        if pfad.startswith("/vendor/katex/"):   # Formelsatz (KaTeX, liegt im Projekt)
-            name = pfad[len("/vendor/katex/"):]
-            typ = {"katex.min.js": "text/javascript; charset=utf-8", "katex.min.css": "text/css; charset=utf-8"}.get(name) or \
-                ("font/woff2" if re.fullmatch(r"fonts/KaTeX_[A-Za-z0-9_-]+\.woff2", name) else None)
-            if typ and (HIER / "arena" / "vendor" / "katex" / name).is_file():
-                body = (HIER / "arena" / "vendor" / "katex" / name).read_bytes()
-                self.send_response(200)
-                self.send_header("Content-Type", typ)
-                self.send_header("Content-Length", str(len(body)))
-                self.send_header("Cache-Control", "max-age=2592000")
-                self.end_headers()
-                self.wfile.write(body)
-                return
-            return self._json(404, {"fehler": "nicht gefunden"})
-        if pfad in ("/vorlage/allgemein/beispiel.csv", "/vorlage/allgemein/beispiel.jsonl"):
-            body = (HIER / "vorlagen" / pfad.rsplit("/", 1)[1]).read_bytes()
-            self.send_response(200)
-            self.send_header("Content-Type", "text/csv; charset=utf-8" if pfad.endswith(".csv") else "application/x-ndjson; charset=utf-8")
-            self.send_header("Content-Disposition", f'attachment; filename="{pfad.rsplit("/", 1)[1]}"')
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-            return
-        if pfad.startswith("/vorlage/"):     # Demo-Dateien als Vorlage für eigene Datensätze: /vorlage/<fach>/aufgaben.json
-            teile = pfad.split("/")
-            if len(teile) == 4 and re.fullmatch(r"[a-z]+", teile[2]) and teile[3] in ("aufgaben.json", "referenz.json") and (HIER / "daten" / teile[2] / teile[3]).is_file():
-                body = (HIER / "daten" / teile[2] / teile[3]).read_bytes()
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json; charset=utf-8")
-                self.send_header("Content-Disposition", f'attachment; filename="{teile[2]}-{teile[3]}"')
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-                return
-        if pfad in ("/einrichtung", "/einrichtung/"):
-            return self._datei(EINRICHTUNG, "text/html; charset=utf-8")
-        if pfad == "/innen.js":   # Blick ins Modell (Experiment)
-            return self._datei(HIER / "arena" / "innen.js", "text/javascript; charset=utf-8")
-        if pfad == "/sprache.js":   # Übersetzung der Oberfläche (Deutsch/Englisch)
-            return self._datei(HIER / "arena" / "sprache.js", "text/javascript; charset=utf-8")
-        if pfad == "/api/einstellungen":
-            from arena import werkzeuge as wz
-            return self._json(200, {**einstellungen.oeffentlich(), "modelle_basis": kern.MODELLE, "max_modell_gb": max_gb(), "erkannt": hardware_erkennen(),
-                                    "sympy_verfuegbar": wz.sympy_verfuegbar()})
-        if pfad == "/api/downloads":
-            from arena import downloads
-            return self._json(200, {"downloads": downloads.liste()})
-        if pfad == "/api/einrichtung/suche":
-            return self._json(200, ollama_suche())
-        if pfad == "/api/gpu":
-            g = gpu_status()
-            return self._json(200 if g else 404, g or {"fehler": "keine Auslastung verfügbar (GPU-Modus oder GPU-Server, siehe Einrichtung)"})
-        if pfad == "/api/laeufe":           # Lauf-Historie: alle Durchläufe mit Einstellungen
-            from arena import herausforderer as hf
-            return self._json(200, hf.laeufe())
-        if pfad == "/api/lauf":             # Ergebnisse nur aus einem Durchlauf
-            from arena import herausforderer as hf
-            try:
-                return self._json(200, hf.lauf_ergebnisse((parse_qs(urlparse(self.path).query).get("id") or [""])[0]))
-            except ValueError as fehler:
-                return self._json(404, {"fehler": str(fehler)})
-        if pfad == "/api/pruefer/stand":    # vor einem Lauf: Prüfer verfügbar? (Schlüssel, Limit, Restguthaben)
-            from arena import pruefer
-            return self._json(200, pruefer.stand("frisch=1" in self.path))
-        if pfad == "/api/innen/live":       # Blick ins Modell: Token mit Wahrscheinlichkeiten seit Nummer „seit“
-            try:
-                seit = int((parse_qs(urlparse(self.path).query).get("seit") or ["0"])[0])
-            except ValueError:
-                seit = 0
-            return self._json(200, innen.live(seit, (parse_qs(urlparse(self.path).query).get("boot") or [None])[0]))
-        if pfad == "/api/innen/aufbau":     # echter Aufbau eines Modells aus der GGUF-Datei
-            m = (parse_qs(urlparse(self.path).query).get("modell") or [""])[0]
-            try:
-                return self._json(200, innen.aufbau(m))
-            except Exception as fehler:
-                return self._json(502, {"fehler": f"Aufbau nicht lesbar: {fehler}"})
-        if pfad == "/api/arena":
-            from arena import herausforderer as hf
-            ds = (parse_qs(urlparse(self.path).query).get("datensatz") or ["demo"])[0]
-            try:
-                erg = hf.ergebnisse(ds)
-            except ValueError:
-                ds, erg = "demo", hf.ergebnisse("demo")
-            return self._json(200, {"job": hf.status(), "datensaetze": hf.datensaetze(), "datensatz": ds, "ergebnisse": erg})
-        if pfad == "/api/standard-system":
-            return self._json(200, {"system": STANDARD_SYSTEM})
-        if pfad == "/api/status":
-            return self._json(200, ollama_status())
-        if pfad in ("/api/hf/suche", "/api/hf/dateien", "/api/hf/vorschlaege"):
-            q = parse_qs(urlparse(self.path).query)
-            try:
-                if pfad == "/api/hf/vorschlaege":
-                    return self._json(200, hf_vorschlaege())
-                if pfad == "/api/hf/suche":
-                    sortierung = (q.get("sort") or ["beliebt"])[0]
-                    return self._json(200, hf_suche((q.get("q") or [""])[0][:80], sortierung if sortierung in ("beliebt", "trend", "neu") else "beliebt"))
-                repo = (q.get("repo") or [""])[0]
-                if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo) or GESPERRT.search(repo):
-                    return self._json(400, {"fehler": "ungültiges oder gesperrtes Repo"})
-                info = hf_repo(repo)
-                return self._json(200, {"repo": repo, "dateien": [d for d in info["dateien"] if d["passt"]], "vision": info["vision"],
-                                        "ausgeblendet": sum(1 for d in info["dateien"] if not d["passt"]), "lizenz": info["lizenz"]})
-            except Exception as fehler:
-                return self._json(502, {"fehler": f"Hugging Face nicht erreichbar: {fehler}"})
-        self._json(404, {"fehler": "nicht gefunden"})
-
-    def do_POST(self):
-        if not self._host_ok():
-            return
-        # Nur JSON von derselben Seite: fremde Webseiten können so keine Aktionen auslösen (CSRF)
+    def _read_json_body(self) -> dict:
+        """Only JSON from the same page: foreign web pages can't trigger actions this way (CSRF)."""
         if not (self.headers.get("Content-Type") or "").lower().startswith("application/json"):
-            return self._json(415, {"fehler": "nur application/json"})
-        herkunft = self.headers.get("Origin")
-        if herkunft and herkunft.split("://", 1)[-1].lower() != (self.headers.get("Host") or "").lower():
-            return self._json(403, {"fehler": "fremde Herkunft"})
+            raise HttpError(415, "nur application/json")
+        origin = self.headers.get("Origin")
+        if origin and origin.split("://", 1)[-1].lower() != (self.headers.get("Host") or "").lower():
+            raise HttpError(403, "fremde Herkunft")
         try:
-            n = int(self.headers.get("Content-Length") or 0)
-            if not 0 <= n <= MAX_BODY:
-                raise ValueError("Anfrage zu groß")
-            daten = json.loads(self.rfile.read(n) or b"{}")
-            if not isinstance(daten, dict):
-                raise ValueError("JSON-Objekt erwartet")
-        except Exception as fehler:
-            return self._json(400, {"fehler": str(fehler)})
-        modell = daten.get("modell")
-        pfad = self.path.split("?")[0]
-        if pfad.startswith(("/api/einrichtung/", "/api/download/")) or pfad == "/api/einstellungen":
-            return self._einrichtung(pfad, daten)
-        if pfad.startswith("/api/arena"):
-            return self._arena(pfad, daten)
-        if pfad.startswith("/api/import/"):
-            return self._import(pfad, daten)
-        if pfad not in ("/api/pruefer", "/api/pruefer-chat", "/api/hf/laden", "/api/modell/loeschen") and not modell_erlaubt(modell):
-            return self._json(400, {"fehler": "unbekanntes Modell"})
-        if pfad == "/api/modell/pruefen":   # kann Ollama das Modell laden? (z. B. nach einem Ollama-Update)
-            from arena import herausforderer as hf
-            if hf.JOB.get("laeuft"):
-                return self._json(409, {"fehler": "Während ein Benchmark läuft, wird nicht geprüft."})
-            erg = ladepruefung.pruefe(modell)
-            status_neu()
-            return self._json(200, {"ladefehler": erg, "ollama": ladepruefung.info()})
-        if pfad == "/api/pruefer-chat":
-            from arena import pruefer
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            raise HttpError(400, "ungültige Länge") from None
+        if not 0 <= length <= MAX_BODY:
+            raise HttpError(400, "Anfrage zu groß")
+        try:
+            body = json.loads(self.rfile.read(length) or b"{}")
+        except ValueError as error:
+            raise HttpError(400, str(error)) from None
+        if not isinstance(body, dict):
+            raise HttpError(400, "JSON-Objekt erwartet")
+        return body
+
+    # ------------------------------------------------------------ dispatch
+    def do_GET(self) -> None:
+        if not self._host_allowed():
+            return
+        path = self.path.split("?")[0]
+        route = GET_ROUTES.get(path) or next((route for prefix, route in GET_PREFIXES.items() if path.startswith(prefix)), None)
+        self._dispatch(route, lambda: Request(self, path, parse_qs(urlparse(self.path).query)))
+
+    def do_POST(self) -> None:
+        if not self._host_allowed():
+            return
+        path = self.path.split("?")[0]
+        self._dispatch(POST_ROUTES.get(path), lambda: Request(self, path, parse_qs(urlparse(self.path).query), self._read_json_body()))
+
+    def _dispatch(self, route: Route | None, make_request: Callable[[], Request]) -> None:
+        try:
+            if route is None:
+                raise HttpError(404, "nicht gefunden")
+            request = make_request()
+            if route.manages_models and not settings.get("manage_models"):
+                raise HttpError(403, "Modelle verwalten ist ausgeschaltet (Einrichtung → Sicherheit).")
+            if route.needs_model and not is_known_model(request.model):
+                raise HttpError(400, "unbekanntes Modell")
             try:
-                return self._json(200, pruefer.pruefe_chat(daten))
-            except Exception as fehler:
-                return self._json(502, {"fehler": f"Prüfer nicht erreichbar: {fehler}"})
-        if pfad in ("/api/hf/laden", "/api/modell/loeschen") and not einstellungen.get("modelle_verwalten"):
-            return self._json(403, {"fehler": "Modelle verwalten ist ausgeschaltet (Einrichtung → Sicherheit)."})
-        if pfad == "/api/hf/laden":
-            return self._hf_laden(daten)
-        if pfad == "/api/modell/loeschen":
-            m = str(daten.get("modell", ""))
-            if m not in (ollama_status().get("modelle") or []):
-                return self._json(400, {"fehler": "Modell ist nicht installiert."})
-            req = urllib.request.Request(kern.ollama_url() + "/api/delete", data=json.dumps({"model": m}).encode(), method="DELETE", headers={"Content-Type": "application/json"})
-            urllib.request.urlopen(req, timeout=30).read()
-            status_neu()
-            return self._json(200, {"ok": True})
-        if pfad == "/api/chat":
-            try:
-                return self._chat(modell, daten)
-            except urllib.error.HTTPError as fehler:   # Ollama hat geantwortet, aber mit Fehler → Meldung durchreichen
-                text = fehler.read().decode(errors="replace")
-                if ladepruefung.art(text):
-                    ladepruefung.merke(modell, text)
-                    return self._json(502, {"fehler": ladepruefung.ladefehler_grund(text), "ladefehler": True})
-                return self._json(502, {"fehler": f"Ollama: {text[:200]}"})
-            except urllib.error.URLError as fehler:
-                return self._json(502, {"fehler": f"Ollama nicht erreichbar ({fehler.reason})"})
-            except ValueError as fehler:
-                return self._json(400, {"fehler": str(fehler)})
-        if pfad == "/api/frage":
-            return self._frage(modell, daten)
-        if pfad != "/api/pipeline":
-            return self._json(404, {"fehler": "nicht gefunden"})
-        from arena import herausforderer as hf
-        try:
-            ds_daten = hf.lade(str(daten.get("datensatz") or "demo"))
-        except ValueError as fehler:
-            return self._json(400, {"fehler": str(fehler)})
-        a = ds_daten["aufgaben"].get(daten.get("aufgabe_id"))
-        if not a:
-            return self._json(400, {"fehler": "unbekannte Aufgabe"})
-        try:
-            return self._pipeline(modell, a, daten, ds_daten)
-        except urllib.error.URLError as fehler:
-            return self._json(502, {"fehler": f"Ollama nicht erreichbar ({fehler.reason})"})
-        except Exception as fehler:
-            return self._json(500, {"fehler": str(fehler)})
-        self._json(404, {"fehler": "nicht gefunden"})
-
-    # ------------------------------------------------------------------ Fragen-Benchmark: eine Frage stellen (NDJSON-Schritte)
-    def _frage(self, modell, d):
-        from arena import fragen as fr, herausforderer as hf
-        try:
-            ds = hf.lade(str(d.get("datensatz") or ""))
-        except ValueError as fehler:
-            return self._json(400, {"fehler": str(fehler)})
-        f = (ds.get("fragen") or {}).get(d.get("frage_id"))
-        if not f:
-            return self._json(400, {"fehler": "unbekannte Frage"})
-        self.send_response(200)
-        self.send_header("Content-Type", "application/x-ndjson")
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Accel-Buffering", "no")
-        self.end_headers()
-
-        def senden(**ev):
-            self.wfile.write((json.dumps(ev, ensure_ascii=False) + "\n").encode())
-            self.wfile.flush()
-        try:
-            art = {"auswahl": "Multiple Choice", "zahl": "Zahl", "enthaelt": "kurze Antwort", "exakt": "exakt", "ki": "freie Antwort"}[f["wertung"]]
-            senden(knoten="frage", status="fertig", kurz=(f.get("thema") + " · " if f.get("thema") else "") + art, eingabe={"datensatz": d.get("datensatz")}, ausgabe=f)
-            bild = None
-            if f.get("bild"):
-                pfad_bild = ds["ordner"] / f["bild"]
-                if d.get("bild", True) and kern.kann_bilder(modell) and pfad_bild.is_file():
-                    bild = str(pfad_bild)
-                    senden(knoten="abbildung", status="fertig", kurz=f"Bild an das Modell gesendet ({round(pfad_bild.stat().st_size / 1024)} KB)", ausgabe={"bild": f["bild"]})
-                else:
-                    senden(knoten="abbildung", status="fertig", kurz="Bild nicht gesendet – " + ("Modell kann keine Bilder lesen" if not kern.kann_bilder(modell) else "Schalter aus"))
-            else:
-                senden(knoten="abbildung", status="aus", kurz="keine Abbildung")
-            senden(knoten="antworten", status="laeuft")
-            t = time.time()
-            r = fr.beantworte(modell, f, bild, think=bool(d.get("think")))
-            senden(knoten="antworten", status="fertig", sekunden=round(time.time() - t, 2), kurz=f"„{r['antwort'][:60]}“",
-                   eingabe={"nachrichten": fr.prompt(f, bool(bild))}, ausgabe={"antwort": r["antwort"], "gueltig": r["gueltig"], "token": r.get("tokens_aus")})
-            senden(knoten="wertung", status="fertig", kurz=("richtig" if r["richtig"] else "falsch") + " · " + art,
-                   ausgabe={"soll": f["antwort"], "ist": r["antwort"], "wertung": r["wertung"], "erklaerung": r.get("erklaerung"), "geschaetzt": r.get("geschaetzt")})
-            senden(fertig=True, ergebnis={**r, "soll": f["antwort"], "bild": bool(bild), "art": art})
-        except Exception as fehler:
-            senden(fertig=True, fehler=str(fehler))
-
-    # ------------------------------------------------------------------ Daten-Adapter: Datei, Excel, SQLite, Link, Hugging Face, PostgreSQL, MySQL
-    _sqlite: dict = {}   # sqlite_id → Pfad der Zwischendatei (wird nach 1 h gelöscht)
-
-    @classmethod
-    def _sqlite_merken(cls, sid: str, pfad: str):
-        jetzt = time.time()
-        for k, (p, t) in list(cls._sqlite.items()):
-            if jetzt - t > 3600:
-                import shutil
-                shutil.rmtree(Path(p).parent, ignore_errors=True)
-                cls._sqlite.pop(k, None)
-        cls._sqlite[sid] = (pfad, jetzt)
-
-    def _import(self, pfad, d):
-        import base64
-        from arena import fragen as fr, herausforderer as hf, importe as im
-        try:
-            if pfad == "/api/import/datei":
-                name = str(d.get("name") or "datei")
-                daten = base64.b64decode(str(d["daten"]).split(",")[-1]) if d.get("daten") else str(d.get("text") or "").encode()
-                bilder = {}
-                for b in d.get("bilder") or []:
-                    try:
-                        bilder[Path(str(b.get("name"))).name] = base64.b64decode(str(b["bild"]).split(",")[-1])
-                    except Exception:
-                        pass
-                if name.lower().endswith((".db", ".sqlite", ".sqlite3")) or daten[:15] == b"SQLite format 3":
-                    pfad_db, tabellen = im.sqlite_tabellen(daten)
-                    sid = uuid_kurz()
-                    Handler._sqlite_merken(sid, pfad_db)
-                    return self._json(200, {"art": "sqlite", "sqlite_id": sid, "tabellen": tabellen, "name": name})
-                zeilen = im.lese_datei(name, daten)
-                if not zeilen:
-                    return self._json(400, {"fehler": f"{name}: keine Zeilen gefunden"})
-                v = im.vorschau(zeilen, name)
-                if v["vorschlag"].get("frage") and v["vorschlag"].get("antwort"):
-                    ds_name = eindeutig(re.sub(r"\.[^.]+$", "", name))
-                    neu = hf.speichere_fragen_liste(ds_name, fr.normalisiere_mit(zeilen, v["vorschlag"]), bilder)
-                    return self._json(200, {"art": "gespeichert", "datensatz": neu, "vorschau": v})
-                return self._json(200, {"art": "vorschau", "vorschau": v})
-            if pfad == "/api/import/sqlite":
-                pdb = (Handler._sqlite.get(str(d.get("sqlite_id"))) or (None,))[0]
-                if not pdb:
-                    return self._json(400, {"fehler": "SQLite-Datei abgelaufen – bitte erneut hineinziehen."})
-                zeilen = im.sqlite_lesen(pdb, d.get("tabelle"), d.get("abfrage"))
-                return self._json(200, im.vorschau(zeilen, "SQLite · " + (d.get("tabelle") or "Abfrage")))
-            if pfad == "/api/import/url":
-                name, daten = im.lade_url(str(d.get("url") or ""))
-                zeilen = im.lese_datei(name, daten)
-                if not zeilen:
-                    return self._json(400, {"fehler": "Unter dem Link wurden keine Tabellenzeilen gefunden (CSV, Excel, JSON oder JSONL)."})
-                return self._json(200, im.vorschau(zeilen, name))
-            if pfad == "/api/import/hf/splits":
-                return self._json(200, {"splits": im.hf_splits(str(d.get("dataset") or "").strip())})
-            if pfad == "/api/import/hf":
-                ds = str(d.get("dataset") or "").strip()
-                zeilen = im.hf_zeilen(ds, str(d.get("config") or "default"), str(d.get("split") or "test"), int(d.get("anzahl") or 200))
-                if not zeilen:
-                    return self._json(400, {"fehler": "Keine Zeilen geladen – Teil (Split) prüfen."})
-                return self._json(200, im.vorschau(zeilen, f"{ds} · {d.get('split')}"))
-            if pfad == "/api/import/db":
-                from arena import datenbanken as dbm
-                zeilen = dbm.lesen(d)
-                if not zeilen:
-                    return self._json(400, {"fehler": "Die Abfrage hat keine Zeilen geliefert."})
-                art = dbm.ART[str(d.get("art"))]["name"]
-                return self._json(200, im.vorschau(zeilen, f"{art} · {d.get('datenbank') or d.get('sammlung') or ''}".strip(" ·")))
-            if pfad == "/api/import/kaggle/suche":
-                return self._json(200, {"treffer": im.kaggle_suche(str(d.get("q") or ""), str(d.get("sortierung") or "votes"))})
-            if pfad == "/api/import/kaggle/dateien":
-                return self._json(200, im.kaggle_dateien(str(d.get("ref") or "")))
-            if pfad == "/api/import/kaggle":
-                name, daten = im.kaggle_datei(str(d.get("ref") or ""), str(d.get("datei") or ""))
-                if name.lower().endswith((".db", ".sqlite", ".sqlite3")) or daten[:15] == b"SQLite format 3":
-                    pfad_db, tabellen = im.sqlite_tabellen(daten)
-                    sid = uuid_kurz()
-                    Handler._sqlite_merken(sid, pfad_db)
-                    return self._json(200, {"art": "sqlite", "sqlite_id": sid, "tabellen": tabellen, "name": name})
-                zeilen = im.lese_datei(name, daten)
-                if not zeilen:
-                    return self._json(400, {"fehler": f"{name}: keine Tabellenzeilen gefunden"})
-                return self._json(200, {"art": "vorschau", "vorschau": im.vorschau(zeilen, f"Kaggle · {name}")})
-            if pfad == "/api/import/uebernehmen":
-                zeilen, quelle = im.hole(str(d.get("import_id")))
-                liste = fr.normalisiere_mit(zeilen, d.get("zuordnung") or {})
-                if d.get("anzahl"):
-                    liste = liste[: max(1, int(d["anzahl"]))]
-                return self._json(200, hf.speichere_fragen_liste(eindeutig(str(d.get("name") or quelle)), liste))
-        except urllib.error.URLError as fehler:
-            return self._json(502, {"fehler": f"Quelle nicht erreichbar: {getattr(fehler, 'reason', fehler)}"})
-        except ValueError as fehler:
-            return self._json(400, {"fehler": str(fehler)})
-        except OSError:
-            return self._json(400, {"fehler": "Import fehlgeschlagen: Datei oder Name ungültig."})
-        except RecursionError:
-            return self._json(400, {"fehler": "Import fehlgeschlagen: Datei zu tief verschachtelt."})
-        except Exception as fehler:
-            return self._json(400, {"fehler": f"Import fehlgeschlagen: {str(fehler)[:200] or type(fehler).__name__}"})
-        return self._json(404, {"fehler": "nicht gefunden"})
-
-    # ------------------------------------------------------------------ Arena: mehrere Modelle auf einem Datensatz
-    def _arena(self, pfad, d):
-        from arena import herausforderer as hf
-        try:
-            if pfad == "/api/arena/start":
-                modelle = [str(m) for m in (d.get("modelle") or [])][:30]
-                installiert = ollama_status().get("modelle") or []
-                if not modelle:
-                    return self._json(400, {"fehler": "Wähle mindestens ein Modell."})
-                fehlt = [m for m in modelle if m not in installiert]
-                if fehlt:
-                    status_neu()
-                    installiert = ollama_status().get("modelle") or []
-                    fehlt = [m for m in modelle if m not in installiert]
-                if fehlt and ollama_status().get("fehler"):   # gar nicht erreichbar (nicht nur ohne Modelle)
-                    return self._json(502, {"fehler": "Ollama ist nicht erreichbar – prüfe die Verbindung (Zahnrad → Verbindung)."})
-                if fehlt:
-                    return self._json(400, {"fehler": f"Nicht in deinem Ollama installiert: {', '.join(fehlt)}"})
-                dsl = [str(x) for x in (d.get("datensaetze") or [])][:50] or str(d.get("datensatz") or "demo")
-                return self._json(200, hf.starte(dsl, modelle, [str(x) for x in (d.get("modi") or [])], neu=d.get("neu") is True, grenzen=d.get("grenzen") if isinstance(d.get("grenzen"), dict) else None, pruefer=d.get("pruefer") if isinstance(d.get("pruefer"), bool) else None))
-            if pfad == "/api/arena/stopp":
-                hf.stoppe()
-                return self._json(200, hf.status())
-            if pfad == "/api/arena/datensatz":
-                name = str(d.get("name") or "").strip()
-                if not name:
-                    return self._json(400, {"fehler": "Gib dem Datensatz einen Namen."})
-                return self._json(200, hf.speichere_upload(name, d.get("dateien") or []))
-            if pfad == "/api/arena/datensatz-loeschen":
-                hf.loesche_datensatz(str(d.get("datensatz") or ""))
-                return self._json(200, {"ok": True})
-            if pfad == "/api/arena/eintraege-loeschen":
-                return self._json(200, hf.loesche_eintraege(str(d.get("datensatz") or ""), list(d.get("ids") or [])[:20000]))
-            if pfad == "/api/arena/eintraege-wiederherstellen":
-                return self._json(200, hf.stelle_wieder_her(str(d.get("datensatz") or ""), str(d.get("token") or "")))
-            if pfad == "/api/arena/lauf-loeschen":
-                return self._json(200, hf.lauf_loeschen(str(d.get("id") or ""), str(d["modell"]) if d.get("modell") else None))
-            if pfad == "/api/arena/ergebnis-loeschen":
-                hf.loesche_ergebnis(str(d.get("datensatz") or ""), str(d.get("modell") or ""))
-                return self._json(200, {"ok": True})
-        except RuntimeError as fehler:
-            return self._json(409, {"fehler": str(fehler)})
-        except ValueError as fehler:
-            return self._json(400, {"fehler": str(fehler)})
-        except OSError:
-            return self._json(400, {"fehler": "Speichern fehlgeschlagen (Name oder Datei ungültig)."})
-        return self._json(404, {"fehler": "nicht gefunden"})
-
-    # ------------------------------------------------------------------ Einrichtungsassistent
-    def _einrichtung(self, pfad, d):
-        if pfad == "/api/einstellungen" or pfad.startswith("/api/einrichtung/"):
-            _hw_cache["zeit"] = 0.0   # Hardware nach Änderungen neu erkennen
-        if pfad == "/api/einstellungen":
-            neu = {}
-            if "ollama_url" in d:
-                url = str(d["ollama_url"]).strip()
-                if not URL_MUSTER.match(url):
-                    return self._json(400, {"fehler": "Ungültige Ollama-Adresse (Beispiel: http://localhost:11434)"})
-                neu["ollama_url"] = url.rstrip("/")
-            if "vram_gb" in d:
-                v = d["vram_gb"]
-                if v in (None, "", 0):
-                    neu["vram_gb"] = None
-                else:
-                    try:
-                        v = float(v)
-                    except (TypeError, ValueError):
-                        return self._json(400, {"fehler": "Grafikspeicher als Zahl in GB angeben"})
-                    if not 0 < v <= 256:
-                        return self._json(400, {"fehler": "Grafikspeicher zwischen 1 und 256 GB"})
-                    neu["vram_gb"] = v
-            if "gpu_status_url" in d:
-                u = str(d["gpu_status_url"] or "").strip()
-                if u and not re.match(r"^https?://[\w.\-\[\]:]+(/[\w./-]*)?$", u):
-                    return self._json(400, {"fehler": "Ungültige Adresse für die Auslastung (Beispiel: http://gpu-server:11435/gpu)"})
-                neu["gpu_status_url"] = u
-                _gpu_cache[0] = 0
-            if "gpu_name" in d:
-                neu["gpu_name"] = str(d["gpu_name"] or "").strip()[:60]
-            if "pruefer_url" in d:
-                u = str(d["pruefer_url"]).strip()
-                if not re.match(r"^https?://\S+$", u) or len(u) > 300:
-                    return self._json(400, {"fehler": "Ungültige Prüfer-Adresse"})
-                neu["pruefer_url"] = u
-                # Schlüssel gehört zur Adresse: neue Adresse ohne neuen Schlüssel → alter Schlüssel wird verworfen
-                if u != einstellungen.get("pruefer_url") and not d.get("pruefer_key"):
-                    neu["pruefer_key"] = ""
-            if "pruefer_modell" in d:
-                neu["pruefer_modell"] = str(d["pruefer_modell"]).strip()[:200]
-            if d.get("pruefer_key"):
-                neu["pruefer_key"] = str(d["pruefer_key"]).strip()[:500]
-            if d.get("pruefer_key_loeschen"):
-                neu["pruefer_key"] = ""
-            if "kaggle_nutzer" in d:
-                neu["kaggle_nutzer"] = str(d["kaggle_nutzer"] or "").strip()[:100]
-            if d.get("kaggle_key"):
-                neu["kaggle_key"] = str(d["kaggle_key"]).strip()[:200]
-            if d.get("kaggle_loeschen"):
-                neu["kaggle_nutzer"], neu["kaggle_key"] = "", ""
-            for k in ("modelle_verwalten", "eigener_code", "eingerichtet", "demo", "werkzeug_rechner", "werkzeug_sympy"):
-                if k in d:
-                    neu[k] = bool(d[k])
-            einstellungen.speichere(neu)
-            status_neu()
-            return self._json(200, einstellungen.oeffentlich())
-        if pfad == "/api/einrichtung/gpu-status":
-            u = str(d.get("url", "")).strip()
-            if not re.match(r"^https?://[\w.\-\[\]:]+(/[\w./-]*)?$", u):
-                return self._json(400, {"fehler": "Ungültige Adresse"})
-            try:
-                with urllib.request.urlopen(u, timeout=4) as r:
-                    j = json.load(r)["jetzt"]
-                return self._json(200, {"ok": True, "name": j["name"], "vram_max_gb": j["vram_max_gb"], "auslastung": j["auslastung"]})
-            except Exception as fehler:
-                return self._json(200, {"ok": False, "fehler": str(getattr(fehler, "reason", fehler))[:120]})
-        if pfad == "/api/einrichtung/ollama":
-            url = str(d.get("url", "")).strip()
-            if not URL_MUSTER.match(url):
-                return self._json(400, {"fehler": "Ungültige Adresse (Beispiel: http://localhost:11434)"})
-            return self._json(200, teste_ollama(url, timeout=5))
-        if pfad == "/api/einrichtung/pull":
-            m = str(d.get("modell", ""))
-            if m not in ERLAUBT:
-                return self._json(400, {"fehler": "Im Assistenten lassen sich nur die Basismodelle laden."})
-            from arena import downloads
-            return self._json(200, downloads.starte(m, str(d.get("titel") or "")[:80]))
-        if pfad == "/api/download/abbrechen":
-            from arena import downloads
-            return self._json(200, {"ok": downloads.abbrechen(str(d.get("modell", "")))})
-        if pfad == "/api/download/entfernen":
-            from arena import downloads
-            downloads.entfernen(str(d.get("modell", "")))
-            return self._json(200, {"ok": True})
-        if pfad == "/api/einrichtung/gpu-test":
-            m = str(d.get("modell", ""))
-            if m not in (ollama_status().get("modelle") or []):
-                status_neu()
-                if m not in (ollama_status().get("modelle") or []):
-                    return self._json(400, {"fehler": "Modell ist nicht installiert."})
-            t = time.time()
-            try:
-                kern._post("/api/generate", {"model": m, "prompt": "Antworte mit OK.", "stream": False, "keep_alive": "5m",
-                                             "options": {"num_predict": 4, "num_ctx": 2048}}, timeout=600)
-                info = next((x for x in kern._get("/api/ps", timeout=5).get("models", []) if x.get("name") == m), {})
-            except Exception as fehler:
-                return self._json(502, {"fehler": f"Ollama: {fehler}"})
-            gesamt, vram = info.get("size", 0), info.get("size_vram", 0)
-            return self._json(200, {"modell": m, "sekunden": round(time.time() - t, 1), "gesamt_gb": round(gesamt / 1024**3, 2),
-                                    "vram_gb": round(vram / 1024**3, 2), "anteil_gpu": round(vram / gesamt, 2) if gesamt else 0})
-        if pfad == "/api/einrichtung/zuruecksetzen":
-            if str(d.get("bestaetigung", "")).strip().lower() != "zurücksetzen":
-                return self._json(400, {"fehler": "Bitte zur Bestätigung „zurücksetzen“ eintippen."})
-            from arena import herausforderer as hf, importe as im
-            try:
-                hf.alles_loeschen()
-            except RuntimeError as fehler:
-                return self._json(409, {"fehler": str(fehler)})
-            einstellungen.zuruecksetzen()
-            im._cache.clear()
-            Handler._sqlite.clear()
-            _hw_cache["zeit"] = 0.0
-            status_neu()
-            return self._json(200, {"ok": True})
-        if pfad == "/api/einrichtung/pruefer-test":
-            from arena import pruefer
-            k = pruefer.schluessel()
-            if not k:
-                return self._json(400, {"fehler": "Kein Schlüssel hinterlegt."})
-            t = time.time()
-            try:
-                a = pruefer._anfrage({"model": pruefer.modell(), "messages": [{"role": "user", "content": "Antworte nur mit: OK"}],
-                                      "max_tokens": 200, "temperature": 0}, k)
-                text = (a.get("choices") or [{}])[0].get("message", {}).get("content") or ""
-            except urllib.error.HTTPError as fehler:
-                return self._json(502, {"fehler": f"API antwortet mit {fehler.code}: {fehler.read().decode(errors='replace')[:160]}"})
-            except Exception as fehler:
-                return self._json(502, {"fehler": f"API nicht erreichbar: {fehler}"})
-            return self._json(200, {"ok": True, "antwort": text.strip()[:80], "sekunden": round(time.time() - t, 1)})
-        return self._json(404, {"fehler": "nicht gefunden"})
-
-    # ------------------------------------------------------------------ Hugging Face → Ollama
-    def _hf_laden(self, d):
-        repo, quant = str(d.get("repo", "")), str(d.get("quant") or "")
-        if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo) or (quant and not re.fullmatch(r"[\w.-]+", quant)):
-            return self._json(400, {"fehler": "ungültige Angaben"})
-        if GESPERRT.search(repo):
-            return self._json(400, {"fehler": "Dieses Modell ist für die Demo gesperrt."})
-        try:
-            datei = next((d for d in hf_repo(repo)["dateien"] if d["quant"].lower() == quant.lower()), None)
-        except Exception as fehler:
-            return self._json(502, {"fehler": f"Hugging Face nicht erreichbar: {fehler}"})
-        if not datei or not datei["passt"]:
-            return self._json(400, {"fehler": f"Zu groß für deine Grafikkarte (max. {max_gb():g} GB, siehe Einrichtung)."})
-        name = f"hf.co/{repo}" + (f":{quant}" if quant else "")
-        from arena import downloads
-        return self._json(200, downloads.starte(name, str(d.get("titel") or "")[:80]))
-
-    # ------------------------------------------------------------------ Chat (frei, live)
-    def _chat(self, modell, d):
-        verlauf = []
-        for m in d.get("nachrichten", [])[-16:]:
-            if m.get("role") not in ("user", "assistant"):
-                continue
-            x = {"role": m["role"], "content": str(m.get("content", ""))[:8000]}
-            if m.get("images"):
-                x["images"] = [str(b)[:8_000_000] for b in m["images"][:4]]
-            verlauf.append(x)
-        try:
-            temperatur = min(max(float(d.get("temperatur", 0.3)), 0.0), 2.0)
-        except (TypeError, ValueError):
-            raise ValueError("ungültige Temperatur")
-        body = {"model": modell, "stream": True, "think": bool(d.get("think")), "keep_alive": "30m",
-                "options": {"temperature": temperatur, "num_ctx": 16384, "num_predict": 8192},  # Stopp-Knopf im Browser bricht früher ab
-                "messages": verlauf}
-        # System-Prompt: eigener Text, "standard" (Schul-Assistent) oder ganz ohne (leer)
-        system = STANDARD_SYSTEM if d.get("system_modus") == "standard" else str(d.get("system") or "").strip()[:6000]
-        if system:
-            body["messages"] = [{"role": "system", "content": system}] + verlauf
-        # Vorab: Ist das Modell schon im Grafikspeicher? (für den Ablauf-Graphen)
-        geladen, andere = False, []
-        try:
-            for m in kern._get("/api/ps", timeout=3).get("models", []):
-                (geladen := True) if m.get("name") == modell else andere.append(m.get("name"))
-        except Exception:
-            pass
-        req = urllib.request.Request(kern.ollama_url() + "/api/chat", data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=600) as r:
-            self.send_response(200)
-            self.send_header("Content-Type", "application/x-ndjson")
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("X-Accel-Buffering", "no")
-            self.end_headers()
-            vorab = {"vorab": {"geladen": geladen, "entladen": andere, "bilder": sum(len(x.get("images", [])) for x in verlauf),
-                               "nachrichten": len(body["messages"]), "think": body["think"], "optionen": body["options"],
-                               "system": system, "modell": modell_info(modell), "url": "POST /api/chat (Ollama, Streaming)"}}
-            self.wfile.write((json.dumps(vorab) + "\n").encode())
-            self.wfile.flush()
-            try:
-                for zeile in r:
-                    self.wfile.write(zeile)
-                    self.wfile.flush()
-            except (BrokenPipeError, ConnectionResetError):
-                r.close()   # Browser hat abgebrochen → Ollama-Verbindung schließen, das Modell hört auf
-                return
-            # Nachher: wie viel Grafikspeicher belegt das Modell jetzt?
-            nachher = {}
-            try:
-                for m in kern._get("/api/ps", timeout=3).get("models", []):
-                    if m.get("name") == modell:
-                        nachher = {"vram_gb": round(m.get("size_vram", 0) / 1024**3, 2), "gesamt_gb": round(m.get("size", 0) / 1024**3, 2),
-                                   "kontext": m.get("context_length"), "bleibt_bis": m.get("expires_at")}
-            except Exception:
-                pass
-            self.wfile.write((json.dumps({"nachher": nachher}) + "\n").encode())
-            self.wfile.flush()
-
-    # ------------------------------------------------------------------ Live-Pipeline
-    def _pipeline(self, modell, a, d, ds_daten):
-        self.send_response(200)
-        self.send_header("Content-Type", "application/x-ndjson")
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Accel-Buffering", "no")
-        self.end_headers()
-
-        def senden(**ev):
-            self.wfile.write((json.dumps(ev, ensure_ascii=False) + "\n").encode())
-            self.wfile.flush()
-
-        def schritt(knoten, f, eingabe=None):
-            senden(knoten=knoten, status="laeuft")
-            t = time.time()
-            try:
-                ausgabe, kurz = f()
-                senden(knoten=knoten, status="fertig", sekunden=round(time.time() - t, 2), eingabe=eingabe, ausgabe=ausgabe, kurz=kurz)
-                return ausgabe
-            except Exception as fehler:
-                senden(knoten=knoten, status="fehler", sekunden=round(time.time() - t, 2), eingabe=eingabe, ausgabe={"fehler": str(fehler)}, kurz="Fehler")
+                payload = route.handler(request)
+            except HttpError:
                 raise
+            except Exception as error:   # translated by the route's policy; anything else is a server error below
+                translated = route.errors(error)
+                if translated is None:
+                    raise
+                raise translated from None
+            if payload is not None:
+                self.send_json(200, payload)
+        except HttpError as error:
+            self.send_json(error.status, {"error": error.message, **error.extra})
+        except (BrokenPipeError, ConnectionResetError):
+            pass   # the browser went away
+        except Exception as error:   # unexpected: log it and answer instead of dropping the connection
+            print(f"Fehler bei {self.command} {self.path}: {type(error).__name__}: {error}", file=sys.stderr, flush=True)
+            try:
+                self.send_json(500, {"error": str(error) or type(error).__name__})
+            except OSError:
+                pass   # headers were already sent (stream) or the connection is gone
 
-        think = bool(d.get("think"))
-        ANTWORTEN, EINTRAEGE = ds_daten["antworten"], ds_daten["eintraege"]
-        hat_bild = bool(a.get("bild_dateien"))
-        bild = bool(d.get("bild")) and hat_bild and kern.kann_bilder(modell)
-        antwort_id = d.get("antwort_id") if d.get("antwort_id") in ANTWORTEN else None
-        antwort = str(d.get("antwort", ""))[:6000]
-        if antwort_id and ANTWORTEN[antwort_id]["schuelerantwort"].strip() != antwort.strip():
-            antwort_id = None  # bearbeitet → eigene Antwort, keine Referenz
-        e = {**a, "schuelerantwort": antwort}
-        try:
-            # 1 Laden: nur das, was auch eine Schülerin / ein Schüler sieht (aufgaben.json)
-            oeff = {k: a.get(k) for k in ("aufgabe_id", "fach", "thema", "aufgabe", "hinweis", "max_punkte")}
-            schritt("laden", lambda: ({"aufgabe": oeff, "schuelerantwort": {"id": antwort_id or "eigene Eingabe", "antwort": antwort,
-                                                                                          **({"per_foto_gelesen": d["ocr"]} if d.get("ocr") else {})}},
-                                      f"{a['aufgabe_id']} · {a['max_punkte']} P." + (" · mit Abbildung" if a.get("bilder") else "")),
-                    eingabe={"datensatz": d.get("datensatz") or "demo", "aufgabe_id": a["aufgabe_id"]})
-            # 1b Abbildung: echtes Bild oder nur die Textbeschreibung?
-            if hat_bild:
-                import os as _os
-                groesse = sum(_os.path.getsize(p) for p in a["bild_dateien"] if _os.path.isfile(p))
-                if bild:
-                    senden(knoten="abbildung", status="fertig", kurz=f"{len(a['bild_dateien'])} Bild an das Modell gesendet ({round(groesse / 1024)} KB)",
-                           eingabe={"modus": "Bild"}, ausgabe={"bilder": [_os.path.basename(p) for p in a["bild_dateien"]], "groesse_kb": round(groesse / 1024)})
-                else:
-                    grund = "Modell kann keine Bilder lesen" if d.get("bild") else "Schalter „Bild senden“ ist aus"
-                    senden(knoten="abbildung", status="fertig", kurz="nur als Textbeschreibung – Bild nicht gesehen",
-                           eingabe={"modus": "Beschreibung", "grund": grund}, ausgabe={"beschreibungen": [x.get("beschreibung") for x in a.get("abbildungen", [])]})
-            else:
-                senden(knoten="abbildung", status="aus", kurz="keine Abbildung")
-            # 2 Selbst lösen
-            eigene = None
-            if d.get("loesen") and not d.get("musterloesung"):
-                p = kern.prompt_loesen(e)
-                eigene = schritt("loesen", lambda: ((x := kern.loesen(modell, e, think=think, bild=bild)), f"Ergebnis: {str(x.get('endergebnis'))[:40]}"),
-                                 eingabe={"modell": modell, "think": think, "nachrichten": p})
-            else:
-                senden(knoten="loesen", status="aus")
-            # 3 Werkzeug
-            werkzeug = None
-            if d.get("werkzeuge") and not d.get("musterloesung"):
-                # Code aus dem Datensatz läuft immer (bekannt), selbst eingegebener nur, wenn in der Einrichtung erlaubt
-                code_ok = bool(einstellungen.get("eigener_code"))   # Code aus Datensätzen ist genauso fremd wie eigene Eingaben
-                werkzeug = schritt("werkzeug", lambda: ((w := pruefe(e["fach"], e.get("aufgabentyp", ""), antwort, eigene, code_erlaubt=code_ok)),
-                                                        (w["werkzeug"] or "kein Werkzeug") + ": " + w["zusammenfassung"][:60]),
-                                   eingabe={"fach": e["fach"], "eigene_loesung_code": (eigene or {}).get("code"), "testeingaben": (eigene or {}).get("testeingaben")})
-            else:
-                senden(knoten="werkzeug", status="aus")
-            # 4 Bewerten
-            beispiele = None
-            if d.get("beispiele"):
-                beispiele = [x for x in EINTRAEGE if x["fach"] == a["fach"] and x["aufgabe_id"] != a["aufgabe_id"]][::7][:2]
-            if d.get("musterloesung"):
-                prompt = kern.baue_prompt(e)
-                f = lambda: ((r := kern.bewerte_muster(modell, e, think=think, bild=bild)), f"{r.get('punkte')} von {a['max_punkte']} P." if r.get("gueltig") else "kein gültiges Ergebnis (2 Versuche)")
-            else:
-                prompt = kern.prompt_blind(e, eigene, werkzeug, beispiele)
-                f = lambda: ((r := kern.bewerte_blind(modell, e, eigene, werkzeug, beispiele, think=think, bild=bild)), f"{r.get('punkte')} von {a['max_punkte']} P." if r.get("gueltig") else "kein gültiges Ergebnis (2 Versuche)")
-            bew = schritt("bewerten", f, eingabe={"modell": modell, "think": think, "json_schema": kern.json_schema(a["max_punkte"]), "nachrichten": prompt})
-            if not bew.get("gueltig"):
-                senden(knoten="note", status="fehler", kurz="kein gültiges JSON", ausgabe={"roh": bew.get("roh")})
-                senden(fertig=True, ergebnis={**bew, "max_punkte": a["max_punkte"], "note": None, "bild": bild},
-                       referenz=ANTWORTEN[antwort_id]["lehrkraft"] if antwort_id else None)
-                return
-            # 5 Note per Code
-            prozent = bew["punkte"] / a["max_punkte"]
-            schritt("note", lambda: ({"note": bew["note"], "rechnung": f"{bew['punkte']} / {a['max_punkte']} = {round(prozent * 100)} % → Note {bew['note']}",
-                                      "notenschluessel": kern.NOTEN_TEXT, "note_laut_modell": bew.get("note_modell")},
-                                     f"{round(prozent * 100)} % → Note {bew['note']}" + (" (Modell sagte " + str(bew.get('note_modell')) + ")" if bew.get("note_modell") != bew["note"] else "")),
-                    eingabe={"punkte": bew["punkte"], "max_punkte": a["max_punkte"]})
-            # 6 Abgabe-Eintrag
-            eintrag = {"antwort_id": antwort_id or "eigene-eingabe", "urteil": urteil(bew["punkte"], a["max_punkte"]), "punkte": bew["punkte"], "feedback": bew["feedback"]}
-            schritt("ergebnis", lambda: (eintrag, f"„{bew['feedback'][:50]}…“"), eingabe={"antwort_id": antwort_id or "eigene Eingabe"})
-            # 7–8 Vergleich mit der Referenz
-            if antwort_id:
-                ref = ANTWORTEN[antwort_id]
-                schritt("referenz", lambda: ({"musterloesung": ref["musterloesung"], "bewertungsraster": ref["bewertungsraster"],
-                                              "referenzbewertung": ref["lehrkraft"]}, f"Referenz: {ref['lehrkraft']['punkte']} P. → Note {ref['lehrkraft']['note']}"),
-                        eingabe={"datei": "referenz.json", "antwort_id": antwort_id})
-                diff = abs(bew["note"] - ref["lehrkraft"]["note"])
-                schritt("vergleich", lambda: ({"note_ki": bew["note"], "note_referenz": ref["lehrkraft"]["note"], "abweichung": diff,
-                                               "treffer": diff == 0, "fast": diff <= 1},
-                                              "Treffer" if diff == 0 else ("1 Note daneben" if diff == 1 else f"{diff} Noten daneben")),
-                        eingabe={"ki": eintrag, "referenz": ref["lehrkraft"]})
-            else:
-                senden(knoten="referenz", status="aus", kurz="eigene Antwort – keine Referenz")
-                senden(knoten="vergleich", status="aus", kurz="eigene Antwort – keine Referenz")
-            senden(fertig=True, ergebnis={**bew, "max_punkte": a["max_punkte"], "bild": bild}, referenz=ANTWORTEN[antwort_id]["lehrkraft"] if antwort_id else None)
-        except Exception as fehler:
-            senden(fertig=True, fehler=str(fehler))
+
+# ---------------------------------------------------------------- start
+def hide_environment_from_children() -> None:
+    """Keys in the environment (GRADER_API_KEY, KAGGLE_KEY): /proc/<pid>/environ readable by root only (PR_SET_DUMPABLE = 0)."""
+    try:
+        ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)
+    except (OSError, AttributeError):
+        pass   # not Linux – nothing to hide
+
+
+def migrate_data() -> None:
+    """One-time conversion of the German data layout (backup first). A failed backup stops the server."""
+    try:
+        report = migration.migrate(settings.DATA_DIR, benchmark.RESULTS_DIR)
+    except OSError as error:
+        raise SystemExit(f"Datenmigration abgebrochen – Sicherung nicht möglich: {error}") from None
+    if report:
+        settings.invalidate_cache()
+        print(f"Datenmigration: {report['converted']} Dateien umgestellt, Sicherung in {report['backup']}", flush=True)
+
+
+def main() -> None:
+    migrate_data()
+    print(f"Modellvergleich auf http://{HOST}:{PORT}  ·  Ollama: {ollama.ollama_url()}"
+          + ("" if settings.get("setup_done") else "  ·  erster Start: Einrichtung im Browser öffnen"), flush=True)
+    hide_environment_from_children()
+    downloads.ON_FINISHED.append(STATUS.invalidate)                                   # after every finished download: reload the model list
+    downloads.ON_FINISHED.append(lambda tag: load_check.probe_in_background([tag]))   # … and check whether Ollama can load it
+    threading.Thread(target=hardware.detect, daemon=True).start()                      # detect the graphics card right away
+    load_check.refresh_latest_in_background()                                          # latest Ollama release, off the request path
+    try:   # answers from before the run history get one reconstructed run per day (idempotent)
+        if (count := benchmark.reconstruct_legacy_runs()):
+            print(f"Lauf-Historie: {count} ältere Antworten rekonstruierten Läufen zugeordnet", flush=True)
+    except OSError as error:
+        print(f"Lauf-Historie: Rekonstruktion übersprungen – {error}", flush=True)
+    ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
 
 
 if __name__ == "__main__":
-    print(f"Modellvergleich auf http://{HOST}:{PORT}  ·  Ollama: {kern.ollama_url()}"
-          + ("" if einstellungen.get("eingerichtet") else "  ·  erster Start: Einrichtung im Browser öffnen"), flush=True)
-    try:   # Schlüssel in der Umgebung (PRUEFER_API_KEY, KAGGLE_KEY) vor Kindprozessen verbergen: /proc/<pid>/environ nur noch für root lesbar
-        import ctypes
-        ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)   # PR_SET_DUMPABLE = 0
-    except Exception:
-        pass
-    from arena import downloads
-    downloads._nach_fertig.append(status_neu)   # nach jedem fertigen Download die Modellliste neu holen
-    downloads._nach_fertig.append(lambda tag: ladepruefung.nachpruefen([tag]))   # … und prüfen, ob Ollama es laden kann
-    threading.Thread(target=hardware_erkennen, daemon=True).start()   # Grafikkarte schon beim Start erkennen
-    try:   # Antworten aus der Zeit vor der Lauf-Historie einem rekonstruierten Lauf je Tag zuordnen (einmalig, idempotent)
-        from arena import herausforderer as _hf
-        if (n := _hf.alte_laeufe_rekonstruieren()):
-            print(f"Lauf-Historie: {n} ältere Antworten rekonstruierten Läufen zugeordnet", flush=True)
-    except Exception as fehler:
-        print("Lauf-Historie: Rekonstruktion übersprungen –", fehler, flush=True)
-    ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
+    main()
