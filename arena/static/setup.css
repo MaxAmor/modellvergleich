@@ -202,3 +202,16 @@ summary{cursor:pointer;color:var(--ink-2);font-size:15px}
   select optgroup option:checked { color:#fff; font-weight:600; }
   select selectedcontent { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 }
+
+/* ================================================================ tablet & phone */
+.wrap{padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right)}
+@media (max-width:640px){
+  .wrap{width:calc(100% - 20px);padding-top:14px}
+  body.embedded .wrap{padding:14px}
+  .card{padding:18px 16px}
+  .bottom{flex-wrap:wrap;gap:8px}.bottom .right{margin-left:auto}
+}
+@media (pointer:coarse){
+  .btn,.steps button,.language-choice button{min-height:40px}
+  select,input[type=text],input[type=search],input[type=number],input[type=url],input[type=password],textarea{font-size:16px}   /* iOS zooms in below 16px */
+}
