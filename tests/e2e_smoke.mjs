@@ -15,19 +15,20 @@ const ende = (code) => { for (const p of prozesse) try { p.kill(); } catch {} pr
 const fehler = (text) => { console.error("FAIL:", text); ende(1); };
 
 const daten = mkdtempSync(join(tmpdir(), "mv-e2e-"));
-mkdirSync(join(daten, "datensaetze", "testfragen"), { recursive: true });
-writeFileSync(join(daten, "einstellungen.json"), JSON.stringify({ eingerichtet: true }));
-writeFileSync(join(daten, "datensaetze", "testfragen", "datensatz.json"), JSON.stringify({ name: "Testfragen" }));
-writeFileSync(join(daten, "datensaetze", "testfragen", "fragen.json"), JSON.stringify({ meta: { name: "Testfragen", typ: "fragen" }, fragen: Array.from({ length: 20 }, (_, i) => (
-  { id: `f${i}`, frage: `Frage ${i}?`, optionen: ["eins", "zwei", "drei"], antwort: i % 2 ? "B" : "C", wertung: "auswahl" })) }));
+mkdirSync(join(daten, "datasets", "testfragen"), { recursive: true });
+writeFileSync(join(daten, "schema.json"), JSON.stringify({ version: 2 }));
+writeFileSync(join(daten, "settings.json"), JSON.stringify({ setup_done: true }));
+writeFileSync(join(daten, "datasets", "testfragen", "dataset.json"), JSON.stringify({ name: "Testfragen" }));
+writeFileSync(join(daten, "datasets", "testfragen", "questions.json"), JSON.stringify({ meta: { name: "Testfragen", kind: "questions" }, questions: Array.from({ length: 20 }, (_, i) => (
+  { id: `f${i}`, question: `Frage ${i}?`, options: ["eins", "zwei", "drei"], answer: i % 2 ? "B" : "C", scoring: "choice" })) }));
 
 const [pOllama, pApp, pCdp] = [await freiePort(), await freiePort(), await freiePort()];
 prozesse.push(spawn("python3", ["tests/fake_ollama.py", String(pOllama)], { stdio: "ignore" }));
-prozesse.push(spawn("python3", ["server.py"], { env: { ...process.env, DATEN_DIR: daten, OLLAMA_URL: `http://127.0.0.1:${pOllama}`, HOST: "127.0.0.1", PORT: String(pApp) }, stdio: "ignore" }));
+prozesse.push(spawn("python3", ["server.py"], { env: { ...process.env, DATA_DIR: daten, CHECK_OLLAMA_UPDATES: "0", OLLAMA_URL: `http://127.0.0.1:${pOllama}`, HOST: "127.0.0.1", PORT: String(pApp) }, stdio: "ignore" }));
 prozesse.push(spawn(process.env.CHROMIUM || "chromium", ["--headless=new", `--remote-debugging-port=${pCdp}`, `--user-data-dir=${join(daten, "chrome")}`, "about:blank"], { stdio: "ignore" }));
 process.on("exit", () => rmSync(daten, { recursive: true, force: true }));
 
-for (let i = 0; i < 50; i++) { try { await fetch(`http://127.0.0.1:${pApp}/api/einstellungen`); await fetch(`http://127.0.0.1:${pCdp}/json/version`); break; } catch { await sleep(200); } }
+for (let i = 0; i < 50; i++) { try { await fetch(`http://127.0.0.1:${pApp}/api/settings`); await fetch(`http://127.0.0.1:${pCdp}/json/version`); break; } catch { await sleep(200); } }
 const tab = await (await fetch(`http://127.0.0.1:${pCdp}/json/new?about:blank`, { method: "PUT" })).json();
 const ws = new WebSocket(tab.webSocketDebuggerUrl); let id = 0; const warten = {}; const ausnahmen = [];
 ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id && warten[d.id]) { warten[d.id](d); delete warten[d.id]; }
@@ -50,7 +51,7 @@ for (const sprache of ["de", "en"]) {
   if (!(await ev(`!document.querySelector("#ar-lauf").hidden`))) fehler(`${sprache}: progress card not shown after start`);
   if (!(await ev(`!document.querySelector("#ar-innen").hidden && !!document.querySelector(".in-netz")`))) fehler(`${sprache}: model view not shown`);
   await ev(`[...document.querySelectorAll(".in-ansicht button")][1]?.click(); 1`); await sleep(800);
-  for (let i = 0; i < 60 && (await ev(`fetch("api/arena").then((r) => r.json()).then((j) => j.job.laeuft)`)); i++) await sleep(250);
+  for (let i = 0; i < 60 && (await ev(`fetch("api/benchmark").then((r) => r.json()).then((j) => j.job.running)`)); i++) await sleep(250);
   await ev(`AR.rangSicht = "laeufe"; zeichneArena(); 1`); await sleep(1500);
   if (!(await ev(`document.querySelectorAll(".lauf-karte").length > 0`))) fehler(`${sprache}: runs view empty`);
   await ev(`document.querySelector(".lauf-kopf")?.click(); 1`); await sleep(1200);
@@ -63,7 +64,7 @@ for (const sprache of ["de", "en"]) {
     const ui = offen.filter((t) => deutsch.test(t) && !/Frage \d+\?|Testfragen|eins|zwei|drei/.test(t) && !BEKANNT.includes(t));
     if (ui.length) fehler("untranslated UI strings: " + JSON.stringify(ui.slice(0, 15)));
   }
-  await fetch(`${app}/api/arena/lauf-loeschen`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: (await (await fetch(`${app}/api/laeufe`)).json())[0].id }) });
+  await fetch(`${app}/api/runs/delete`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: (await (await fetch(`${app}/api/runs`)).json())[0].id }) });
 }
 if (ausnahmen.length) fehler("JS exceptions: " + JSON.stringify(ausnahmen));
 console.log("e2e smoke: OK (de + en)");

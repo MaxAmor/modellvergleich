@@ -7,9 +7,9 @@ return identical numbers.
 
 Models:
     fake:mini      – plain chat model, answers {"antwort": "B"}
-    fake:denker    – has the "thinking" capability; thinks first when think=true
-    fake:immer     – no thinking switch, but always emits thinking (like some real models)
-    fake:kaputt    – fails to load (unknown model architecture)
+    fake:thinker   – has the "thinking" capability; thinks first when think=true
+    fake:always    – no thinking switch, but always emits thinking (like some real models)
+    fake:broken    – fails to load (unknown model architecture)
 Use `FakeOllama().start()` in-process; `url` gives the base URL.
 """
 from __future__ import annotations
@@ -21,7 +21,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 VERSION = "0.40.19"
-MODELS = ["fake:mini", "fake:denker", "fake:immer", "fake:kaputt"]
+MODELS = ["fake:mini", "fake:thinker", "fake:always", "fake:broken"]
 ANSWER = ['{"', "antwort", '":', ' "', "B", '"}']          # content tokens of every answer
 THOUGHTS = ["Ich", " prüfe", " die", " Optionen", ".", " B", " passt", "."]   # thinking tokens
 TOKEN_SECONDS = 0.01                                        # fake eval duration per token
@@ -61,7 +61,7 @@ def model_info(name: str) -> dict:
                         {"name": f"blk.{i}.ffn_gate_inp.weight", "type": "F32", "shape": [64, 8]}]
         else:
             tensors += [{"name": f"blk.{i}.ffn_up.weight", "type": "Q4_K", "shape": [64, 128]}, {"name": f"blk.{i}.ffn_down.weight", "type": "Q6_K", "shape": [128, 64]}]
-    capabilities = ["completion"] + (["thinking"] if name == "fake:denker" else [])
+    capabilities = ["completion"] + (["thinking"] if name == "fake:thinker" else [])
     return {"model_info": info, "tensors": tensors, "capabilities": capabilities,
             "details": {"parameter_size": "1M", "quantization_level": "Q4_K_M", "family": arch}}
 
@@ -102,7 +102,7 @@ class _Handler(BaseHTTPRequestHandler):
             return self._json(200, data)
         if model not in MODELS:
             return self._json(404, {"error": f"model '{model}' not found"})
-        if model == "fake:kaputt":
+        if model == "fake:broken":
             return self._json(500, {"error": LOAD_ERROR})
         if self.path == "/api/generate":
             return self._json(200, {"model": model, "response": "", "done": True, "done_reason": "load"})
@@ -112,7 +112,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _chat(self, body: dict):
         model = body["model"]
-        thinks = (model == "fake:denker" and body.get("think") is True) or model == "fake:immer"
+        thinks = (model == "fake:thinker" and body.get("think") is True) or model == "fake:always"
         parts = [("thinking", t) for t in THOUGHTS] * (1 if thinks else 0) + [("content", t) for t in ANSWER]
         limit = int((body.get("options") or {}).get("num_predict") or 10**9)
         done_reason = "length" if len(parts) > limit else "stop"

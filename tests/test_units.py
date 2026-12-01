@@ -1,186 +1,277 @@
-"""Characterization tests: pin today's behaviour of the core functions before the refactor."""
+"""Characterization tests: pin the behaviour of the core functions across the refactor."""
 from __future__ import annotations
 
 import io
 import json
-import time
+import tempfile
 import unittest
 import urllib.error
+from pathlib import Path
 
-from tests import umgebung  # noqa: F401  (sets DATEN_DIR / OLLAMA_URL before the app modules are imported)
-from tests.umgebung import OLLAMA
+from tests import environment  # noqa: F401  (sets DATA_DIR / OLLAMA_URL before the app modules are imported)
 
-from arena import fragen, herausforderer, innen, kern, ladepruefung, pruefer
+from arena import benchmark, grader, load_check, migration, model_view, ollama, questions, run_history
 
-MC = {"id": "x", "frage": "?", "optionen": ["rain", "training", "24", "240"], "antwort": "B", "wertung": "auswahl"}
+MC = {"id": "x", "question": "?", "options": ["rain", "training", "24", "240"], "answer": "B", "scoring": "choice"}
 
 
-class Bewertung(unittest.TestCase):
+class Scoring(unittest.TestCase):
     def test_option_by_letter(self):
         for answer, expected in [("B", "B"), ("b)", "B"), ("(C)", "C"), ("B) training", "B"), ("a", "A"), ("H", None)]:
-            self.assertEqual(fragen.gewaehlte_option(answer, MC["optionen"]), expected, answer)
+            self.assertEqual(questions.chosen_option(answer, MC["options"]), expected, answer)
 
     def test_option_by_text_whole_words_and_longest(self):
-        self.assertIsNone(fragen.gewaehlte_option("train", MC["optionen"]))      # not a substring of "training"/"rain"
-        self.assertEqual(fragen.gewaehlte_option("240", MC["optionen"]), "D")     # exact match beats "24"
-        self.assertEqual(fragen.gewaehlte_option("training", MC["optionen"]), "B")
-        self.assertIsNone(fragen.gewaehlte_option("A, C, E", MC["optionen"]))     # several letters → none
-        self.assertIsNone(fragen.gewaehlte_option("", MC["optionen"]))
+        self.assertIsNone(questions.chosen_option("train", MC["options"]))      # not a substring of "training"/"rain"
+        self.assertEqual(questions.chosen_option("240", MC["options"]), "D")     # exact match beats "24"
+        self.assertEqual(questions.chosen_option("training", MC["options"]), "B")
+        self.assertIsNone(questions.chosen_option("A, C, E", MC["options"]))     # several letters → none
+        self.assertIsNone(questions.chosen_option("", MC["options"]))
 
-    def test_grading_kinds(self):
-        self.assertTrue(fragen.werte(MC, "B")["richtig"])
-        self.assertFalse(fragen.werte(MC, "C")["richtig"])
-        self.assertEqual(fragen.werte(MC, "C")["erklaerung"], "gewählt C, richtig B")
-        number = {"antwort": "3,5", "wertung": "zahl"}
-        self.assertTrue(fragen.werte(number, "t = 3.5")["richtig"])
-        self.assertTrue(fragen.werte(number, "3,52")["richtig"])                 # within 1 %
-        self.assertFalse(fragen.werte(number, "3,6")["richtig"])
-        contains = {"antwort": "Paris", "wertung": "enthaelt"}
-        self.assertTrue(fragen.werte(contains, "Die Antwort ist paris.")["richtig"])
-        exact = {"antwort": "Ja", "wertung": "exakt"}
-        self.assertTrue(fragen.werte(exact, "ja")["richtig"])
+    def test_scoring_kinds(self):
+        self.assertTrue(questions.score(MC, "B")["correct"])
+        self.assertFalse(questions.score(MC, "C")["correct"])
+        self.assertEqual(questions.score(MC, "C")["explanation"], "gewählt C, richtig B")
+        number = {"answer": "3,5", "scoring": "number"}
+        self.assertTrue(questions.score(number, "t = 3.5")["correct"])
+        self.assertTrue(questions.score(number, "3,52")["correct"])                 # within 1 %
+        self.assertFalse(questions.score(number, "3,6")["correct"])
+        self.assertTrue(questions.score({"answer": "Paris", "scoring": "contains"}, "Die Antwort ist paris.")["correct"])
+        self.assertTrue(questions.score({"answer": "Ja", "scoring": "exact"}, "ja")["correct"])
+
+    def test_legacy_scoring_values_still_score(self):
+        self.assertTrue(questions.score({**MC, "scoring": "auswahl"}, "B")["correct"])
 
     def test_free_answer_without_grader_is_estimated(self):
-        r = fragen.werte({"antwort": "die katze schläft auf dem sofa", "wertung": "ki"}, "die katze schläft auf dem sofa")
-        self.assertTrue(r["richtig"]) ; self.assertTrue(r["geschaetzt"])
+        result = questions.score({"answer": "die katze schläft auf dem sofa", "scoring": "free"}, "die katze schläft auf dem sofa")
+        self.assertTrue(result["correct"])
+        self.assertTrue(result["estimated"])
 
-    def test_read_answer_json(self):
-        self.assertEqual(fragen.lies_antwort('{"antwort": "C"}'), ("C", True))
-        self.assertEqual(fragen.lies_antwort('{\n"antwort": "D"'), ("D", False))   # broken JSON: answer recovered, invalid
-        self.assertEqual(fragen.lies_antwort(""), ("", False))
+    def test_parse_answer_json(self):
+        self.assertEqual(questions.parse_answer('{"antwort": "C"}'), ("C", True))
+        self.assertEqual(questions.parse_answer('{\n"antwort": "D"'), ("D", False))   # broken JSON: answer recovered, invalid
+        self.assertEqual(questions.parse_answer(""), ("", False))
+
+    def test_column_mapping_accepts_legacy_keys(self):
+        rows = [{"Frage": "Was?", "Antwort": "Ja"}]
+        self.assertEqual(questions.normalize_with(rows, {"frage": "Frage", "antwort": "Antwort"}),
+                         questions.normalize_with(rows, {"question": "Frage", "answer": "Antwort"}))
 
 
-class TokenGrenzen(unittest.TestCase):
+class TokenLimits(unittest.TestCase):
     def tearDown(self):
-        kern.setze_grenzen(None)
-        innen.LIVE["aktiv"] = False
+        ollama.set_limits(None)
+        model_view.LIVE.active = False
 
     def test_limits_defaults_and_clamping(self):
-        self.assertEqual(kern.setze_grenzen(None), {"antwort": 4096, "denken": 16384})
-        self.assertEqual(kern.setze_grenzen({"antwort": "x", "denken": 10**9}), {"antwort": 4096, "denken": 65536})
-        self.assertEqual(kern.setze_grenzen({"antwort": 1}), {"antwort": 256, "denken": 16384})
-        kern.setze_grenzen({"antwort": 8192, "denken": 16384})
-        self.assertEqual(kern.kontext(), 16384 + 4096)
+        self.assertEqual(ollama.set_limits(None), {"direct": 4096, "reasoning": 16384})
+        self.assertEqual(ollama.set_limits({"direct": "x", "reasoning": 10**9}), {"direct": 4096, "reasoning": 65536})
+        self.assertEqual(ollama.set_limits({"direct": 1}), {"direct": 256, "reasoning": 16384})
+        ollama.set_limits({"direct": 8192, "reasoning": 16384})
+        self.assertEqual(ollama.context_size(), 16384 + 4096)
 
     def test_stream_and_non_stream_equal(self):
-        msgs = [{"role": "user", "content": "?"}]
-        for model, think in [("fake:mini", False), ("fake:denker", True), ("fake:immer", False)]:
-            innen.LIVE["aktiv"] = False
-            plain = kern.chat(model, msgs, schema=fragen.SCHEMA, think=think)
-            innen.LIVE["aktiv"] = True
-            streamed = kern.chat(model, msgs, schema=fragen.SCHEMA, think=think)
-            for key in ("text", "tokens_aus", "tokens_ein", "gen_s", "abgeschnitten", "grenze", "grenze_art"):
+        messages = [{"role": "user", "content": "?"}]
+        for model, think in [("fake:mini", False), ("fake:thinker", True), ("fake:always", False)]:
+            model_view.LIVE.active = False
+            plain = ollama.chat(model, messages, schema=questions.SCHEMA, think=think)
+            model_view.LIVE.active = True
+            streamed = ollama.chat(model, messages, schema=questions.SCHEMA, think=think)
+            for key in ("text", "tokens_out", "tokens_in", "gen_s", "truncated", "limit", "limit_kind"):
                 self.assertEqual(plain[key], streamed[key], (model, key))
-            self.assertIsNone(plain["denk_tokens"])                          # only counted when streamed
-            self.assertEqual(streamed["denk_tokens"], 8 if think or model == "fake:immer" else 0)
+            self.assertIsNone(plain["thinking_tokens"])                          # only counted when streamed
+            self.assertEqual(streamed["thinking_tokens"], 8 if think or model == "fake:always" else 0)
 
     def test_truncation_flag(self):
-        r = kern.chat("fake:mini", [{"role": "user", "content": "?"}], max_tokens=3)
-        self.assertTrue(r["abgeschnitten"]) ; self.assertEqual(r["grenze"], 3)
+        result = ollama.chat("fake:mini", [{"role": "user", "content": "?"}], max_tokens=3)
+        self.assertTrue(result["truncated"])
+        self.assertEqual(result["limit"], 3)
 
     def test_truncated_detection_and_recompute(self):
-        bei = herausforderer._abgeschnitten_bei
-        self.assertEqual(bei({"abgeschnitten": True, "grenze": 2048, "grenze_art": "antwort", "antwort": ""}, "antwort"), ("antwort", 2048))
-        self.assertEqual(bei({"abgeschnitten": True, "antwort": ""}, "denken"), ("denken", 8192))          # legacy reasoning default
-        self.assertEqual(bei({"tokens_aus": 400, "gueltig": False, "antwort": ""}, "antwort"), ("antwort", 400))   # legacy 400 heuristic
-        self.assertIsNone(bei({"tokens_aus": 400, "gueltig": False, "antwort": ""}, "denken"))
-        self.assertIsNone(bei({"tokens_aus": 400, "gueltig": False, "antwort": "", "grenze": 4096}, "antwort"))
-        kern.setze_grenzen({"antwort": 4096, "denken": 16384})
-        d = {"laeufe": {"antwort": {"a": {"abgeschnitten": True, "grenze": 2048, "grenze_art": "antwort"},
-                                    "b": {"abgeschnitten": True, "grenze": 4096, "grenze_art": "antwort"}, "c": {"gueltig": True}}}, "fertig": "x"}
-        herausforderer.JOB["i"] = 10
-        self.assertEqual(herausforderer._abgeschnittene_weg(d, {"a", "b", "c"}, ("antwort",)), 1)
-        self.assertEqual(sorted(d["laeufe"]["antwort"]), ["b", "c"])
-        self.assertNotIn("fertig", d) ; self.assertEqual(herausforderer.JOB["i"], 9)
+        cut = benchmark.truncated_at
+        self.assertEqual(cut({"truncated": True, "limit": 2048, "limit_kind": "direct", "answer": ""}, "direct"), ("direct", 2048))
+        self.assertEqual(cut({"truncated": True, "answer": ""}, "reasoning"), ("reasoning", 8192))           # legacy reasoning default
+        self.assertEqual(cut({"tokens_out": 400, "valid": False, "answer": ""}, "direct"), ("direct", 400))  # legacy 400 heuristic
+        self.assertIsNone(cut({"tokens_out": 400, "valid": False, "answer": ""}, "reasoning"))
+        self.assertIsNone(cut({"tokens_out": 400, "valid": False, "answer": "", "limit": 4096}, "direct"))
+        ollama.set_limits({"direct": 4096, "reasoning": 16384})
+        document = {"modes": {"direct": {"a": {"truncated": True, "limit": 2048, "limit_kind": "direct"},
+                                         "b": {"truncated": True, "limit": 4096, "limit_kind": "direct"}, "c": {"valid": True}}}, "finished_at": "x"}
+        self.assertEqual(benchmark._drop_truncated(document, {"a", "b", "c"}, ("direct",)), 1)
+        self.assertEqual(sorted(document["modes"]["direct"]), ["b", "c"])
+        self.assertNotIn("finished_at", document)
 
 
-class Ladefehler(unittest.TestCase):
-    def setUp(self):
-        ladepruefung._neueste.update(zeit=time.time(), wert=None)   # no GitHub lookup in tests
-
+class LoadFailures(unittest.TestCase):
     def test_classification(self):
-        self.assertEqual(ladepruefung.art("error loading model: unknown model architecture: 'neuarch'"), "update")
-        self.assertEqual(ladepruefung.art('{"error":"model \'x\' not found"}'), "fehlt")
-        self.assertEqual(ladepruefung.art("this model does not support chat"), "kein_chat")
-        self.assertEqual(ladepruefung.art("Failed to initialize samplers: std::exception"), "laden")
-        self.assertIsNone(ladepruefung.art("timed out"))
-        self.assertEqual(ladepruefung.architektur("unknown model architecture: 'neuarch'"), "neuarch")
+        self.assertEqual(load_check.classify("error loading model: unknown model architecture: 'neuarch'"), "needs_update")
+        self.assertEqual(load_check.classify('{"error":"model \'x\' not found"}'), "missing")
+        self.assertEqual(load_check.classify("this model does not support chat"), "not_chat")
+        self.assertEqual(load_check.classify("Failed to initialize samplers: std::exception"), "not_loadable")
+        self.assertIsNone(load_check.classify("timed out"))
+        self.assertEqual(load_check.architecture("unknown model architecture: 'neuarch'"), "neuarch")
 
     def test_reason_mentions_installed_version(self):
-        self.assertIn("0.40.19", ladepruefung.ladefehler_grund("unknown model architecture: 'neuarch'"))
-        self.assertIsNone(ladepruefung.ladefehler_grund("all good"))
+        self.assertIn("0.40.19", load_check.reason("unknown model architecture: 'neuarch'"))
+        self.assertIsNone(load_check.reason("all good"))
+
+    def test_status_info_makes_no_github_request(self):
+        info = load_check.info()   # CHECK_OLLAMA_UPDATES=0 and no background refresh: cache only
+        self.assertEqual((info["version"], info["latest"], info["update"]), ("0.40.19", None, False))
 
     def test_probe_remembers_failure_and_success(self):
-        ladepruefung.pruefe("fake:kaputt")
-        self.assertEqual(ladepruefung.alle()["fake:kaputt"]["art"], "update")
-        ladepruefung.pruefe("fake:mini")
-        self.assertTrue(ladepruefung.laedt("fake:mini"))
+        load_check.probe("fake:broken")
+        self.assertEqual(load_check.known_failures()["fake:broken"]["kind"], "needs_update")
+        load_check.probe("fake:mini")
+        self.assertTrue(load_check.loads("fake:mini"))
 
 
-class Pruefer(unittest.TestCase):
+class Grader(unittest.TestCase):
+    QUESTION = {"question": "x", "answer": "y"}
+
     def setUp(self):
-        self.orig = (pruefer._anfrage, pruefer.schluessel, pruefer.time.sleep)
-        pruefer.SPERRE.update(bis=0.0, grund=None)
+        self.original = (grader.request, grader.api_key, grader.time.sleep)
+        grader.LOCK.until, grader.LOCK.reason = 0.0, None
         self.sleeps = []
-        pruefer.schluessel = lambda: "test-key"
-        pruefer.time.sleep = self.sleeps.append
+        self.closed = []
+        grader.api_key = lambda: "test-key"
+        grader.time.sleep = self.sleeps.append
 
     def tearDown(self):
-        pruefer._anfrage, pruefer.schluessel, pruefer.time.sleep = self.orig
-        pruefer.SPERRE.update(bis=0.0, grund=None)
+        grader.request, grader.api_key, grader.time.sleep = self.original
+        grader.LOCK.until, grader.LOCK.reason = 0.0, None
 
     def _http(self, code, text):
         def fail(body, key):
-            raise urllib.error.HTTPError("u", code, "x", {}, io.BytesIO(text.encode()))
+            error = urllib.error.HTTPError("u", code, "x", {}, io.BytesIO(text.encode()))
+            original_close = error.close
+            error.close = lambda: (self.closed.append(code), original_close())
+            raise error
         return fail
 
     def test_limit_error_fails_at_once_and_locks(self):
-        pruefer._anfrage = self._http(403, '{"error":{"message":"Key limit exceeded (total limit)","code":403}}')
-        with self.assertRaises(RuntimeError) as e:
-            pruefer.urteil_frage({"frage": "x", "antwort": "y"}, "z")
-        self.assertIn("Key limit exceeded", str(e.exception))
+        grader.request = self._http(403, '{"error":{"message":"Key limit exceeded (total limit)","code":403}}')
+        with self.assertRaises(RuntimeError) as raised:
+            grader.judge_answer(self.QUESTION, "z")
+        self.assertIn("Key limit exceeded", str(raised.exception))
         self.assertEqual(self.sleeps, [])
-        self.assertTrue(pruefer.gesperrt())
+        self.assertTrue(grader.locked_reason())
         with self.assertRaises(RuntimeError):   # locked: no further request
-            pruefer.urteil_frage({"frage": "x", "antwort": "y"}, "z")
+            grader.judge_answer(self.QUESTION, "z")
 
-    def test_transient_error_backs_off_three_times(self):
-        pruefer._anfrage = self._http(429, "rate limited")
+    def test_transient_error_backs_off_three_times_and_closes_errors(self):
+        grader.request = self._http(429, "rate limited")
         with self.assertRaises(RuntimeError):
-            pruefer.urteil_frage({"frage": "x", "antwort": "y"}, "z")
+            grader.judge_answer(self.QUESTION, "z")
         self.assertEqual(self.sleeps, [3, 12, 27])
+        self.assertEqual(self.closed, [429, 429, 429])   # no ResourceWarning: every HTTPError is closed
 
     def test_empty_answer_needs_no_request(self):
-        pruefer._anfrage = lambda body, key: self.fail("no request expected")
-        self.assertEqual(pruefer.urteil_frage({"frage": "x", "antwort": "y"}, "  ")["richtig"], False)
+        grader.request = lambda body, key: self.fail("no request expected")
+        self.assertEqual(grader.judge_answer(self.QUESTION, "  ")["correct"], False)
 
     def test_verdict_from_broken_json(self):
-        pruefer._anfrage = lambda body, key: {"choices": [{"message": {"content": '{"richtig": true, "begruendung": "passt'}}]}
-        self.assertEqual(pruefer.urteil_frage({"frage": "x", "antwort": "y"}, "y"), {"richtig": True, "begruendung": "passt"})
+        grader.request = lambda body, key: {"choices": [{"message": {"content": '{"richtig": true, "begruendung": "passt'}}]}
+        self.assertEqual(grader.judge_answer(self.QUESTION, "y"), {"correct": True, "reason": "passt"})
 
 
-class Aufbau(unittest.TestCase):
+class Architecture(unittest.TestCase):
     def test_architecture_from_file(self):
-        innen._cache.clear()
-        a = innen.aufbau("fake:mini")
-        self.assertEqual(a["schichten_anzahl"], 4)
-        self.assertEqual([s["typ"] for s in a["schichten"]], ["attention", "ssm", "attention", "attention"])
-        self.assertTrue(a["schichten"][3]["moe"]) ; self.assertEqual((a["experten"], a["experten_aktiv"]), (8, 2))
-        self.assertEqual(a["wortschatz"], 100)
-        self.assertEqual(a["quantisierung"], "Q4_K_M")
-        self.assertTrue(a["ausgabe"]["gebunden"])                       # no output.weight → tied to the embedding
+        model_view._architectures.clear()
+        result = model_view.architecture("fake:mini")
+        self.assertEqual(result["layer_count"], 4)
+        self.assertEqual([layer["kind"] for layer in result["layers"]], ["attention", "ssm", "attention", "attention"])
+        self.assertTrue(result["layers"][3]["moe"])
+        self.assertEqual((result["experts"], result["experts_active"]), (8, 2))
+        self.assertEqual(result["vocabulary"], 100)
+        self.assertEqual(result["quantization"], "Q4_K_M")
+        self.assertTrue(result["output"]["tied"])                       # no output.weight → tied to the embedding
 
 
 class LiveBuffer(unittest.TestCase):
     def test_join_mid_answer_includes_start(self):
-        innen.antwort_start("fake:mini", "t", True)
+        model_view.answer_started("fake:mini", "t", True)
         for _ in range(2000):
-            innen.token("x", -0.1, [], True)
-        r = innen.live(0)
-        self.assertEqual(r["eintraege"][0]["typ"], "start")
-        self.assertEqual(r["eintraege"][0]["verpasst"], 2000 - (len(r["eintraege"]) - 1))
-        self.assertEqual(innen.live(r["seq"])["eintraege"], [])
-        innen.antwort_ende({"eval_count": 2000})
+            model_view.token("x", -0.1, [], True)
+        result = model_view.live_since(0)
+        self.assertEqual(result["entries"][0]["kind"], "start")
+        self.assertEqual(result["entries"][0]["missed"], 2000 - (len(result["entries"]) - 1))
+        self.assertEqual(model_view.live_since(result["seq"])["entries"], [])
+        model_view.answer_finished({"eval_count": 2000})
+
+
+class RunHistory(unittest.TestCase):
+    def setUp(self):
+        self.original = run_history.RUNS_FILE
+        run_history.RUNS_FILE = Path(tempfile.mkdtemp(prefix="mv-runs-")) / "runs.json"
+
+    def tearDown(self):
+        run_history.RUNS_FILE = self.original
+
+    def test_resume_keeps_the_run_entry(self):
+        run_id = run_history.new_run({"datasets": ["a"], "models": ["m1"]})
+        run_history.finish_run(run_id, {"outcome": "stopped"})
+        self.assertEqual(run_history.new_run({"datasets": ["a"], "models": ["m2"]}, resume_run_id=run_id), run_id)
+        runs = run_history.read_runs()
+        self.assertEqual(len(runs), 1)
+        self.assertEqual((runs[0]["outcome"], runs[0]["models"]), (None, ["m1", "m2"]))
+
+    def test_unknown_resume_id_creates_a_new_run(self):
+        self.assertNotEqual(run_history.new_run({"models": []}, resume_run_id="nope"), "nope")
+
+    def test_reconstruction_uses_the_answer_timestamp(self):
+        results = Path(tempfile.mkdtemp(prefix="mv-results-"))
+        (results / "ds").mkdir()
+        (results / "ds" / "m.json").write_text(json.dumps({"model": "m", "dataset": "ds", "started_at": "2026-11-20T09:00:00", "modes": {"direct": {
+            "a": {"valid": True}, "b": {"valid": True, "time": "2026-11-22T08:00:00"}}}}), encoding="utf8")
+        self.assertEqual(run_history.reconstruct_legacy_runs(results), 2)
+        answers = json.loads((results / "ds" / "m.json").read_text(encoding="utf8"))["modes"]["direct"]
+        self.assertEqual((answers["a"]["run"], answers["b"]["run"]), ("legacy-2026-11-20", "legacy-2026-11-22"))
+
+
+class Migration(unittest.TestCase):
+    def test_converts_the_german_layout_once_with_backup(self):
+        data = Path(tempfile.mkdtemp(prefix="mv-migrate-"))
+        environment.write_legacy_layout(data)
+        report = migration.migrate(data)
+        backup = Path(report["backup"])
+        self.assertTrue(backup.name.startswith(migration.BACKUP_PREFIX))
+        self.assertTrue((backup / "einstellungen.json").exists())
+        self.assertEqual(json.loads((data / "schema.json").read_text())["version"], migration.SCHEMA_VERSION)
+        self.assertEqual(json.loads((data / "settings.json").read_text()), {"setup_done": True, "grader_model": "x/y", "tool_calculator": False})
+        questions_file = json.loads((data / "datasets" / "testfragen" / "questions.json").read_text())
+        self.assertEqual(questions_file["meta"]["kind"], "questions")
+        self.assertEqual(questions_file["questions"][0], {"id": "f1", "question": "Was ist 2 + 2?", "options": ["3", "4", "5"], "answer": "B", "scoring": "choice"})
+        result = json.loads((data / "results" / "testfragen" / "fake_mini.json").read_text())
+        self.assertEqual(sorted(result["modes"]), ["direct", "tools"])
+        self.assertEqual(result["modes"]["direct"]["f1"], {"valid": True, "answer": "B", "correct": True, "scoring": "choice", "seconds": 1.5, "tokens_out": 7,
+                                                           "truncated": False, "limit": 4096, "limit_kind": "direct", "thinking_tokens": 0,
+                                                           "run": "20261128-100000"})
+        self.assertEqual(result["modes"]["direct"]["f2"]["calculations"], [{"tool": "rechner", "expression": "2+2", "result": "4"}])
+        self.assertEqual(result["modes"]["tools"]["f1"]["note"], "ohne Werkzeug")
+        self.assertEqual((result["finished_at"], result["notes"], result["limits"]),
+                         ("2026-11-28T10:01:00", {"reasoning": "Modell hat keinen Reasoning-Modus"}, {"direct": {"direct": 4096, "reasoning": 16384}}))
+        runs = json.loads((data / "runs.json").read_text())
+        self.assertEqual((runs[0]["outcome"], runs[0]["modes"], runs[0]["use_grader"], runs[0]["done"]), ("finished", ["direct", "tools"], False, 3))
+        self.assertEqual((runs[1]["id"], runs[1]["reconstructed"]), ("legacy-2026-11-20", True))
+        failures = json.loads((data / "load_failures.json").read_text())
+        self.assertEqual(failures["fake:broken"], {"kind": "needs_update", "reason": "x", "architecture": "neuarch", "ollama_version": "0.40.19", "time": 1})
+        snapshot = {path: path.read_bytes() for path in data.rglob("*.json") if migration.BACKUP_PREFIX not in str(path)}
+        self.assertIsNone(migration.migrate(data))                                  # marker present: nothing to do
+        (data / "schema.json").unlink()
+        migration.migrate(data)                                                     # re-applied without marker: same content
+        self.assertEqual({path: path.read_bytes() for path in snapshot}, snapshot)
+
+    def test_upload_of_german_files_is_converted(self):
+        tasks = {"meta": {"fach": "Mathe", "fach_id": "mathe"}, "aufgaben": [{"id": "t1", "aufgabe": "1+1?", "abbildungen": [{"datei": "a.png", "beschreibung": "x"}],
+                                                                           "schuelerantworten": [{"id": "a1", "antwort": "2", "falle": True}]}]}
+        converted = migration.tasks_document(tasks)
+        self.assertEqual(converted["meta"], {"subject": "Mathe", "subject_id": "mathe"})
+        self.assertEqual(converted["tasks"][0]["figures"], [{"file": "a.png", "description": "x"}])
+        self.assertEqual(converted["tasks"][0]["student_answers"], [{"id": "a1", "answer": "2", "trap": True}])
+        reference = migration.reference_document({"loesungen": [{"id": "t1", "max_punkte": 2, "musterloesung": "2", "bewertungskriterien": [{"text": "r", "punkte": 2}],
+                                                                 "bewertungen": [{"antwort_id": "a1", "punkte": 2, "referenz_feedback": "ok"}]}]})
+        self.assertEqual(reference["solutions"][0], {"id": "t1", "max_points": 2, "model_solution": "2", "rubric": [{"text": "r", "points": 2}],
+                                                     "gradings": [{"answer_id": "a1", "points": 2, "reference_feedback": "ok"}]})
 
 
 if __name__ == "__main__":
