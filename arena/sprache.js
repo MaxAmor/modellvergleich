@@ -374,6 +374,8 @@
     "Freie Antworten ohne Prüfer-KI nur geschätzt": "Free answers only estimated without AI grader", "komplett neu": "recomputed", "Vorhandene Ergebnisse der gewählten Modelle wurden verworfen": "Existing results of the selected models were discarded",
     "Modus": "Mode", "In diesem Lauf wurden keine neuen Antworten gespeichert (alles war schon gerechnet oder er wurde sofort angehalten).": "No new answers were stored in this run (everything was computed already or it was stopped right away).",
     "Läuft gerade in diesem Benchmark – erst anhalten": "Running in this benchmark – stop it first",
+    "vorne": "top", "Bestes Modell dieses Laufs (Ø über die Datensätze)": "Best model of this run (Ø over the datasets)", " Modell": " model", " Modelle": " models", " Antworten": " answers",
+    "jeder Durchlauf für sich – nur seine eigenen Antworten": "every run on its own – only its own answers", "Ø": "Ø",
     "Keine Antwort (leer)": "No answer (empty)",
     " – älteres Modell, neuere sind meist besser": " – older model, newer ones are usually better", "Modell hat keinen Reasoning-Modus": "Model has no reasoning mode", "Modell kann keine Bilder lesen": "Model can’t read images",
   };

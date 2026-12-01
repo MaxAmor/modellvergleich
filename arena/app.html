@@ -684,16 +684,23 @@ select option:has(.opt-av) > span:last-child, select selectedcontent > span:last
 .rang-sicht button{border:0;background:transparent;font-size:12.5px;font-weight:700;padding:4px 12px;border-radius:999px;color:var(--ink-3);cursor:pointer}
 .rang-sicht button.an{background:#fff;color:var(--ink);box-shadow:0 1px 4px rgba(20,30,60,.12)}
 .lauf-liste{display:flex;flex-direction:column;gap:8px}
-.lauf-karte{border:1px solid var(--linie);border-radius:14px;background:rgba(255,255,255,.6);padding:10px 12px}
-.lauf-kopf{display:flex;align-items:center;gap:10px;flex-wrap:wrap;width:100%;border:0;background:none;padding:0;font:inherit;color:inherit;cursor:pointer;text-align:left}
+.lauf-karte{border:1px solid var(--linie);border-left:4px solid rgba(20,30,60,.15);border-radius:14px;background:rgba(255,255,255,.7);padding:11px 14px;transition:box-shadow .15s}
+.lauf-karte:hover{box-shadow:0 4px 16px rgba(30,40,80,.08)}
+.lauf-karte.lauf-l{border-left-color:var(--c1)}.lauf-karte.lauf-f{border-left-color:var(--good)}.lauf-karte.lauf-a{border-left-color:var(--warn)}.lauf-karte.lauf-e{border-left-color:var(--crit)}
+.lauf-kopf{display:flex;align-items:center;gap:12px;flex-wrap:wrap;width:100%;border:0;background:none;padding:0;font:inherit;color:inherit;cursor:pointer;text-align:left}
 .lauf-pfeil{font-weight:800;transition:transform .15s;color:var(--ink-3)}.lauf-karte.offen .lauf-pfeil{transform:rotate(90deg)}
-.lauf-status{font-size:11.5px;font-weight:700;padding:1px 9px;border-radius:999px;background:rgba(20,30,60,.07)}
+.lauf-zeit{display:flex;flex-direction:column;line-height:1.15}.lauf-zeit b{font-size:15px}.lauf-zeit small{font-size:11.5px;color:var(--ink-3)}
+.lauf-status{font-size:11.5px;font-weight:700;padding:2px 9px;border-radius:999px;background:rgba(20,30,60,.07)}
 .lauf-status.lauf-l{background:rgba(42,120,214,.13);color:#1d5fae}.lauf-status.lauf-f{background:var(--good-bg);color:#0b7a44}.lauf-status.lauf-a{background:var(--warn-bg);color:#7a5200}.lauf-status.lauf-e{background:var(--crit-bg);color:#a62828}
-.lauf-av{display:inline-flex;gap:3px}.lauf-kopf > .klein{margin-left:auto}
-.lauf-chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px}.lauf-chip{font-size:11.5px;padding:2px 8px;border-radius:999px;background:rgba(20,30,60,.06);color:var(--ink-2)}
-.lauf-chip.modus{background:rgba(42,120,214,.1);color:#1d5fae}
-.lauf-inhalt{margin-top:10px;display:flex;flex-direction:column;gap:10px}.lauf-ds > small{font-weight:700;color:var(--ink-2)}
-.lauf-tab td,.lauf-tab th{padding:6px 8px}
+.lauf-sieger{display:inline-flex;align-items:center;gap:6px;padding:3px 10px 3px 6px;border-radius:999px;background:rgba(20,30,60,.05);font-size:13px}
+.lauf-sieger small{font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--ink-3);font-weight:700}.lauf-sieger > span:last-child{font-weight:800;color:#0b7a44}
+.lauf-av{display:inline-flex;gap:3px}
+.lauf-zahlen{margin-left:auto;display:flex;gap:14px;font-size:12.5px;color:var(--ink-3)}.lauf-zahlen b{color:var(--ink);font-weight:700}
+.lauf-param{display:flex;flex-wrap:wrap;gap:4px;margin:7px 0 0 22px}.lauf-param span{font-size:11.5px;padding:1px 8px;border-radius:999px;border:1px solid var(--linie);color:var(--ink-3)}
+.lauf-chip{font-size:11px;padding:1px 7px;border-radius:999px;background:rgba(20,30,60,.06);color:var(--ink-2)}.lauf-chip.modus{background:rgba(42,120,214,.1);color:#1d5fae}
+.lauf-inhalt{margin:10px 0 0 22px}
+.lauf-tab td,.lauf-tab th{padding:7px 8px}
+@media (max-width:700px){.lauf-zahlen{margin-left:0;width:100%}.lauf-param,.lauf-inhalt{margin-left:0}}
 .rang-modus{display:inline-flex;gap:4px;flex-wrap:wrap}.rang-modus .chip{font-size:12px;padding:3px 10px;border-radius:999px;border:1px solid var(--linie);background:var(--glas-2);color:var(--ink-2);cursor:pointer}
 .rang-modus .chip.an{background:var(--ink);color:#fff;border-color:transparent}
 .marke.denkt{background:rgba(160,124,255,.16);color:#6a3fd1;cursor:help}
@@ -1057,7 +1064,7 @@ const dauerText = (s) => s == null ? "" : s >= 3600 ? `${Math.floor(s / 3600)} h
 async function zeichneLaeufe() {
   const box = $("#ar-rang"), job = S.arena?.job || {};
   const kopf = el("div", { style: "display:flex;align-items:baseline;gap:12px;margin-bottom:10px;flex-wrap:wrap" }, sichtSchalter(), el("h2", { style: "margin:0;font-size:20px" }, "Läufe"),
-    el("span", { class: "klein" }, "jeder Durchlauf für sich – nur die Antworten, die in diesem Lauf entstanden sind"));
+    el("span", { class: "klein" }, "jeder Durchlauf für sich – nur seine eigenen Antworten"));
   if (!AR.laeufe || Date.now() - AR.laeufeZeit > (job.laeuft ? 4000 : 20000)) {
     AR.laeufeZeit = Date.now();
     try { AR.laeufe = await api("api/laeufe"); } catch { AR.laeufe = AR.laeufe || []; }
@@ -1065,42 +1072,70 @@ async function zeichneLaeufe() {
   }
   const liste = AR.laeufe || [];
   if (!liste.length) { tausche(box, kopf, el("div", { class: "leerzustand" }, el("b", {}, "Noch keine Läufe"), "Ab jetzt wird jeder gestartete Benchmark hier mit seinen Einstellungen festgehalten.")); return; }
-  const karten = liste.slice(0, 40).map((l) => {
+  const karten = liste.slice(0, 40).map((l, nr) => {
     const [st, cls] = STATUS_LAUF[l.ende || "angehalten"] || [l.ende, ""];
     const offen = AR.laufOffen.has(l.id), dauer = l.ende_zeit ? (new Date(l.ende_zeit) - new Date(l.start)) / 1000 : (Date.now() - new Date(l.start)) / 1000;
-    const neu = Math.max(0, (l.i || 0) - (l.vorher || 0));
-    const chips = [
-      ...(l.datensaetze || []).map((d) => el("span", { class: "lauf-chip" }, (S.datensaetze.find((x) => x.id === d) || {}).name || d)),
-      ...(l.modi || []).map((m) => el("span", { class: "lauf-chip modus" }, MODI[m]?.name || m)),
-      l.grenzen ? el("span", { class: "lauf-chip", title: "Token-Grenze je Antwort: direkt / mit Reasoning" }, `Grenze ${tokText(l.grenzen.antwort)} / ${tokText(l.grenzen.denken)}`) : null,
-      l.pruefer === false ? el("span", { class: "lauf-chip", title: "Freie Antworten ohne Prüfer-KI nur geschätzt" }, "ohne Prüfer") : null,
-      l.neu ? el("span", { class: "lauf-chip", title: "Vorhandene Ergebnisse der gewählten Modelle wurden verworfen" }, "komplett neu") : null];
-    const inhalt = offen ? laufTabelle(l) : null;
-    return el("div", { class: "lauf-karte" + (offen ? " offen" : "") },
-      el("button", { class: "lauf-kopf", "aria-expanded": String(offen), onclick: () => { offen ? AR.laufOffen.delete(l.id) : AR.laufOffen.add(l.id); box._html = null; zeichneLaeufe(); } },
-        el("span", { class: "lauf-pfeil" }, "›"), el("b", {}, datumZeit(l.start)), el("span", { class: "lauf-status " + cls }, st),
-        el("span", { class: "lauf-av" }, (l.modelle || []).slice(0, 8).map((t) => modellAv(t, "rang-av"))),
-        el("span", { class: "klein" }, `${(l.modelle || []).length} ${(l.modelle || []).length === 1 ? "Modell" : "Modelle"} · ${neu.toLocaleString(LOC())} neue Antworten · ${dauerText(dauer)}`)),
-      el("div", { class: "lauf-chips" }, chips.filter(Boolean)), inhalt, l.fehler ? el("div", { class: "box fehler", style: "margin-top:8px" }, l.fehler) : null);
+    const neu = Math.max(0, (l.i || 0) - (l.vorher || 0)), m = (l.modelle || []).length;
+    const rang = nr < 12 ? laufRang(l) : null, erster = rang?.[0];
+    const einst = [
+      ...(l.datensaetze || []).map((d) => (S.datensaetze.find((x) => x.id === d) || {}).name || d),
+      ...(l.modi || []).map((k) => MODI[k]?.name || k),
+      l.grenzen ? `Grenze ${tokText(l.grenzen.antwort)} / ${tokText(l.grenzen.denken)}` : null,
+      l.pruefer === false ? "ohne Prüfer" : null, l.neu ? "komplett neu" : null].filter(Boolean);
+    return el("div", { class: "lauf-karte " + cls + (offen ? " offen" : "") },
+      el("button", { class: "lauf-kopf", "aria-expanded": String(offen), onclick: () => { offen ? AR.laufOffen.delete(l.id) : AR.laufOffen.add(l.id); $("#ar-rang")._html = null; zeichneLaeufe(); } },
+        el("span", { class: "lauf-pfeil" }, "›"),
+        el("span", { class: "lauf-zeit" }, el("b", {}, datumZeit(l.start)), el("small", {}, vorWann(l.start))),
+        el("span", { class: "lauf-status " + cls }, st),
+        erster ? el("span", { class: "lauf-sieger", title: "Bestes Modell dieses Laufs (Ø über die Datensätze)" }, el("small", {}, "vorne"), modellAv(erster.tag, "rang-av"), el("b", {}, name(erster.tag)), el("span", {}, pz(erster.schnitt)))
+          : el("span", { class: "lauf-av" }, (l.modelle || []).slice(0, 8).map((t) => modellAv(t, "rang-av"))),
+        el("span", { class: "lauf-zahlen" },
+          el("span", {}, el("b", {}, String(m)), m === 1 ? " Modell" : " Modelle"),
+          el("span", {}, el("b", {}, neu.toLocaleString(LOC())), " Antworten"),
+          el("span", {}, el("b", {}, dauerText(dauer))))),
+      el("div", { class: "lauf-param" }, einst.map((t) => el("span", {}, t))),
+      offen ? laufTabelle(l) : null, l.fehler ? el("div", { class: "box fehler", style: "margin-top:8px" }, l.fehler) : null);
   });
   tausche(box, kopf, el("div", { class: "lauf-liste" }, karten));
 }
-function laufTabelle(l) {
+const vorWann = (iso) => {
+  try { const s = (new Date(iso) - Date.now()) / 1000, f = new Intl.RelativeTimeFormat(LOC(), { numeric: "auto" });
+    const a = Math.abs(s); return a < 3600 ? f.format(Math.round(s / 60), "minute") : a < 86400 ? f.format(Math.round(s / 3600), "hour") : f.format(Math.round(s / 86400), "day"); } catch { return ""; }
+};
+// Ergebnisse eines Laufs holen (zwischengespeichert; der laufende wird regelmäßig frisch geholt)
+function laufDaten(l) {
   const d = AR.laufDaten[l.id];
-  if (!d) { api("api/lauf?id=" + encodeURIComponent(l.id)).then((x) => { AR.laufDaten[l.id] = x; $("#ar-rang")._html = null; zeichneLaeufe(); }).catch(() => {}); return lade("lädt Ergebnisse …", false); }
-  const teile = d.datensaetze.filter((x) => x.zeilen.length).map((x) => {
-    const name_ = (S.datensaetze.find((y) => y.id === x.datensatz) || {}).name || x.datensatz;
-    const modi = [...new Set(x.zeilen.flatMap((z) => Object.keys(z.modi)))];
-    const zeilen = x.zeilen.flatMap((z) => modi.filter((m) => z.modi[m]).map((m) => ({ tag: z.modell, m, g: z.modi[m].gesamt }))).sort((a, b) => (b.g.treffer ?? -1) - (a.g.treffer ?? -1));
-    return el("div", { class: "lauf-ds" }, el("small", {}, name_),
-      el("div", { class: "rang-scroll" }, el("table", { class: "rang lauf-tab" },
-        el("tr", {}, ["Modell", "Modus", x.typ === "fragen" ? "Richtig" : "Treffer", "Antworten", "Token", "Tok/s", ""].map((t) => el("th", {}, t))),
-        zeilen.map((z) => el("tr", {}, el("td", {}, el("span", { class: "nm" }, modellAv(z.tag, "rang-av"), el("b", {}, name(z.tag)))), el("td", {}, MODI[z.m]?.name || z.m),
-          el("td", {}, el("b", {}, pz(z.g.treffer))), el("td", {}, (z.g.anzahl || 0).toLocaleString(LOC())), el("td", {}, tokText(z.g.tokens_aus)), el("td", {}, z.g.tok_s == null ? "–" : zahl(z.g.tok_s, 0)),
-          el("td", {}, abgMarke(z.g.abgeschnitten), z.g.geschaetzt ? el("span", { class: "marke", title: `${z.g.geschaetzt} freie Antworten ohne Prüfer nur geschätzt` }, "teils geschätzt") : null,
-            z.m === "antwort" || z.m === "blind" ? denktMarke({ denkt: z.g.denkt_anteil, denkJe: z.g.denk_tokens_je, denkN: z.g.denk_gezaehlt }, "direkt") : null))))));
-  });
-  return el("div", { class: "lauf-inhalt" }, teile.length ? teile : el("p", { class: "klein" }, "In diesem Lauf wurden keine neuen Antworten gespeichert (alles war schon gerechnet oder er wurde sofort angehalten)."));
+  if (d === undefined) { AR.laufDaten[l.id] = null; api("api/lauf?id=" + encodeURIComponent(l.id)).then((x) => { AR.laufDaten[l.id] = x; $("#ar-rang")._html = null; if (AR.rangSicht === "laeufe") zeichneLaeufe(); }).catch(() => {}); }
+  return d || null;
+}
+// Rangliste eines Laufs: je Modell und Modus die Trefferquote je Datensatz, Ø über die Datensätze, Token und Tempo
+function laufRang(l) {
+  const d = laufDaten(l); if (!d) return null;
+  const dsL = d.datensaetze.filter((x) => x.zeilen.length), zeilen = {};
+  for (const x of dsL) for (const z of x.zeilen) for (const [k, v] of Object.entries(z.modi)) {
+    const r = zeilen[z.modell + "|" + k] ||= { tag: z.modell, modus: k, je: {}, n: 0, tok: 0, zeit: 0, abg: 0, gesch: 0, denk: null };
+    const g = v.gesamt; r.je[x.datensatz] = g.treffer; r.n += g.anzahl || 0; r.tok += g.tokens_aus || 0; r.zeit += g.tok_s && g.tokens_aus ? g.tokens_aus / g.tok_s : 0;
+    r.abg += g.abgeschnitten || 0; r.gesch += g.geschaetzt || 0;
+    if (g.denkt_anteil != null && (k === "antwort" || k === "blind")) r.denk = { denkt: g.denkt_anteil, denkJe: g.denk_tokens_je, denkN: g.denk_gezaehlt };
+  }
+  return Object.values(zeilen).map((r) => { const w = Object.values(r.je).filter((t) => t != null); return { ...r, dsL, schnitt: w.length ? w.reduce((a, b) => a + b, 0) / w.length : null, tokS: r.zeit ? r.tok / r.zeit : null }; })
+    .sort((a, b) => (b.schnitt ?? -1) - (a.schnitt ?? -1));
+}
+function laufTabelle(l) {
+  const rang = laufRang(l);
+  if (!rang) return el("div", { class: "lauf-inhalt" }, lade("lädt Ergebnisse …", false));
+  if (!rang.length) return el("div", { class: "lauf-inhalt" }, el("p", { class: "klein" }, "In diesem Lauf wurden keine neuen Antworten gespeichert (alles war schon gerechnet oder er wurde sofort angehalten)."));
+  const dsL = rang[0].dsL, mehrModi = new Set(rang.map((r) => r.modus)).size > 1, maxT = Math.max(...rang.map((r) => r.schnitt || 0), 0.01);
+  const dsName = (id) => { const n = (S.datensaetze.find((y) => y.id === id) || {}).name || id; return n.length > 20 ? n.slice(0, 19) + "…" : n; };
+  return el("div", { class: "lauf-inhalt" }, el("div", { class: "rang-scroll" }, el("table", { class: "rang lauf-tab" },
+    el("tr", {}, el("th", {}, "#"), el("th", {}, "Modell"), el("th", {}, dsL.length > 1 ? "Ø" : "Richtig"), ...(dsL.length > 1 ? dsL.map((x) => el("th", { title: x.datensatz }, dsName(x.datensatz))) : []),
+      el("th", {}, "Antworten"), el("th", {}, "Token"), el("th", {}, "Tok/s")),
+    rang.map((r, i) => el("tr", {}, el("td", {}, String(i + 1)),
+      el("td", {}, el("span", { class: "nm" }, modellAv(r.tag, "rang-av"), el("b", {}, name(r.tag)), mehrModi ? el("span", { class: "lauf-chip modus" }, MODI[r.modus]?.name || r.modus) : null,
+        abgMarke(r.abg), r.gesch ? el("span", { class: "marke", title: `${r.gesch} freie Antworten ohne Prüfer nur geschätzt` }, "teils geschätzt") : null, r.denk ? denktMarke(r.denk, "direkt") : null)),
+      el("td", {}, el("span", { class: "balken" }, el("i", { style: `width:${Math.round((r.schnitt || 0) / maxT * 90)}px` }), el("b", {}, pz(r.schnitt)))),
+      ...(dsL.length > 1 ? dsL.map((x) => el("td", {}, r.je[x.datensatz] == null ? "–" : pz(r.je[x.datensatz]))) : []),
+      el("td", {}, r.n.toLocaleString(LOC())), el("td", {}, tokText(r.tok || null)), el("td", {}, r.tokS == null ? "–" : zahl(r.tokS, 0)))))));
 }
 
 /* Ranglisten vergleichen immer einen Modus: Direkt, Reasoning usw. werden nicht vermischt
