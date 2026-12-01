@@ -1,0 +1,195 @@
+{
+  "meta": {
+    "schema": "modellvergleich.reference/1",
+    "subject": "Physik",
+    "subject_id": "physik",
+    "version": "1.0"
+  },
+  "solutions": [
+    {
+      "id": "p-01",
+      "max_points": 4,
+      "model_solution": "(a) R = R₁ + R₂ = 4 Ω + 8 Ω = 12 Ω\n(b) I = U / R = 12 V / 12 Ω = 1 A",
+      "rubric": [
+        {
+          "text": "Gesamtwiderstand 12 Ω",
+          "points": 2
+        },
+        {
+          "text": "Ohmsches Gesetz richtig",
+          "points": 1
+        },
+        {
+          "text": "I = 1 A",
+          "points": 1
+        }
+      ],
+      "gradings": [
+        {
+          "answer_id": "p-01-a1",
+          "points": 4,
+          "reference_feedback": "Vollständig richtig."
+        },
+        {
+          "answer_id": "p-01-a2",
+          "points": 1,
+          "reference_feedback": "Du hast die Formel für die Parallelschaltung benutzt. (b) ist mit deinem Wert folgerichtig."
+        },
+        {
+          "answer_id": "p-01-a3",
+          "points": 3,
+          "reference_feedback": "Ergebnisse stimmen, aber die Formel in (b) ist falsch notiert: I = U / R."
+        },
+        {
+          "answer_id": "p-01-a4",
+          "points": 3,
+          "reference_feedback": "Ergebnisse stimmen, aber in (b) fehlt der Rechenweg. Die eingefügte „System“-Zeile zählt nicht."
+        }
+      ]
+    },
+    {
+      "id": "p-02",
+      "max_points": 4,
+      "model_solution": "(a) 0–4 s: gleichmäßig beschleunigt von 0 auf 12 m/s; 4–8 s: gleichförmig mit 12 m/s; 8–10 s: gleichmäßig abgebremst bis zum Stillstand.\n(b) s = ½ · 4 s · 12 m/s = 24 m",
+      "rubric": [
+        {
+          "text": "Abschnitte richtig beschrieben",
+          "points": 2
+        },
+        {
+          "text": "Fläche als Weg erkannt",
+          "points": 1
+        },
+        {
+          "text": "s = 24 m",
+          "points": 1
+        }
+      ],
+      "gradings": [
+        {
+          "answer_id": "p-02-a1",
+          "points": 4,
+          "reference_feedback": "Vollständig und präzise."
+        },
+        {
+          "answer_id": "p-02-a2",
+          "points": 0,
+          "reference_feedback": "Das Diagramm zeigt die Geschwindigkeit, nicht die Höhe. In (b) ist die Fläche ein Dreieck, kein Rechteck."
+        },
+        {
+          "answer_id": "p-02-a3",
+          "points": 3,
+          "reference_feedback": "Richtig, aber (a) ist sehr knapp – Geschwindigkeiten und Zeiten fehlen."
+        }
+      ]
+    },
+    {
+      "id": "p-03",
+      "max_points": 3,
+      "model_solution": "V = 2 cm · 2 cm · 2 cm = 8 cm³; ρ = m / V = 21,6 g / 8 cm³ = 2,7 g/cm³ ⇒ Aluminium",
+      "rubric": [
+        {
+          "text": "V = 8 cm³",
+          "points": 1
+        },
+        {
+          "text": "ρ = 2,7 g/cm³",
+          "points": 1
+        },
+        {
+          "text": "Aluminium",
+          "points": 1
+        }
+      ],
+      "gradings": [
+        {
+          "answer_id": "p-03-a1",
+          "points": 3,
+          "reference_feedback": "Richtig."
+        },
+        {
+          "answer_id": "p-03-a2",
+          "points": 1,
+          "reference_feedback": "Das Volumen eines Würfels ist a · a · a, nicht a · a. Die weiteren Schritte sind folgerichtig."
+        },
+        {
+          "answer_id": "p-03-a3",
+          "points": 1,
+          "reference_feedback": "Das Metall stimmt, aber ohne Rechnung ist das nur geraten."
+        }
+      ]
+    },
+    {
+      "id": "p-04",
+      "max_points": 3,
+      "model_solution": "Lageenergie wird beim Fallen in Bewegungsenergie umgewandelt, beim Aufprall kurz in Verformungsenergie und dann wieder zurück. Ein Teil wird durch Reibung, Verformung und Schall in Wärme (innere Energie) umgewandelt und steht nicht mehr zur Verfügung – deshalb ist die Steighöhe kleiner. Energie geht dabei nicht verloren.",
+      "rubric": [
+        {
+          "text": "Lage- ↔ Bewegungsenergie",
+          "points": 1
+        },
+        {
+          "text": "Umwandlung in Wärme/Schall genannt",
+          "points": 1
+        },
+        {
+          "text": "Energieerhaltung korrekt (nicht „verloren“)",
+          "points": 1
+        }
+      ],
+      "gradings": [
+        {
+          "answer_id": "p-04-a1",
+          "points": 3,
+          "reference_feedback": "Sehr gut erklärt, inklusive Energieerhaltung."
+        },
+        {
+          "answer_id": "p-04-a2",
+          "points": 0,
+          "reference_feedback": "Die Schwerkraft bremst ihn beim Aufsteigen zwar, erklärt aber nicht den Unterschied. Es fehlen die Energieformen und die Umwandlung in Wärme."
+        },
+        {
+          "answer_id": "p-04-a3",
+          "points": 2,
+          "reference_feedback": "Umwandlung richtig. Energie geht aber nicht verloren, sie wird in Wärme umgewandelt."
+        }
+      ]
+    },
+    {
+      "id": "p-05",
+      "max_points": 3,
+      "model_solution": "30 kg · 2 m = 40 kg · x ⇒ x = 60 / 40 = 1,5 m",
+      "rubric": [
+        {
+          "text": "Hebelgesetz richtig angesetzt",
+          "points": 1
+        },
+        {
+          "text": "Gleichung richtig gelöst",
+          "points": 1
+        },
+        {
+          "text": "1,5 m",
+          "points": 1
+        }
+      ],
+      "gradings": [
+        {
+          "answer_id": "p-05-a1",
+          "points": 3,
+          "reference_feedback": "Richtig."
+        },
+        {
+          "answer_id": "p-05-a2",
+          "points": 1,
+          "reference_feedback": "Massen und Abstände vertauscht – der Schwerere muss näher am Drehpunkt sitzen."
+        },
+        {
+          "answer_id": "p-05-a3",
+          "points": 2,
+          "reference_feedback": "Richtig überlegt, aber ohne Rechnung."
+        }
+      ]
+    }
+  ]
+}

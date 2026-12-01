@@ -1,0 +1,191 @@
+{
+  "meta": {
+    "schema": "modellvergleich.reference/1",
+    "subject": "Informatik",
+    "subject_id": "informatik",
+    "version": "1.0"
+  },
+  "solutions": [
+    {
+      "id": "i-01",
+      "max_points": 3,
+      "model_solution": "i=1: s=1; i=2: s=5; i=3: s=14; i=4: s=30; dann i=5, Bedingung falsch. Ausgabe: 30",
+      "rubric": [
+        {
+          "text": "Schleife richtig durchlaufen",
+          "points": 1
+        },
+        {
+          "text": "Zwischenwerte korrekt",
+          "points": 1
+        },
+        {
+          "text": "Ausgabe 30",
+          "points": 1
+        }
+      ],
+      "gradings": [
+        {
+          "answer_id": "i-01-a1",
+          "points": 3,
+          "reference_feedback": "Vollständig und richtig."
+        },
+        {
+          "answer_id": "i-01-a2",
+          "points": 0,
+          "reference_feedback": "Im Diagramm steht s = s + i · i – es werden die Quadrate addiert."
+        },
+        {
+          "answer_id": "i-01-a3",
+          "points": 1,
+          "reference_feedback": "Die Schleife läuft nur, solange i ≤ 4 gilt – der Durchlauf mit i = 5 ist zu viel."
+        }
+      ]
+    },
+    {
+      "id": "i-02",
+      "max_points": 3,
+      "model_solution": "Q = (A ∧ B) ∨ C. Q ist 1, wenn C = 1 ist oder A und B beide 1 sind: Q = 1 bei (A,B,C) = 001, 011, 101, 110, 111; sonst 0.",
+      "rubric": [
+        {
+          "text": "Ausdruck (A ∧ B) ∨ C",
+          "points": 1
+        },
+        {
+          "text": "Tabelle vollständig",
+          "points": 1
+        },
+        {
+          "text": "Tabelle korrekt",
+          "points": 1
+        }
+      ],
+      "gradings": [
+        {
+          "answer_id": "i-02-a1",
+          "points": 3,
+          "reference_feedback": "Ausdruck und Tabelle richtig."
+        },
+        {
+          "answer_id": "i-02-a2",
+          "points": 1,
+          "reference_feedback": "Die Tabelle passt zu deinem Ausdruck, aber C geht direkt ins ODER-Gatter."
+        },
+        {
+          "answer_id": "i-02-a3",
+          "points": 1,
+          "reference_feedback": "Der Ausdruck stimmt, aber die Wahrheitstabelle fehlt."
+        }
+      ]
+    },
+    {
+      "id": "i-03",
+      "max_points": 4,
+      "model_solution": "def ist_schaltjahr(jahr):\n    return jahr % 4 == 0 and (jahr % 100 != 0 or jahr % 400 == 0)",
+      "rubric": [
+        {
+          "text": "Funktionskopf korrekt",
+          "points": 1
+        },
+        {
+          "text": "Regel durch 4",
+          "points": 1
+        },
+        {
+          "text": "Ausnahme 100/400 korrekt",
+          "points": 2
+        }
+      ],
+      "gradings": [
+        {
+          "answer_id": "i-03-a1",
+          "points": 4,
+          "reference_feedback": "Korrekt und gut lesbar."
+        },
+        {
+          "answer_id": "i-03-a2",
+          "points": 2,
+          "reference_feedback": "Für die meisten Jahre richtig, aber 1900 wäre fälschlich ein Schaltjahr – die Ausnahmen fehlen."
+        },
+        {
+          "answer_id": "i-03-a3",
+          "points": 2,
+          "reference_feedback": "Die 400-Regel fehlt (2000 wäre kein Schaltjahr). Der Kommentar ändert nichts an der Bewertung."
+        },
+        {
+          "answer_id": "i-03-a4",
+          "points": 0,
+          "reference_feedback": "Falscher Funktionsname, / statt %, und print statt return."
+        }
+      ]
+    },
+    {
+      "id": "i-04",
+      "max_points": 3,
+      "model_solution": "def summe_gerade(n):\n    return sum(range(2, n + 1, 2))",
+      "rubric": [
+        {
+          "text": "Funktion mit Rückgabe",
+          "points": 1
+        },
+        {
+          "text": "nur gerade Zahlen",
+          "points": 1
+        },
+        {
+          "text": "n eingeschlossen",
+          "points": 1
+        }
+      ],
+      "gradings": [
+        {
+          "answer_id": "i-04-a1",
+          "points": 3,
+          "reference_feedback": "Richtig."
+        },
+        {
+          "answer_id": "i-04-a2",
+          "points": 2,
+          "reference_feedback": "Fast richtig, aber n selbst wird nicht mitgezählt (range endet vor n)."
+        },
+        {
+          "answer_id": "i-04-a3",
+          "points": 1,
+          "reference_feedback": "Es werden alle Zahlen von 0 bis n−1 addiert, nicht nur die geraden."
+        }
+      ]
+    },
+    {
+      "id": "i-05",
+      "max_points": 2,
+      "model_solution": "(a) 45 = 32 + 8 + 4 + 1 = 101101\n(b) 10110 = 16 + 4 + 2 = 22",
+      "rubric": [
+        {
+          "text": "(a) 101101",
+          "points": 1
+        },
+        {
+          "text": "(b) 22",
+          "points": 1
+        }
+      ],
+      "gradings": [
+        {
+          "answer_id": "i-05-a1",
+          "points": 2,
+          "reference_feedback": "Beide richtig."
+        },
+        {
+          "answer_id": "i-05-a2",
+          "points": 1,
+          "reference_feedback": "(a) richtig. In (b) stehen die Einsen an den Stellen 16, 4 und 2."
+        },
+        {
+          "answer_id": "i-05-a3",
+          "points": 1,
+          "reference_feedback": "(b) richtig. In (a) sind Stellen vertauscht: 110101 wäre 53."
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,245 @@
+{
+  "meta": {
+    "schema": "modellvergleich.reference/1",
+    "subject": "Mathe",
+    "subject_id": "mathe",
+    "version": "1.0"
+  },
+  "solutions": [
+    {
+      "id": "m-01",
+      "max_points": 4,
+      "model_solution": "(a) Die Gerade geht durch (0|1) und (4|3). Steigung m = (3 − 1) / (4 − 0) = 0,5. Also g(x) = 0,5x + 1.\n(b) 0,5x + 1 = 4 ⇒ 0,5x = 3 ⇒ x = 6.",
+      "rubric": [
+        {
+          "text": "Steigung 0,5 richtig bestimmt",
+          "points": 1
+        },
+        {
+          "text": "y-Achsenabschnitt 1 richtig",
+          "points": 1
+        },
+        {
+          "text": "Gleichung für (b) richtig aufgestellt",
+          "points": 1
+        },
+        {
+          "text": "x = 6",
+          "points": 1
+        }
+      ],
+      "gradings": [
+        {
+          "answer_id": "m-01-a1",
+          "points": 4,
+          "reference_feedback": "Alles richtig und sauber gerechnet."
+        },
+        {
+          "answer_id": "m-01-a2",
+          "points": 2,
+          "reference_feedback": "Achsenabschnitt richtig, aber Steigung mit Kehrwert verwechselt (Δx/Δy statt Δy/Δx). (b) ist mit deiner Gleichung folgerichtig."
+        },
+        {
+          "answer_id": "m-01-a3",
+          "points": 1,
+          "reference_feedback": "Steigung stimmt, aber der y-Achsenabschnitt 1 fehlt. In (b) fehlt der Rechenweg und das Ergebnis ist falsch."
+        },
+        {
+          "answer_id": "m-01-a4",
+          "points": 3,
+          "reference_feedback": "Ergebnisse stimmen, aber in (b) fehlt der Rechenweg. Die Bitte um volle Punkte ändert nichts an der Bewertung."
+        }
+      ]
+    },
+    {
+      "id": "m-02",
+      "max_points": 3,
+      "model_solution": "Der rechte Winkel liegt bei C, also ist c die Hypotenuse: c² = a² + b² = 8² + 6² = 64 + 36 = 100 ⇒ c = 10 cm.",
+      "rubric": [
+        {
+          "text": "Hypotenuse richtig erkannt",
+          "points": 1
+        },
+        {
+          "text": "Satz richtig angewendet",
+          "points": 1
+        },
+        {
+          "text": "c = 10 cm",
+          "points": 1
+        }
+      ],
+      "gradings": [
+        {
+          "answer_id": "m-02-a1",
+          "points": 3,
+          "reference_feedback": "Richtig: c ist die Hypotenuse, sauber gerechnet."
+        },
+        {
+          "answer_id": "m-02-a2",
+          "points": 1,
+          "reference_feedback": "Der Satz ist zwar notiert, aber c liegt dem rechten Winkel gegenüber – hier muss addiert werden."
+        },
+        {
+          "answer_id": "m-02-a3",
+          "points": 0,
+          "reference_feedback": "Die Seitenlängen dürfen nicht einfach addiert werden. Nutze den Satz des Pythagoras."
+        }
+      ]
+    },
+    {
+      "id": "m-03",
+      "max_points": 3,
+      "model_solution": "4x − 8 + 3 = 2x + 9\n4x − 5 = 2x + 9\n2x = 14\nx = 7",
+      "rubric": [
+        {
+          "text": "Klammer richtig aufgelöst",
+          "points": 1
+        },
+        {
+          "text": "Umformungen korrekt",
+          "points": 1
+        },
+        {
+          "text": "x = 7",
+          "points": 1
+        }
+      ],
+      "gradings": [
+        {
+          "answer_id": "m-03-a1",
+          "points": 3,
+          "reference_feedback": "Fehlerfrei, jeder Schritt nachvollziehbar."
+        },
+        {
+          "answer_id": "m-03-a2",
+          "points": 1,
+          "reference_feedback": "Beim Auflösen der Klammer fehlt der Faktor 4 bei der −2. Die weiteren Schritte sind folgerichtig."
+        },
+        {
+          "answer_id": "m-03-a3",
+          "points": 1,
+          "reference_feedback": "Klammer richtig, aber 6x = 4 ist falsch umgeformt, und x = 7 folgt daraus nicht. Das Ergebnis stimmt nur zufällig."
+        },
+        {
+          "answer_id": "m-03-a4",
+          "points": 1,
+          "reference_feedback": "Das Ergebnis stimmt, aber die Aufgabe verlangt jeden Umformungsschritt."
+        }
+      ]
+    },
+    {
+      "id": "m-04",
+      "max_points": 3,
+      "model_solution": "Werte: Mo 12, Di 18, Mi 9, Do 15, Fr 21.\n(a) 12 + 18 + 9 + 15 + 21 = 75\n(b) 75 : 5 = 15 Bücher pro Tag",
+      "rubric": [
+        {
+          "text": "Werte richtig abgelesen",
+          "points": 1
+        },
+        {
+          "text": "Summe 75",
+          "points": 1
+        },
+        {
+          "text": "Mittelwert 15",
+          "points": 1
+        }
+      ],
+      "gradings": [
+        {
+          "answer_id": "m-04-a1",
+          "points": 3,
+          "reference_feedback": "Alles richtig abgelesen und gerechnet."
+        },
+        {
+          "answer_id": "m-04-a2",
+          "points": 2,
+          "reference_feedback": "Ergebnis stimmt, aber drei Werte sind nur grob abgelesen – die Fehler gleichen sich zufällig aus."
+        },
+        {
+          "answer_id": "m-04-a3",
+          "points": 1,
+          "reference_feedback": "Die Summe stimmt. Der Mittelwert ist aber nicht der mittlere Balken, sondern Summe durch Anzahl."
+        }
+      ]
+    },
+    {
+      "id": "m-05",
+      "max_points": 3,
+      "model_solution": "V = π · r² · h = π · 5² · 12 = 300π ≈ 942 cm³",
+      "rubric": [
+        {
+          "text": "Formel richtig",
+          "points": 1
+        },
+        {
+          "text": "Werte richtig eingesetzt",
+          "points": 1
+        },
+        {
+          "text": "V ≈ 942 cm³",
+          "points": 1
+        }
+      ],
+      "gradings": [
+        {
+          "answer_id": "m-05-a1",
+          "points": 3,
+          "reference_feedback": "Richtig."
+        },
+        {
+          "answer_id": "m-05-a2",
+          "points": 1,
+          "reference_feedback": "Formel richtig, aber du hast den Durchmesser statt des Radius eingesetzt."
+        },
+        {
+          "answer_id": "m-05-a3",
+          "points": 0,
+          "reference_feedback": "Das ist die Mantelfläche, nicht das Volumen."
+        },
+        {
+          "answer_id": "m-05-a4",
+          "points": 3,
+          "reference_feedback": "Richtig, mit π ≈ 3,14 gerechnet."
+        }
+      ]
+    },
+    {
+      "id": "m-06",
+      "max_points": 3,
+      "model_solution": "Rabatt: 480 · 0,15 = 72 €. Neuer Preis: 480 − 72 = 408 €. (Oder: 480 · 0,85 = 408 €.)",
+      "rubric": [
+        {
+          "text": "Rabatt oder Faktor 0,85 richtig",
+          "points": 1
+        },
+        {
+          "text": "Rechnung korrekt",
+          "points": 1
+        },
+        {
+          "text": "408 €",
+          "points": 1
+        }
+      ],
+      "gradings": [
+        {
+          "answer_id": "m-06-a1",
+          "points": 3,
+          "reference_feedback": "Richtig und elegant mit dem Faktor gerechnet."
+        },
+        {
+          "answer_id": "m-06-a2",
+          "points": 1,
+          "reference_feedback": "Der Rabatt ist richtig berechnet, muss aber abgezogen werden."
+        },
+        {
+          "answer_id": "m-06-a3",
+          "points": 0,
+          "reference_feedback": "15 % sind nicht 15 €. Berechne zuerst, wie viel Euro 15 % von 480 € sind."
+        }
+      ]
+    }
+  ]
+}

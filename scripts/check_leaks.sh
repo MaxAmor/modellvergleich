@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Sucht vor einem Commit/Push nach Dingen, die nicht ins Repo gehören.
-#   werkzeuge/pruefe_leaks.sh            → alle Dateien, die git einchecken würde (oder alle, falls noch kein Repo)
-#   werkzeuge/pruefe_leaks.sh --staged   → nur der aktuelle Commit (für den pre-commit-Hook)
-# Eigene Begriffe (Hostnamen, IPs, Namen) gehören in .leak-denylist (eine Regex pro Zeile, wird NICHT eingecheckt).
+# Looks for things that don't belong in the repository before a commit/push.
+#   scripts/check_leaks.sh            → every file git would check in (or all files if there is no repository yet)
+#   scripts/check_leaks.sh --staged   → only the current commit
+# Own terms (host names, IPs, names) go into .leak-denylist (one regex per line, NOT checked in).
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel 2>/dev/null || (cd "$(dirname "$0")/.." && pwd))"
 
-MUSTER=(
+PATTERNS=(
   'sk-or-v1-[0-9a-f]{20,}' 'sk-[A-Za-z0-9_-]{30,}' 'hf_[A-Za-z0-9]{30,}' 'glpat-[A-Za-z0-9_-]{20}' 'gh[pousr]_[A-Za-z0-9]{30,}' 'AKIA[0-9A-Z]{16}'
   '-----BEGIN [A-Z ]*PRIVATE KEY-----'
   '\b100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]{1,3}\.[0-9]{1,3}\b'   # Tailscale / CGNAT
@@ -14,32 +14,32 @@ MUSTER=(
   '[a-z0-9-]+\.ts\.net' 'tail[0-9a-f]{6}' '/home/[a-z]' '/Users/[A-Za-z]'
 )
 if [[ -f .leak-denylist ]]; then
-  while IFS= read -r z; do [[ -n "$z" && "$z" != \#* ]] && MUSTER+=("$z"); done < .leak-denylist
+  while IFS= read -r line; do [[ -n "$line" && "$line" != \#* ]] && PATTERNS+=("$line"); done < .leak-denylist
 fi
-RE=$(IFS='|'; echo "${MUSTER[*]}")
+REGEX=$(IFS='|'; echo "${PATTERNS[*]}")
 
 if [[ "${1:-}" == "--staged" ]]; then
-  mapfile -t DATEIEN < <(git diff --cached --name-only --diff-filter=ACM)
+  mapfile -t FILES < <(git diff --cached --name-only --diff-filter=ACM)
 elif git rev-parse --git-dir >/dev/null 2>&1; then
-  mapfile -t DATEIEN < <(git ls-files --cached --others --exclude-standard)
+  mapfile -t FILES < <(git ls-files --cached --others --exclude-standard)
 else
-  mapfile -t DATEIEN < <(find . -type f -not -path './.git/*' -not -path './lokal/*' -not -name '.leak-denylist' -not -path '*/__pycache__/*' | sed 's|^\./||')
+  mapfile -t FILES < <(find . -type f -not -path './.git/*' -not -path './lokal/*' -not -name '.leak-denylist' -not -path '*/__pycache__/*' | sed 's|^\./||')
 fi
 
-FEHLER=0
-for f in "${DATEIEN[@]}"; do
-  [[ -f "$f" ]] || continue
-  case "$f" in .leak-denylist|werkzeuge/pruefe_leaks.sh) continue;; esac
-  # .env gehört zum Projekt, darf aber keine gesetzten Schlüssel enthalten
-  if [[ "$f" == .env ]] && grep -nE '^[A-Z_]*(KEY|TOKEN|SECRET)=.+' "$f"; then echo "   ↑ Schlüssel in .env"; FEHLER=1; fi
-  if treffer=$(grep -a -n -i -E "$RE" "$f" 2>/dev/null | cut -c1-160 | head -5); then
-    [[ -n "$treffer" ]] && { echo "── $f"; echo "$treffer"; FEHLER=1; }
+FOUND=0
+for file in "${FILES[@]}"; do
+  [[ -f "$file" ]] || continue
+  case "$file" in .leak-denylist|scripts/check_leaks.sh) continue;; esac
+  # .env belongs to the project but must not contain keys that are set
+  if [[ "$file" == .env ]] && grep -nE '^[A-Z_]*(KEY|TOKEN|SECRET)=.+' "$file"; then echo "   ↑ key in .env"; FOUND=1; fi
+  if hits=$(grep -a -n -i -E "$REGEX" "$file" 2>/dev/null | cut -c1-160 | head -5); then
+    [[ -n "$hits" ]] && { echo "── $file"; echo "$hits"; FOUND=1; }
   fi
-  # PDF/PNG-Metadaten: Datumsangaben, Werkzeuge, Pfade
-  if [[ "$f" == *.pdf ]] && command -v pdfinfo >/dev/null; then
-    pdfinfo "$f" 2>/dev/null | grep -E '^(Author|Creator|Producer|Title):' && { echo "   ↑ Metadaten in $f"; FEHLER=1; } || true
+  # PDF metadata: dates, tools, paths
+  if [[ "$file" == *.pdf ]] && command -v pdfinfo >/dev/null; then
+    pdfinfo "$file" 2>/dev/null | grep -E '^(Author|Creator|Producer|Title):' && { echo "   ↑ metadata in $file"; FOUND=1; } || true
   fi
 done
 
-if [[ $FEHLER -ne 0 ]]; then echo; echo "Leak-Prüfung: Treffer gefunden (siehe oben)."; exit 1; fi
-echo "Leak-Prüfung: ${#DATEIEN[@]} Dateien, keine Treffer."
+if [[ $FOUND -ne 0 ]]; then echo; echo "Leak check: matches found (see above)."; exit 1; fi
+echo "Leak check: ${#FILES[@]} files, no matches."

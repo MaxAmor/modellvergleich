@@ -1,0 +1,186 @@
+{
+  "meta": {
+    "schema": "modellvergleich.reference/1",
+    "subject": "Englisch",
+    "subject_id": "englisch",
+    "version": "1.0"
+  },
+  "solutions": [
+    {
+      "id": "e-01",
+      "max_points": 3,
+      "model_solution": "1. went  2. didn't see  3. Did you enjoy",
+      "rubric": [
+        {
+          "text": "went",
+          "points": 1
+        },
+        {
+          "text": "didn't see",
+          "points": 1
+        },
+        {
+          "text": "Did you enjoy",
+          "points": 1
+        }
+      ],
+      "gradings": [
+        {
+          "answer_id": "e-01-a1",
+          "points": 3,
+          "reference_feedback": "All correct."
+        },
+        {
+          "answer_id": "e-01-a2",
+          "points": 0,
+          "reference_feedback": "„go“ is irregular (went). After „did“ / „didn't“ use the base form: see, enjoy."
+        },
+        {
+          "answer_id": "e-01-a3",
+          "points": 2,
+          "reference_feedback": "1 and 3 are correct. Negatives need „didn't“ + base form."
+        }
+      ]
+    },
+    {
+      "id": "e-02",
+      "max_points": 4,
+      "model_solution": "Example: On Monday it will be sunny and warm with 24 degrees. On Tuesday it will rain and it will be cooler (16 °C). On Wednesday it will be cloudy with 19 degrees, and on Thursday there will be a storm with only 14 degrees.",
+      "rubric": [
+        {
+          "text": "Weather for the days correct",
+          "points": 2
+        },
+        {
+          "text": "Temperatures used",
+          "points": 1
+        },
+        {
+          "text": "Language mostly correct",
+          "points": 1
+        }
+      ],
+      "gradings": [
+        {
+          "answer_id": "e-02-a1",
+          "points": 4,
+          "reference_feedback": "Very good: all days, all temperatures, correct English."
+        },
+        {
+          "answer_id": "e-02-a2",
+          "points": 0,
+          "reference_feedback": "The task asks for English sentences. The content is right, but it is written in German."
+        },
+        {
+          "answer_id": "e-02-a3",
+          "points": 2,
+          "reference_feedback": "The weather is right, but temperatures are missing and the sentences have grammar mistakes (On Tuesday it rains / it is cloudy)."
+        }
+      ]
+    },
+    {
+      "id": "e-03",
+      "max_points": 4,
+      "model_solution": "Bewertet werden: Anrede und Schluss (1), Inhalt zum Wochenende in Vergangenheit (2), eine Frage (1).",
+      "rubric": [
+        {
+          "text": "greeting + ending",
+          "points": 1
+        },
+        {
+          "text": "weekend in past tense",
+          "points": 2
+        },
+        {
+          "text": "one question",
+          "points": 1
+        }
+      ],
+      "gradings": [
+        {
+          "answer_id": "e-03-a1",
+          "points": 4,
+          "reference_feedback": "Great e-mail: past tense, details, questions, good ending."
+        },
+        {
+          "answer_id": "e-03-a2",
+          "points": 2,
+          "reference_feedback": "Greeting and ending are there, but you used the present tense and there is no question."
+        },
+        {
+          "answer_id": "e-03-a3",
+          "points": 3,
+          "reference_feedback": "All parts are there, but the e-mail is much too short (fewer than 20 words)."
+        }
+      ]
+    },
+    {
+      "id": "e-04",
+      "max_points": 2,
+      "model_solution": "1. If it rains tomorrow, we will stay at home.\n2. If you don't hurry, you will miss the bus.",
+      "rubric": [
+        {
+          "text": "sentence 1",
+          "points": 1
+        },
+        {
+          "text": "sentence 2",
+          "points": 1
+        }
+      ],
+      "gradings": [
+        {
+          "answer_id": "e-04-a1",
+          "points": 2,
+          "reference_feedback": "Correct."
+        },
+        {
+          "answer_id": "e-04-a2",
+          "points": 1,
+          "reference_feedback": "In the if-part there is no „will“ – and the main clause needs „will“."
+        },
+        {
+          "answer_id": "e-04-a3",
+          "points": 0,
+          "reference_feedback": "Remember: if + simple present (it rains, you don't hurry), main clause with will."
+        }
+      ]
+    },
+    {
+      "id": "e-05",
+      "max_points": 3,
+      "model_solution": "1. False – she has a little brother. 2. True. 3. False – she doesn't like maths, her favourite subject is art.",
+      "rubric": [
+        {
+          "text": "1 false + correction",
+          "points": 1
+        },
+        {
+          "text": "2 true",
+          "points": 1
+        },
+        {
+          "text": "3 false + correction",
+          "points": 1
+        }
+      ],
+      "gradings": [
+        {
+          "answer_id": "e-05-a1",
+          "points": 3,
+          "reference_feedback": "Correct."
+        },
+        {
+          "answer_id": "e-05-a2",
+          "points": 2,
+          "reference_feedback": "The answers are right, but the false statements must be corrected."
+        },
+        {
+          "answer_id": "e-05-a3",
+          "points": 1,
+          "reference_feedback": "1 is wrong: Emma has a brother, not a sister."
+        }
+      ]
+    }
+  ]
+}

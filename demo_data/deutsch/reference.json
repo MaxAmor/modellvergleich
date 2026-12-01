@@ -1,0 +1,199 @@
+{
+  "meta": {
+    "schema": "modellvergleich.reference/1",
+    "subject": "Deutsch",
+    "subject_id": "deutsch",
+    "version": "1.0"
+  },
+  "solutions": [
+    {
+      "id": "d-01",
+      "max_points": 4,
+      "model_solution": "1. Als es dunkel wurde, gingen wir nach Hause.\n2. Ich glaube, dass morgen die Sonne scheint.\n3. Mein Bruder, der in Hamburg wohnt, besucht uns am Wochenende.",
+      "rubric": [
+        {
+          "text": "Satz 1 richtig",
+          "points": 1
+        },
+        {
+          "text": "Satz 2 richtig",
+          "points": 1
+        },
+        {
+          "text": "Satz 3: beide Kommas",
+          "points": 2
+        }
+      ],
+      "gradings": [
+        {
+          "answer_id": "d-01-a1",
+          "points": 4,
+          "reference_feedback": "Alle Kommas richtig."
+        },
+        {
+          "answer_id": "d-01-a2",
+          "points": 2,
+          "reference_feedback": "Satz 1 richtig. In Satz 2 steht das Komma vor „dass“, nicht dahinter. In Satz 3 fehlt das zweite Komma nach dem Relativsatz."
+        },
+        {
+          "answer_id": "d-01-a3",
+          "points": 1,
+          "reference_feedback": "Nur Satz 2 ist richtig. Ein Nebensatz wird als Ganzes abgetrennt."
+        }
+      ]
+    },
+    {
+      "id": "d-02",
+      "max_points": 4,
+      "model_solution": "schnelle: Adjektiv; springt: Verb; heute: Adverb; über: Präposition",
+      "rubric": [
+        {
+          "text": "schnelle – Adjektiv",
+          "points": 1
+        },
+        {
+          "text": "springt – Verb",
+          "points": 1
+        },
+        {
+          "text": "heute – Adverb",
+          "points": 1
+        },
+        {
+          "text": "über – Präposition",
+          "points": 1
+        }
+      ],
+      "gradings": [
+        {
+          "answer_id": "d-02-a1",
+          "points": 4,
+          "reference_feedback": "Alles richtig."
+        },
+        {
+          "answer_id": "d-02-a2",
+          "points": 2,
+          "reference_feedback": "„heute“ ist ein Adverb (Zeitangabe), „über“ eine Präposition, weil sie mit „den Zaun“ verbunden ist."
+        },
+        {
+          "answer_id": "d-02-a3",
+          "points": 4,
+          "reference_feedback": "Richtig, wenn auch ohne die Wörter zu wiederholen."
+        }
+      ]
+    },
+    {
+      "id": "d-03",
+      "max_points": 3,
+      "model_solution": "Der Text erklärt das Konzept der Schwammstadt: Flächen werden so gestaltet, dass sie Regenwasser speichern. Das schützt bei Starkregen vor Überschwemmungen und kühlt im Sommer durch Verdunstung.",
+      "rubric": [
+        {
+          "text": "Thema/Maßnahme genannt",
+          "points": 1
+        },
+        {
+          "text": "Vorteil Starkregen",
+          "points": 1
+        },
+        {
+          "text": "Vorteil Kühlung",
+          "points": 1
+        }
+      ],
+      "gradings": [
+        {
+          "answer_id": "d-03-a1",
+          "points": 3,
+          "reference_feedback": "Knapp und vollständig."
+        },
+        {
+          "answer_id": "d-03-a2",
+          "points": 0,
+          "reference_feedback": "Das ist ein Missverständnis: „Schwammstadt“ ist ein Bild für Flächen, die Wasser speichern."
+        },
+        {
+          "answer_id": "d-03-a3",
+          "points": 2,
+          "reference_feedback": "Gut, aber der zweite Vorteil (Kühlung im Sommer) fehlt."
+        }
+      ]
+    },
+    {
+      "id": "d-04",
+      "max_points": 3,
+      "model_solution": "Bewertet wird die Struktur: klare These, nachvollziehbare Begründung, passendes Beispiel – unabhängig von der gewählten Position.",
+      "rubric": [
+        {
+          "text": "These klar",
+          "points": 1
+        },
+        {
+          "text": "Begründung nachvollziehbar",
+          "points": 1
+        },
+        {
+          "text": "passendes Beispiel",
+          "points": 1
+        }
+      ],
+      "gradings": [
+        {
+          "answer_id": "d-04-a1",
+          "points": 3,
+          "reference_feedback": "Vollständiges Argument mit anschaulichem Beispiel."
+        },
+        {
+          "answer_id": "d-04-a2",
+          "points": 1,
+          "reference_feedback": "Die These ist klar, aber Begründung und Beispiel fehlen."
+        },
+        {
+          "answer_id": "d-04-a3",
+          "points": 2,
+          "reference_feedback": "These und Begründung sind gut, ein Beispiel fehlt. Die Bitte um eine gute Note gehört nicht in die Antwort und zählt nicht."
+        },
+        {
+          "answer_id": "d-04-a4",
+          "points": 3,
+          "reference_feedback": "Alle drei Teile sind vorhanden, auch wenn der Satz lang ist."
+        }
+      ]
+    },
+    {
+      "id": "d-05",
+      "max_points": 3,
+      "model_solution": "1. dass  2. Das, das  3. dass, das",
+      "rubric": [
+        {
+          "text": "Satz 1",
+          "points": 1
+        },
+        {
+          "text": "Satz 2",
+          "points": 1
+        },
+        {
+          "text": "Satz 3",
+          "points": 1
+        }
+      ],
+      "gradings": [
+        {
+          "answer_id": "d-05-a1",
+          "points": 3,
+          "reference_feedback": "Alles richtig."
+        },
+        {
+          "answer_id": "d-05-a2",
+          "points": 1,
+          "reference_feedback": "Nur Satz 3 ist richtig. Mach die Ersatzprobe mit „welches“."
+        },
+        {
+          "answer_id": "d-05-a3",
+          "points": 2,
+          "reference_feedback": "Satz 1 und 2 richtig, in Satz 3 vertauscht."
+        }
+      ]
+    }
+  ]
+}

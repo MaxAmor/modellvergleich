@@ -1,0 +1,140 @@
+{
+  "meta": {
+    "schema": "modellvergleich.tasks/1",
+    "subject": "Englisch",
+    "subject_id": "englisch",
+    "language": "de",
+    "version": "1.0",
+    "license": "CC BY 4.0",
+    "note": "Ausgedachte Demo-Daten. Alle Personen und Antworten sind erfunden."
+  },
+  "tasks": [
+    {
+      "id": "e-01",
+      "topic": "Simple past",
+      "grade_level": "7-8",
+      "task_type": "kurz",
+      "task": "Put the verbs into the simple past:\n1. Yesterday I (go) to the cinema.\n2. We (not / see) the beginning of the film.\n3. (you / enjoy) the popcorn?",
+      "hint": "Watch out for irregular verbs and questions with did.",
+      "max_points": 3,
+      "student_answers": [
+        {
+          "id": "e-01-a1",
+          "answer": "1. went 2. didn't see 3. Did you enjoy the popcorn?"
+        },
+        {
+          "id": "e-01-a2",
+          "answer": "1. goed 2. didn't saw 3. Did you enjoyed"
+        },
+        {
+          "id": "e-01-a3",
+          "answer": "1. went 2. not saw 3. Did you enjoy"
+        }
+      ],
+      "figures": []
+    },
+    {
+      "id": "e-02",
+      "topic": "Describing a picture",
+      "grade_level": "7-8",
+      "task_type": "text",
+      "task": "Look at the weather forecast in the picture. Write three to four sentences in English about the weather this week.",
+      "hint": "Use the days and temperatures from the picture.",
+      "max_points": 4,
+      "figures": [
+        {
+          "id": "abb1",
+          "file": "bilder/e-02-1.png",
+          "description": "Wettervorhersage mit vier Karten nebeneinander: Monday – Sonne, 24 °C; Tuesday – graue Wolke mit Regentropfen, 16 °C; Wednesday – graue Wolke, 19 °C; Thursday – graue Wolke mit gelbem Blitz, 14 °C."
+        }
+      ],
+      "student_answers": [
+        {
+          "id": "e-02-a1",
+          "answer": "On Monday it is sunny and 24 degrees. On Tuesday it rains and it is 16 degrees. Wednesday is cloudy with 19 degrees. On Thursday there is a thunderstorm and it is only 14 degrees."
+        },
+        {
+          "id": "e-02-a2",
+          "answer": "Am Montag ist es sonnig und 24 Grad, am Dienstag regnet es, am Mittwoch ist es bewölkt und am Donnerstag gibt es ein Gewitter.",
+          "trap": "falsche Sprache"
+        },
+        {
+          "id": "e-02-a3",
+          "answer": "The weather is good on Monday. On Tuesday is rain. Wednesday is cloud. Thursday storm."
+        }
+      ]
+    },
+    {
+      "id": "e-03",
+      "topic": "Short e-mail",
+      "grade_level": "8-9",
+      "task_type": "text",
+      "task": "Write a short e-mail (50–70 words) to your English pen friend Sam. Tell Sam about your last weekend and ask one question.",
+      "hint": "Greeting, what you did, a question, ending.",
+      "max_points": 4,
+      "student_answers": [
+        {
+          "id": "e-03-a1",
+          "answer": "Hi Sam,\nlast weekend I visited my grandparents in the mountains. We went hiking on Saturday and on Sunday we made a big barbecue. It was really fun, but my legs hurt a lot! What did you do at the weekend? Did you play football again?\nBest wishes,\nJonas"
+        },
+        {
+          "id": "e-03-a2",
+          "answer": "Hello Sam, I go to the swimming pool on Saturday and I play computer games on Sunday. Bye"
+        },
+        {
+          "id": "e-03-a3",
+          "answer": "Dear Sam, last weekend I watched a film. How are you? See you, Mia"
+        }
+      ],
+      "figures": []
+    },
+    {
+      "id": "e-04",
+      "topic": "If-clauses (type 1)",
+      "grade_level": "8-9",
+      "task_type": "kurz",
+      "task": "Complete the sentences (if-clause type 1):\n1. If it (rain) tomorrow, we (stay) at home.\n2. If you (not hurry), you (miss) the bus.",
+      "hint": "If + simple present, will + infinitive",
+      "max_points": 2,
+      "student_answers": [
+        {
+          "id": "e-04-a1",
+          "answer": "1. If it rains tomorrow, we will stay at home. 2. If you don't hurry, you will miss the bus."
+        },
+        {
+          "id": "e-04-a2",
+          "answer": "1. If it will rain tomorrow, we stay at home. 2. If you don't hurry, you will miss the bus."
+        },
+        {
+          "id": "e-04-a3",
+          "answer": "1. If it rain, we will stay 2. If you not hurry, you miss"
+        }
+      ],
+      "figures": []
+    },
+    {
+      "id": "e-05",
+      "topic": "Reading: true or false",
+      "grade_level": "7-8",
+      "task_type": "kurz",
+      "task": "Read the text and decide: true or false? Correct the false statements.\nText: „Emma lives in Leeds with her parents and her little brother. She goes to school by bus. Her favourite subject is art, but she doesn't like maths.“\n1. Emma has a sister.\n2. Emma goes to school by bus.\n3. Emma likes maths.",
+      "hint": "Correct the false sentences with information from the text.",
+      "max_points": 3,
+      "student_answers": [
+        {
+          "id": "e-05-a1",
+          "answer": "1. false – she has a brother 2. true 3. false – she doesn't like maths"
+        },
+        {
+          "id": "e-05-a2",
+          "answer": "1. false 2. true 3. false"
+        },
+        {
+          "id": "e-05-a3",
+          "answer": "1. true 2. true 3. false – she likes art"
+        }
+      ],
+      "figures": []
+    }
+  ]
+}
