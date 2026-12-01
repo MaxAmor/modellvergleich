@@ -1,0 +1,36 @@
+# Frontend layout
+
+Plain HTML + classic scripts, no build step. UI text is German; `i18n.js` translates it in the browser.
+
+| Path (served) | File | Content |
+|---|---|---|
+| `/` | `arena/app.html` | app page |
+| `/setup` | `arena/setup.html` | setup wizard / settings (also shown in an iframe dialog from the app) |
+| `/i18n.js` | `arena/i18n.js` | `window.I18N` (`code`, `locale`, `t`, `set`, `untranslated`), fires `i18n:change` |
+| `/model_view.js` | `arena/model_view.js` | `window.ModelView` – live "Blick ins Modell" card |
+| `/static/<name>.js`, `/static/<name>.css` | `arena/static/` | split scripts and styles (flat folder) |
+
+Script order in `app.html` (classic scripts sharing the global scope): `static/migrate_storage.js`, `i18n.js`, KaTeX,
+`static/core.js`, `benchmark.js`, `models.js`, `chat.js`, `gpu.js`, `data.js`, `markdown.js`, `main.js` (starts the app), `model_view.js`.
+`setup.html` loads `static/migrate_storage.js`, `i18n.js`, `static/setup.js`. MIME types: `text/javascript`, `text/css`.
+
+## localStorage migration
+
+`static/migrate_storage.js` runs first on both pages. For every old key of the glossary (`mv-sprache` … `mv-system`) it copies the
+value to the new key (unless that exists already) and deletes the old key; values are translated where they are codes:
+question modes (`antwort/denken/rechner` → `direct/reasoning/tools`), limit keys, run panel `innen` → `modelView`,
+model view `schichten/entscheidungen` → `layers/decisions`, ranking mode/view, grader `an/aus` → `on/off`,
+`mv-db` (`art` → `kind`, German form field names → English). Idempotent; does nothing when storage is blocked.
+
+## Codes the server keeps German
+
+Mapped once at the API boundary, the rest of the UI uses English codes:
+download `status` (`wartet/laeuft/fertig/fehler/abgebrochen`, `models.js`/`setup.js` `fromServerDownload`),
+question/pipeline stream `node` and `status` (`chat.js` `fromStreamEvent`), Hugging Face `sort` (`models.js` `HF_SORT_PARAM`),
+database kind family `datei`. `/api/gpu` still answers with German keys (`jetzt`, `auslastung`, `verlauf`; `gpu.js` reads both).
+
+## URL hashes
+
+`#benchmark`, `#chat`, `#models`, `#data`, `#settings`, `#tools`, `#add-model`, `#import-hf|kaggle|link|db`;
+setup sections `#connection`, `#hardware`, `#models`, `#test`, `#grader`, `#kaggle`, `#security`, `#reset`, wizard `#wizard`.
+The old German hashes of the app page still work.

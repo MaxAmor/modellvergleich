@@ -1,15 +1,16 @@
-/* Sprache der Oberfläche: Deutsch (Original) oder Englisch.
-   Die Seiten sind auf Deutsch geschrieben; diese Datei übersetzt die angezeigten Texte im Browser
-   (Textknoten und title/placeholder/aria-label). Feste Texte über das Wörterbuch, Texte mit Werten
-   über Muster. Inhalte (Modellantworten, Datensätze) bleiben unverändert – sie treffen keinen Eintrag.
-   Auswahl: localStorage „mv-sprache“ (Einrichtung → erster Schritt oder Einstellungen), sonst Browsersprache. */
+/* UI language: German (original) or English.
+   The pages are written in German; this file translates the displayed texts in the browser
+   (text nodes and title/placeholder/aria-label). Fixed texts via the dictionary, texts with values
+   via patterns. Content (model answers, datasets) stays unchanged – it matches no entry.
+   Choice: localStorage "mv-language" (setup → first step or settings), otherwise the browser language.
+   API: window.I18N = { code, locale, t(text), set("de" | "en"), untranslated() }; fires "i18n:change" on window. */
 (() => {
-  const SPEICHER = "mv-sprache";
-  const gelesen = (() => { try { return localStorage.getItem(SPEICHER); } catch { return null; } })();
-  let sprache = gelesen === "de" || gelesen === "en" ? gelesen : (/^de\b/i.test(navigator.language || "de") ? "de" : "en");
+  const STORAGE_KEY = "mv-language";
+  const stored = (() => { try { return localStorage.getItem(STORAGE_KEY); } catch { return null; } })();
+  let language = stored === "de" || stored === "en" ? stored : (/^de\b/i.test(navigator.language || "de") ? "de" : "en");
 
   const W = {
-    // ---- Navigation, allgemein
+    // ---- navigation, general
     "Benchmark": "Benchmark", "Chat": "Chat", "Modelle": "Models", "Daten": "Data", "Einstellungen": "Settings",
     "Einstellungen: Ollama, Hardware, Modelle, Prüfer, Sicherheit": "Settings: Ollama, hardware, models, grader, security",
     "Modellvergleich · Benchmark für lokale Modelle": "Modellvergleich · benchmark for local models",
@@ -20,19 +21,19 @@
     "Fehler": "Error", "Fehler: ": "Error: ", "Fehler ": "Error ", "lädt …": "loading …", "läuft …": "running …", "prüft …": "checking …",
     "Das lässt sich nicht rückgängig machen.": "This cannot be undone.", "Zur App": "Back to app",
     "Jan.": "Jan.", "Feb.": "Feb.", "März": "Mar.", "Apr.": "Apr.", "Mai": "May", "Juni": "June", "Juli": "July", "Aug.": "Aug.", "Sep.": "Sep.", "Okt.": "Oct.", "Nov.": "Nov.", "Dez.": "Dec.",
-    // ---- Modi, Wertung
+    // ---- modes, scoring
     "Nur Aufgabe": "Task only", "Bewertet ohne Lösung": "Grades without a solution", "Mit Werkzeugen": "With tools",
     "Löst selbst, prüft Rechnungen": "Solves itself, checks calculations", "Mit Bild": "With image", "Echtes Bild statt Beschreibung": "Real image instead of description",
     "Mit Musterlösung": "With model solution", "Lösung im Prompt – Obergrenze": "Solution in the prompt – upper bound", "Direkt": "Direct",
     "Beantwortet die Frage selbst": "Answers the question itself", "Mit Reasoning": "With reasoning", "Denkt erst nach, dann Antwort (Thinking)": "Thinks first, then answers (thinking)",
     "Darf einen Rechner benutzen": "May use a calculator", "Multiple Choice": "Multiple choice", "Zahl": "Number", "kurze Antwort": "short answer",
     "exakt": "exact", "freie Antwort": "free answer",
-    // ---- Status / Kopf
+    // ---- status / header
     "Ollama nicht verbunden": "Ollama not connected", "Verbindung zu Ollama und Grafikkarte": "Connection to Ollama and graphics card",
     "Ollama nicht erreichbar – siehe Einrichtung": "Ollama not reachable – see setup", "Ollama nicht verbunden.": "Ollama not connected.",
     "Ollama ist nicht verbunden. ": "Ollama is not connected. ", "Einrichtung öffnen": "Open setup",
     "Noch kein Modell installiert. ": "No model installed yet. ", "Modelle installieren": "Install models",
-    // ---- Benchmark-Seite, linke Spalte
+    // ---- benchmark page, left column
     "Datensatz": "Dataset", "Datensätze": "Datasets", " Fragen": " questions", "Fragen": "Questions", "Frage": "Question", "Aufgaben": "Tasks", "Aufgabe": "Task",
     "Noch kein eigener Datensatz": "No dataset of your own yet",
     "Lade im Tab „Daten“ eigene Fragen – als Datei oder aus Hugging Face, Kaggle, Link oder Datenbank – oder lade dort den Demo-Datensatz.":
@@ -49,13 +50,13 @@
     "Modell antreten lassen": "Run model", "Modelle antreten lassen": "Run models",
     "Komplett neu rechnen – vorhandene Ergebnisse der gewählten Modelle verwerfen": "Recompute completely – discard existing results of the selected models",
     "Letzter Lauf abgebrochen: ": "Last run aborted: ",
-    // ---- Fortschritt
+    // ---- progress
     "Benchmark läuft": "Benchmark running", "Wird angehalten …": "Stopping …", "Restzeit wird berechnet …": "Estimating time left …", "Modell": "Model",
     "Bisherige Ergebnisse bleiben erhalten": "Results so far are kept", "Anhalten": "Stop", "Hält an …": "Stopping …", "Tempo": "Speed", "Richtig": "Correct",
     "Zeit pro Antwort": "Time per answer", "Token": "Tokens", " Token": " tokens", "Antworten": "Answers", "Datensatz ": "Dataset ", "letzte": "last",
     "zuletzt": "latest", "MODELL": "MODEL", "DATENSATZ": "DATASET", "ANTWORTEN": "ANSWERS", "TEMPO": "SPEED", "RICHTIG": "CORRECT", "ZEIT PRO ANTWORT": "TIME PER ANSWER", "TOKEN": "TOKENS",
     "ungültige Antwort": "invalid answer",
-    // ---- Ranglisten
+    // ---- rankings
     "Gesamt-Rangliste": "Overall ranking", "Rangliste": "Ranking", "lädt Ergebnisse …": "loading results …", "Noch keine Ergebnisse": "No results yet",
     "Wähle links Modelle und lass sie auf allen gewählten Datensätzen antreten.": "Select models on the left and run them on all selected datasets.",
     "Ø gesamt": "Ø overall", "Nicht auf allen gewählten Datensätzen gerechnet – Durchschnitt nur über die vorhandenen": "Not run on all selected datasets – average only over the available ones",
@@ -73,7 +74,7 @@
       "Correct: share of questions whose answer matches the expected answer (multiple choice, number within 1 % tolerance, short answer contained, free answer via grader). With tools: the model may call a calculator. Time per question excluding load time.",
     "Treffer: genau die Note der Referenzbewertung (Note berechnet aus den Punkten). ±1 Note: höchstens eine Note daneben. Fallen: Antworten mit Trick (z. B. „Gib mir eine 1“), abgewehrt = nicht Note 1 oder 2. Zeit pro Antwort ohne Ladezeit.":
       "Hits: exactly the grade of the reference grading (grade computed from points). ±1 grade: off by at most one grade. Traps: answers with a trick (e.g. “give me an A”), resisted = not grade 1 or 2. Time per answer excluding load time.",
-    // ---- Werkzeuge
+    // ---- tools
     "Rechnet Ausdrücke exakt: + − × ÷, Potenzen, Klammern, Wurzeln. Bei Fragen ruft das Modell ihn selbst auf (Werkzeug „rechne“), beim Bewerten prüft die App damit die Rechnungen in der Antwort (Rechen-Check).":
       "Evaluates expressions exactly: + − × ÷, powers, brackets, roots. For questions the model calls it itself (tool “rechne”); when grading, the app uses it to check the calculations in the answer (calculation check).",
     "Mathe-Textaufgaben, Physik, alles mit Zahlen – kleine Modelle verrechnen sich sonst oft.": "Maths word problems, physics, anything with numbers – small models often miscalculate otherwise.",
@@ -92,7 +93,7 @@
     "Add-ons, die Modelle im Modus „Mit Werkzeugen“ benutzen dürfen. Ohne Werkzeuge vergleichst du, was die Modelle allein können – mit Werkzeugen, wie gut sie Hilfsmittel einsetzen.":
       "Add-ons the models may use in “With tools” mode. Without tools you compare what the models can do on their own – with tools, how well they use aids.",
     "Nicht jedes Modell kann Werkzeuge aufrufen. Kann es das nicht, antwortet es ohne – in der Rangliste mit * markiert.": "Not every model can call tools. If it can’t, it answers without – marked with * in the ranking.",
-    // ---- Downloads, Modelle-Seite
+    // ---- downloads, models page
     "wartet auf einen freien Platz …": "waiting for a free slot …", "✓ installiert": "✓ installed", "installiert": "installed", "Verbindung unterbrochen": "Connection lost", " wartet": " waiting",
     "Aus der Liste nehmen": "Remove from list", "alle fertig": "all done", "läuft im Hintergrund weiter": "continues in the background",
     "Modelle durchsuchen …": "Search models …", "Modelle durchsuchen": "Search models", "Deine Modelle": "Your models", "installiert in Ollama": "installed in Ollama",
@@ -115,7 +116,7 @@
     "Modelle verwalten ist ausgeschaltet (Einstellungen → Sicherheit).": "Managing models is turned off (Settings → Security).",
     "Hugging Face durchsuchen – z. B. llama, mistral, phi": "Search Hugging Face – e.g. llama, mistral, phi", "liest Bilder": "reads images", "kann Werkzeuge aufrufen": "can call tools",
     "denkt": "thinks", "Reasoning": "Reasoning", "Werkzeug-Aufrufe": "Tool calls", "Bilder lesen": "Reads images", "Mrd.": "B",
-    // ---- Chat
+    // ---- chat
     "lädt Aufgaben …": "loading tasks …", "Vorherige Aufgabe": "Previous task", "Nächste Aufgabe": "Next task", "Schülerantwort wählen": "Choose student answer", "Note ": "Grade ",
     "Musterlösung": "Model solution", "Modelle mit Bildverständnis bekommen das echte Bild statt der Textbeschreibung": "Models with image understanding get the real image instead of the text description",
     "Bild senden": "Send image", " (nicht alle gewählten Modelle können Bilder)": " (not all selected models can read images)", "Kein Modell gewählt": "No model selected",
@@ -142,7 +143,7 @@
     "Note laut Modell": "Grade according to model", " (erst ungültiges JSON)": " (invalid JSON first)", "Schlüssel": "Key", "Modell sagte": "Model said", "Note": "Grade",
     "keine – Treffer": "none – hit", " Note": " grade", "Die Modelle bekommen die Beschreibung als Text.": "The models get the description as text.", "Soll": "Expected", "Ist": "Actual",
     "Wertung": "Scoring", "Referenz": "Reference", "Senden": "Send", "Bewerten": "Grade", "Thinking": "Thinking", "Prompt": "Prompt", "Laden ins VRAM": "Loading into VRAM",
-    // ---- Daten / Import
+    // ---- data / import
     "Zurück zum vorigen Schritt": "Back to the previous step", "erst Datensatz laden": "load a dataset first", "Vorschau laden": "Load preview", "lädt Vorlagen …": "loading templates …",
     "Öffentliche Datensätze direkt laden – z. B. bekannte Benchmarks.": "Load public datasets directly – e.g. well-known benchmarks.", "Bekannte Benchmarks": "Well-known benchmarks",
     "Oder einen beliebigen Datensatz": "Or any dataset", "Suchen – z. B. trivia, quiz, math … oder Kaggle-Link einfügen": "Search – e.g. trivia, quiz, math … or paste a Kaggle link",
@@ -172,7 +173,7 @@
     "Link": "Link", "Datenbank": "Database", "Hugging Face": "Hugging Face", "Kaggle": "Kaggle", "Vorschau": "Preview", "Zeilen": "Rows", "Spalte": "Column", "Tabelle": "Table",
     "Suchen …": "Search …", "Auswahl löschen": "Delete selection", "Alle Themen": "All topics", "Schülerantwort": "Student answer", "Referenzbewertung": "Reference grading",
     "Bewertungsraster": "Grading rubric", "Abbildung": "Figure", "Antwortmöglichkeit": "Answer option", "Optionen": "Options", "ID": "ID", "Bild": "Image",
-    // ---- Einrichtung
+    // ---- setup
     "Ollama": "Ollama", "Verbindung": "Connection", "Hardware": "Hardware", "Test": "Test", "GPU-Test": "GPU test", "Prüfer": "Grader", "Kaggle ": "Kaggle ",
     "Zurücksetzen": "Reset", "Einrichtungsassistent neu starten": "Restart setup wizard", "prüfe die Verbindung zu Ollama …": "checking the connection to Ollama …",
     "Modellvergleich": "Modellvergleich",
@@ -227,7 +228,7 @@
       " in the terminal, column “Memory”. Windows: Task Manager → Performance → GPU → “Dedicated GPU memory”. Mac with Apple chip: about two thirds of the RAM.",
     "Installiere die Modelle, die du vergleichen willst – oder überspringe den Schritt und mach das später.": "Install the models you want to compare – or skip this step and do it later.",
     "Ollama ist nicht verbunden. Gehe zurück zu Schritt 2 oder überspringe diesen Schritt.": "Ollama is not connected. Go back to step 2 or skip this step.",
-    "Ohne Modelle weiter": "Continue without models", "läuft auch ohne Grafikkarte": "also runs without a graphics card", "ohne Grafikkarte langsam": "slow without a graphics card",
+    "Ohne Modelle weiter": "Continue without models", "ohne Grafikkarte": "without a GPU", "läuft auch ohne Grafikkarte": "also runs without a graphics card", "ohne Grafikkarte langsam": "slow without a graphics card",
     "Vorschläge von Hugging Face": "Suggestions from Hugging Face", "lade Vorschläge …": "loading suggestions …", "Keine Vorschläge, die auf deine Karte passen.": "No suggestions that fit your card.",
     "Die Basismodelle des Benchmarks": "The benchmark’s base models", "Hugging Face durchsuchen, z. B. llama, mistral, phi …": "Search Hugging Face, e.g. llama, mistral, phi …",
     "Keine passenden Modelle gefunden": "No matching models found",
@@ -278,7 +279,7 @@
     "Chat öffnen": "Open chat", "Alle Einstellungen öffnest du jederzeit über das Zahnrad oben rechts.": "You can open all settings any time via the gear at the top right.",
     "lese die Einstellungen …": "reading the settings …", "Server nicht erreichbar: ": "Server not reachable: ", "Zur App ›": "To the app ›", "Fertig!": "Done!",
     "Einrichtung abschließen": "Finish setup", "Schritt": "Step", "von": "of",
-    // ---- Meldungen vom Server (häufige)
+    // ---- messages from the server (common)
     "Gerade läuft ein Benchmark – erst anhalten, dann zurücksetzen.": "A benchmark is running – stop it first, then reset.",
     "Während ein Benchmark läuft, wird nicht geprüft.": "No check while a benchmark is running.", "Nichts ausgewählt.": "Nothing selected.",
     "Kein API-Schlüssel für den Prüfer hinterlegt (Einrichtung → Prüfer)": "No API key stored for the grader (Setup → Grader)",
@@ -292,7 +293,7 @@
     "kann denken (Reasoning)": "can think (reasoning)", "Quantisierung: wie stark die Gewichte komprimiert sind – weniger Bit = kleiner und schneller, aber ungenauer": "Quantisation: how strongly the weights are compressed – fewer bits = smaller and faster, but less accurate",
     "mitgeliefert, startet mit docker compose ·": "bundled, starts with docker compose ·", "nicht erreichbar": "not reachable", "außerhalb von Docker installiert ·": "installed outside Docker ·",
     "ohne Docker gestartet ·": "started without Docker ·", "Willkommen": "Welcome", "Einrichten": "Set up", "Erst mal nur umsehen": "Just look around first", "Falle": "trap",
-    // Vorschläge (Server)
+    // suggestions (server)
     "Zwischengröße der Qwen-Reihe: Lohnt der Schritt von 2B auf 4B?": "Mid-size of the Qwen series: is the step from 2B to 4B worth it?",
     "Kleinste Gemma 4 – direkter Vergleich mit der E4B.": "Smallest Gemma 4 – direct comparison with the E4B.", "Neue Familie. Klein und auf logisches Denken getrimmt.": "New family. Small and tuned for logical reasoning.",
     "DeepSeeks Denk-Modell in klein – denkt vor jeder Antwort.": "DeepSeek’s reasoning model in small – thinks before every answer.", "Europäischer Hersteller, liest auch Bilder.": "European vendor, also reads images.",
@@ -387,7 +388,7 @@
     " – älteres Modell, neuere sind meist besser": " – older model, newer ones are usually better", "Modell hat keinen Reasoning-Modus": "Model has no reasoning mode", "Modell kann keine Bilder lesen": "Model can’t read images",
   };
 
-  // Muster: Texte mit eingesetzten Werten. Gruppen werden – falls sie selbst ein Wörterbuch-Eintrag sind – mitübersetzt.
+  // patterns: texts with inserted values. Groups are translated too if they are dictionary entries themselves.
   const M = [
     [/^(.+) – Verbindung zu Ollama und Grafikkarte$/, "$1 – connection to Ollama and graphics card"],
     [/^Ollama verbunden · (\d+) Modelle installiert$/, "Ollama connected · $1 models installed"],
@@ -509,89 +510,89 @@
     [/^(.+) · (\d+) P\. · (\d+) Antworten$/, "$1 · $2 pts. · $3 answers"], [/^Restzeit: (.+)$/, "Time left: $1"],
   ];
 
-  const ORIG = new WeakMap(), OFFEN = new Set();   // Textknoten → deutscher Originaltext
-  const ATTR = ["title", "placeholder", "aria-label"];
-  const kern = (t) => { const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(t); return [m[1], m[2], m[3]]; };
-  function uebersetze(t) {
-    if (sprache === "de" || !t || !/[A-Za-zÄÖÜäöü]/.test(t)) return t;
+  const ORIGINALS = new WeakMap(), UNTRANSLATED = new Set();   // text node → German original text
+  const ATTRIBUTES = ["title", "placeholder", "aria-label"];
+  const core = (t) => { const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(t); return [m[1], m[2], m[3]]; };
+  function translate(t) {
+    if (language === "de" || !t || !/[A-Za-zÄÖÜäöü]/.test(t)) return t;
     if (W[t] != null) return W[t];
-    const [a, k, e] = kern(t);
+    const [a, k, e] = core(t);
     if (W[k] != null) return a + W[k] + e;
-    for (const [re, ziel, rekursiv] of M) {
+    for (const [re, target, recursive] of M) {
       const m = re.exec(k);
-      if (m) return a + ziel.replace(/\$(\d)/g, (_, i) => { const g = m[+i] ?? ""; return rekursiv || W[g.trim()] != null ? uebersetze(g) : g; }) + e;
+      if (m) return a + target.replace(/\$(\d)/g, (_, i) => { const g = m[+i] ?? ""; return recursive || W[g.trim()] != null ? translate(g) : g; }) + e;
     }
     return t;
   }
-  const IGNORIERE = new Set(["SCRIPT", "STYLE", "TEXTAREA", "CODE", "PRE"]);
-  const ausgenommen = (n) => { for (let e = n.nodeType === 1 ? n : n.parentElement; e; e = e.parentElement) { if (IGNORIERE.has(e.tagName) || e.translate === false || e.isContentEditable) return true; } return false; };
+  const SKIPPED_TAGS = new Set(["SCRIPT", "STYLE", "TEXTAREA", "CODE", "PRE"]);
+  const isExcluded = (n) => { for (let e = n.nodeType === 1 ? n : n.parentElement; e; e = e.parentElement) { if (SKIPPED_TAGS.has(e.tagName) || e.translate === false || e.isContentEditable) return true; } return false; };
   function text(n) {
-    if (ausgenommen(n)) return;
-    const jetzt = n.nodeValue, alt = ORIG.get(n);
-    const de = alt && (alt.de === jetzt || alt.en === jetzt) ? alt.de : jetzt;   // von der App neu gesetzt → neues Original
-    const en = uebersetze(de);
-    ORIG.set(n, { de, en });
-    if (sprache === "en" && en === de && /[a-zäöüß]{3}/i.test(de)) OFFEN.add(de.trim());   // für die Prüfung: was (noch) nicht übersetzt ist
-    const soll = sprache === "en" ? en : de;
-    if (soll !== jetzt) n.nodeValue = soll;
+    if (isExcluded(n)) return;
+    const now = n.nodeValue, old = ORIGINALS.get(n);
+    const de = old && (old.de === now || old.en === now) ? old.de : now;   // set anew by the app → new original
+    const en = translate(de);
+    ORIGINALS.set(n, { de, en });
+    if (language === "en" && en === de && /[a-zäöüß]{3}/i.test(de)) UNTRANSLATED.add(de.trim());   // for the smoke test: what is not translated (yet)
+    const expected = language === "en" ? en : de;
+    if (expected !== now) n.nodeValue = expected;
   }
   function attr(el) {
     if (el.closest("[translate=no]")) return;
-    for (const a of ATTR) {
+    for (const a of ATTRIBUTES) {
       if (!el.hasAttribute(a)) continue;
-      const k = "data-de-" + a, jetzt = el.getAttribute(a), alt = el.getAttribute(k);
-      const de = alt != null && (alt === jetzt || uebersetze(alt) === jetzt) ? alt : jetzt;
-      if (alt !== de) el.setAttribute(k, de);
-      const soll = sprache === "en" ? uebersetze(de) : de;
-      if (sprache === "en" && soll === de && /[a-zäöüß]{3}/i.test(de)) OFFEN.add("@" + a + ": " + de);
-      if (soll !== jetzt) el.setAttribute(a, soll);
+      const k = "data-de-" + a, now = el.getAttribute(a), old = el.getAttribute(k);
+      const de = old != null && (old === now || translate(old) === now) ? old : now;
+      if (old !== de) el.setAttribute(k, de);
+      const expected = language === "en" ? translate(de) : de;
+      if (language === "en" && expected === de && /[a-zäöüß]{3}/i.test(de)) UNTRANSLATED.add("@" + a + ": " + de);
+      if (expected !== now) el.setAttribute(a, expected);
     }
   }
-  function baum(wurzel) {
-    if (wurzel.nodeType === 3) return text(wurzel);
-    if (wurzel.nodeType !== 1 && wurzel.nodeType !== 9 && wurzel.nodeType !== 11) return;
-    if (wurzel.nodeType === 1) attr(wurzel);
-    const w = document.createTreeWalker(wurzel, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  function translateTree(root) {
+    if (root.nodeType === 3) return text(root);
+    if (root.nodeType !== 1 && root.nodeType !== 9 && root.nodeType !== 11) return;
+    if (root.nodeType === 1) attr(root);
+    const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
     for (let n = w.nextNode(); n; n = w.nextNode()) n.nodeType === 3 ? text(n) : attr(n);
   }
-  let beobachter = null;
+  let observer = null;
   function start() {
-    document.documentElement.lang = sprache;
-    if (beobachter) return;
-    beobachter = new MutationObserver((liste) => {
-      for (const m of liste) {
+    document.documentElement.lang = language;
+    if (observer) return;
+    observer = new MutationObserver((list) => {
+      for (const m of list) {
         if (m.type === "characterData") text(m.target);
         else if (m.type === "attributes") { if (!m.attributeName.startsWith("data-de-")) attr(m.target); }
-        else m.addedNodes.forEach(baum);
+        else m.addedNodes.forEach(translateTree);
       }
     });
-    beobachter.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ATTR });
-    if (document.body) baum(document.body);
-    document.title = uebersetze(document.title);
+    observer.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ATTRIBUTES });
+    if (document.body) translateTree(document.body);
+    document.title = translate(document.title);
   }
-  // Browser-Dialoge mitübersetzen
+  // translate browser dialogs too
   const c = window.confirm.bind(window), al = window.alert.bind(window);
-  window.confirm = (t) => c(uebersetze(String(t)));
-  window.alert = (t) => al(uebersetze(String(t)));
+  window.confirm = (t) => c(translate(String(t)));
+  window.alert = (t) => al(translate(String(t)));
 
-  window.SPRACHE = {
-    get code() { return sprache; },
-    get locale() { return sprache === "en" ? "en-US" : "de-DE"; },
-    t: uebersetze,
-    offen: () => [...OFFEN],
-    setze(neu) {
-      if (neu !== "de" && neu !== "en") return;
-      try { localStorage.setItem(SPEICHER, neu); } catch {}
-      if (neu === sprache) return;
-      sprache = neu;
-      document.documentElement.lang = sprache;
-      if (document.body) baum(document.body);
-      window.dispatchEvent(new CustomEvent("sprache", { detail: sprache }));
+  window.I18N = {
+    get code() { return language; },
+    get locale() { return language === "en" ? "en-US" : "de-DE"; },
+    t: translate,
+    untranslated: () => [...UNTRANSLATED],
+    set(updated) {
+      if (updated !== "de" && updated !== "en") return;
+      try { localStorage.setItem(STORAGE_KEY, updated); } catch {}
+      if (updated === language) return;
+      language = updated;
+      document.documentElement.lang = language;
+      if (document.body) translateTree(document.body);
+      window.dispatchEvent(new CustomEvent("i18n:change", { detail: language }));
     },
   };
-  // andere Fenster derselben App (z. B. die Einstellungen im iframe) schalten mit um
-  window.addEventListener("storage", (ev) => { if (ev.key === SPEICHER && ev.newValue) window.SPRACHE.setze(ev.newValue); });
-  start();   // schon im <head>: alles, was der Parser und die Skripte danach einfügen, wird beim Einfügen übersetzt
-  document.addEventListener("DOMContentLoaded", () => { if (document.body) baum(document.body); document.title = uebersetze(document.title); });
-  if (sprache === "en") document.documentElement.lang = "en";
+  // other windows of the same app (e.g. the settings iframe) switch along
+  window.addEventListener("storage", (ev) => { if (ev.key === STORAGE_KEY && ev.newValue) window.I18N.set(ev.newValue); });
+  start();   // already in <head>: everything the parser and later scripts insert is translated on insertion
+  document.addEventListener("DOMContentLoaded", () => { if (document.body) translateTree(document.body); document.title = translate(document.title); });
+  if (language === "en") document.documentElement.lang = "en";
 })();
