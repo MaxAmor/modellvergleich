@@ -633,6 +633,8 @@ def _lauf_alle(plaene: list, modelle: list[str]):
     except Exception as fehler:
         JOB["fehler"] = str(fehler)
     finally:
+        # wie der Lauf endete – auch für Skripte, die auf das Ende warten (ein sofortiges Anhalten ist sonst kaum zu sehen)
+        JOB["ende"] = "fehler" if JOB.get("fehler") else "angehalten" if _stopp.is_set() else "fertig"
         JOB["laeuft"] = False
         _stopp.clear()
         kern.setze_grenzen(None)   # Grenzen gelten nur für diesen Lauf (Chat/Pipeline wieder mit Standardwerten)
@@ -735,7 +737,7 @@ def auswerten(d: dict, eintraege: list[dict]) -> dict:
 
 
 def status() -> dict:
-    j = {k: JOB.get(k) for k in ("laeuft", "stoppt", "live", "tok_lauf", "datensatz", "datensaetze", "ds_nr", "modelle", "modi", "nr", "modell", "modus", "i", "n", "fehler", "grenzen")}
+    j = {k: JOB.get(k) for k in ("laeuft", "stoppt", "live", "tok_lauf", "datensatz", "datensaetze", "ds_nr", "modelle", "modi", "nr", "modell", "modus", "i", "n", "fehler", "grenzen", "ende")}
     if JOB.get("laeuft") and JOB.get("i", 0) > JOB.get("start_i", 0):
         pro = (time.time() - JOB["start"]) / (JOB["i"] - JOB["start_i"])
         j["rest_s"] = round(pro * (JOB["n"] - JOB["i"]))
