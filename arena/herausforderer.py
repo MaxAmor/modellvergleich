@@ -909,6 +909,8 @@ def ergebnisse(ds: str) -> list[dict]:
 
 
 def loesche_ergebnis(ds: str, tag: str):
+    if JOB.get("laeuft") and tag in (JOB.get("modelle") or []) and ds in (JOB.get("datensaetze") or []):
+        raise RuntimeError(f"{tag} ist Teil des laufenden Benchmarks auf diesem Datensatz – erst anhalten, dann löschen.")
     datei(ds, tag).unlink(missing_ok=True)
 
 

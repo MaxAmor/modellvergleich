@@ -373,6 +373,7 @@
     "angehalten": "stopped", "Token-Grenze je Antwort: direkt / mit Reasoning": "Token limit per answer: direct / with reasoning", "ohne Prüfer": "without grader",
     "Freie Antworten ohne Prüfer-KI nur geschätzt": "Free answers only estimated without AI grader", "komplett neu": "recomputed", "Vorhandene Ergebnisse der gewählten Modelle wurden verworfen": "Existing results of the selected models were discarded",
     "Modus": "Mode", "In diesem Lauf wurden keine neuen Antworten gespeichert (alles war schon gerechnet oder er wurde sofort angehalten).": "No new answers were stored in this run (everything was computed already or it was stopped right away).",
+    "Läuft gerade in diesem Benchmark – erst anhalten": "Running in this benchmark – stop it first",
     "Keine Antwort (leer)": "No answer (empty)",
     " – älteres Modell, neuere sind meist besser": " – older model, newer ones are usually better", "Modell hat keinen Reasoning-Modus": "Model has no reasoning mode", "Modell kann keine Bilder lesen": "Model can’t read images",
   };
@@ -490,6 +491,8 @@
       "$1/$2 questions have a free answer – only the AI grader can grade them reliably. $3$4", true],
     [/^Gerade nicht verfügbar, ohne Prüfer wird nur geschätzt\. $/, "Currently unavailable – without grader answers are only estimated. "],
     [/^Grenze (.+) \/ (.+)$/, "limit $1 / $2"], [/^(\d+) (Modell|Modelle) · (.+) neue Antworten · (.+)$/, "$1 model(s) · $3 new answers · $4"],
+    [/^Ergebnisse löschen \((.+)\)$/, "Delete results ($1)"], [/^Ergebnisse von (.+) in (?:„(.+)“|(\d+) Datensätzen) löschen\? Das lässt sich nicht rückgängig machen\.$/, "Delete the results of $1 in $2$3? This cannot be undone."],
+    [/^(.+) ist Teil des laufenden Benchmarks auf diesem Datensatz – erst anhalten, dann löschen\.$/, "$1 is part of the running benchmark on this dataset – stop it first, then delete."],
     [/^Bewertungen · (.+)$/, "gradings · $1"], [/^· ([\d.,]+) Antworten$/, "· $1 answers"], [/^(.+) Mrd\. Parameter$/, "$1 B parameters"],
     [/^(.+) · (\d+) P\. · (\d+) Antworten$/, "$1 · $2 pts. · $3 answers"], [/^Restzeit: (.+)$/, "Time left: $1"],
   ];

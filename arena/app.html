@@ -1030,6 +1030,19 @@ function prueferWahl(mitKi) {
       st?.gesetzt ? el("button", { class: "cl-link", onclick: () => prueferStand(true) }, "neu prüfen") : null));
 }
 
+/* Ergebnis eines Modells löschen – in der Gesamt-Rangliste über alle angezeigten Datensätze, in denen es Ergebnisse hat */
+function ergebnisWeg(tag, dsListe) {
+  const job = S.arena?.job || {};
+  const gesperrt = job.laeuft && (job.modelle || []).includes(tag) && dsListe.some((d) => (job.datensaetze || []).includes(d.id));
+  if (!dsListe.length) return null;
+  return el("button", { class: "weg", html: ic("x"), disabled: gesperrt,
+    title: gesperrt ? "Läuft gerade in diesem Benchmark – erst anhalten" : `Ergebnisse löschen (${dsListe.map((d) => d.name).join(", ")})`,
+    onclick: async () => {
+      if (!confirm(`Ergebnisse von ${name(tag)} in ${dsListe.length === 1 ? "„" + dsListe[0].name + "“" : dsListe.length + " Datensätzen"} löschen? Das lässt sich nicht rückgängig machen.`)) return;
+      try { for (const d of dsListe) await api("api/arena/ergebnis-loeschen", { datensatz: d.id, modell: tag }); } catch (e) { toast(e.message); }
+      AR.mehr.schluessel = ""; AR.laufDaten = {}; await ladeDatensaetze(); zeichneArena(); } });
+}
+
 /* Rangliste: alles zusammen („Gesamt“) oder jeder Durchlauf für sich („Läufe“) */
 AR.rangSicht = (() => { try { return localStorage.getItem("mv-rang-sicht") === "laeufe" ? "laeufe" : "gesamt"; } catch { return "gesamt"; } })();
 AR.laeufe = null; AR.laeufeZeit = 0; AR.laufOffen = new Set(); AR.laufDaten = {};
@@ -1360,12 +1373,12 @@ async function zeichneRanglisteMehrere(liste) {
   if (!zeilen.length) { tausche($("#ar-rang"), kopf, el("div", { class: "leerzustand" }, el("b", {}, "Noch keine Ergebnisse"), "Wähle links Modelle und lass sie auf allen gewählten Datensätzen antreten.")); return; }
   const maxT = Math.max(...zeilen.map((z) => z.schnitt || 0), 0.01);
   const tab = el("div", { class: "rang-scroll" }, el("table", { class: "rang" },
-    el("tr", {}, el("th", {}, "#"), el("th", {}, "Modell"), el("th", {}, "Ø gesamt"), ...liste.map((d) => el("th", { title: d.name }, d.name.length > 18 ? d.name.slice(0, 17) + "…" : d.name)), el("th", {}, "Token"), el("th", {}, "Tok/s")),
+    el("tr", {}, el("th", {}, "#"), el("th", {}, "Modell"), el("th", {}, "Ø gesamt"), ...liste.map((d) => el("th", { title: d.name }, d.name.length > 18 ? d.name.slice(0, 17) + "…" : d.name)), el("th", {}, "Token"), el("th", {}, "Tok/s"), el("th", {}, "")),
     zeilen.map((z, i) => el("tr", { class: z.lade && !z.n ? "lade-weg" : "" }, el("td", {}, z.n === liste.length ? String(i + 1) : "–"),
       el("td", {}, el("span", { class: "nm" }, modellAv(z.tag, "rang-av"), el("b", {}, name(z.tag)),
         z.lade ? ladeMarke(z.lade) : z.n < liste.length ? el("span", { class: "marke vorl", title: "Nicht auf allen gewählten Datensätzen gerechnet – Durchschnitt nur über die vorhandenen" }, `${z.n} von ${liste.length}`) : "", z.lade ? null : abgMarke(z.abg), z.lade ? null : denktMarke(z, RG.g))),
       el("td", {}, el("span", { class: "balken" }, el("i", { style: `width:${Math.round((z.schnitt || 0) / maxT * 90)}px` }), el("b", {}, pz(z.schnitt)))),
-      ...liste.map((d) => { const c = z.je[d.id]; return el("td", { title: c?.lade || (c?.vorl ? "unvollständig" : "") }, c?.lade ? "lädt nicht" : c ? pz(c.wert) + (c.vorl ? "*" : "") : "–"); }), tokZelle(z), tokSZelle(z)))));
+      ...liste.map((d) => { const c = z.je[d.id]; return el("td", { title: c?.lade || (c?.vorl ? "unvollständig" : "") }, c?.lade ? "lädt nicht" : c ? pz(c.wert) + (c.vorl ? "*" : "") : "–"); }), tokZelle(z), tokSZelle(z), el("td", {}, ergebnisWeg(z.tag, liste.filter((d) => z.je[d.id])))))));
   if (RG.schalter) kopf.append(RG.schalter);
   kopf.append(tokGesamt(zeilen));
   tausche($("#ar-rang"), kopf, tab, el("p", { class: "klein", style: "margin:10px 0 0" },
