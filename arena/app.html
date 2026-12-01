@@ -443,6 +443,14 @@ main{padding-bottom:20px}
 .in-stat{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:rgba(232,237,248,.7)}.in-stat b{color:#fff}.in-stat code{color:#fff}
 .in-echt{margin:10px 0 0;font-size:11px;color:rgba(232,237,248,.45);line-height:1.4}
 @media (max-width:900px){.in-buehne,.in-unten{grid-template-columns:1fr}.in-netz{height:220px}}
+.pw{margin-top:14px;padding:12px;border-radius:14px;border:1px solid var(--linie);background:rgba(255,255,255,.55);display:flex;flex-direction:column;gap:7px}
+.pw.warn{border-color:rgba(232,162,0,.45)}
+.pw-kopf{display:flex;flex-direction:column}.pw-kopf b{font-size:14px}.pw-kopf small{font-size:12px;color:var(--ink-3)}
+.pw-wahl{display:flex;align-items:flex-start;gap:9px;text-align:left;border:1px solid var(--linie);background:#fff;border-radius:11px;padding:8px 10px;cursor:pointer;font:inherit;color:inherit}
+.pw-wahl > span:last-child{display:flex;flex-direction:column}.pw-wahl b{font-size:13.5px}.pw-wahl small{font-size:12px;color:var(--ink-3);line-height:1.35}
+.pw-wahl.an{border-color:var(--c1);box-shadow:0 0 0 1px var(--c1) inset}.pw-wahl:disabled{opacity:.5;cursor:not-allowed}
+.pw-punkt{flex:none;width:14px;height:14px;margin-top:2px;border-radius:50%;border:2px solid var(--ink-3)}.pw-wahl.an .pw-punkt{border:4px solid var(--c1)}
+.pw-info{font-size:12px;color:var(--ink-2);display:flex;gap:8px;flex-wrap:wrap;align-items:baseline}.pw-info.fehler{color:#a3262a}
 .lauf-einst{margin-top:10px;border-top:1px solid var(--linie);padding-top:8px;font-size:13.5px}
 .lauf-einst summary{cursor:pointer;color:var(--ink-2);font-weight:600;display:flex;align-items:center;gap:8px;list-style:none}
 .lauf-einst summary::before{content:"›";display:inline-block;transition:transform .15s;font-weight:700}.lauf-einst[open] summary::before{transform:rotate(90deg)}
@@ -962,6 +970,37 @@ function laufEinstellungen() {
     geaendert ? el("button", { class: "cl-link", onclick: () => { AR.grenzen = { ...GRENZE_STD }; try { localStorage.removeItem("mv-grenzen"); } catch {} zeichneArena(); } }, "Auf Standard zurücksetzen") : null);
 }
 
+/* Freie Antworten: mit oder ohne Prüfer-KI? Vor dem Start sichtbar, mit echtem Stand (Schlüssel, Limit, Restguthaben bei OpenRouter) */
+AR.pruefer = (() => { try { return localStorage.getItem("mv-pruefer") !== "aus"; } catch { return true; } })();
+AR.pst = null; AR.pstZeit = 0;
+function prueferStand(frisch) {
+  if (!frisch && AR.pst && Date.now() - AR.pstZeit < 30000) return;
+  AR.pstZeit = Date.now();
+  api("api/pruefer/stand" + (frisch ? "?frisch=1" : "")).then((d) => { const neu = JSON.stringify(d) !== JSON.stringify(AR.pst); AR.pst = d; if (neu && S.tab === "s-vergleich") { $("#ar-links")._html = null; zeichneArena(); } }).catch(() => {});
+}
+const prueferNutzbar = () => !!(AR.pst?.gesetzt && !AR.pst?.gesperrt);
+const prueferAn = () => AR.pruefer && prueferNutzbar();
+function prueferWahl(mitKi) {
+  prueferStand(false);
+  const st = AR.pst, nutzbar = prueferNutzbar(), an = prueferAn();
+  const g = st?.guthaben, geld = (x) => "$" + zahl(x, 2);
+  const info = !st ? "prüfe den Prüfer …"
+    : !st.gesetzt ? "Kein Schlüssel hinterlegt (Zahnrad → Prüfer)."
+    : st.gesperrt ? st.gesperrt
+    : [el("span", { translate: "no" }, `${st.modell} · ${st.anbieter}`),
+       g?.limit != null && g?.rest != null ? el("span", {}, `noch ${geld(g.rest)} von ${geld(g.limit)}`) : g?.verbraucht != null ? el("span", {}, `bisher ${geld(g.verbraucht)} verbraucht`) : null];
+  const wahl = (wert, titel, text, aus) => el("button", { class: "pw-wahl" + ((wert ? an : !an) ? " an" : ""), disabled: aus, "aria-pressed": String(wert ? an : !an),
+    onclick: () => { AR.pruefer = wert; try { localStorage.setItem("mv-pruefer", wert ? "an" : "aus"); } catch {} zeichneArena(); } },
+    el("span", { class: "pw-punkt" }), el("span", {}, el("b", {}, titel), el("small", {}, text)));
+  return el("div", { class: "pw" + (st && !nutzbar ? " warn" : "") },
+    el("div", { class: "pw-kopf" }, el("b", {}, "Freie Antworten bewerten"),
+      el("small", {}, `${mitKi.map((d) => d.name).join(", ")} ${mitKi.length === 1 ? "hat" : "haben"} Fragen ohne feste Antwortform.`)),
+    wahl(true, "Mit Prüfer-KI", "Ein Cloud-Modell vergleicht jede Antwort mit der Soll-Lösung – genau, kostet beim Anbieter.", !nutzbar),
+    wahl(false, "Ohne Prüfer", "Nur geschätzt über Wortüberlappung mit der Soll-Lösung – kostenlos, bei Rechenwegen ungenau.", false),
+    el("div", { class: "pw-info" + (st && !nutzbar ? " fehler" : "") }, info,
+      st?.gesetzt ? el("button", { class: "cl-link", onclick: () => prueferStand(true) }, "neu prüfen") : null));
+}
+
 /* Ranglisten vergleichen immer einen Modus: Direkt, Reasoning usw. werden nicht vermischt
    (sonst zählt bei Modellen, die zusätzlich mit Reasoning gerechnet wurden, ein anderer Durchschnitt) */
 const RANG_GRUPPEN = { direkt: { name: "Direkt", modi: ["antwort", "blind"] }, denken: { name: "Mit Reasoning", modi: ["denken"] },
@@ -1087,8 +1126,6 @@ function zeichneArena() {
       laeuftHier ? el("span", { class: "ma-stand" }, "läuft") : d.id === "demo" ? el("span", { class: "ma-stand" }, "Demo") : "");
   })));
   const mitBew = gewDs.some((d) => !istFragen(d));
-  if (gewDs.some((d) => istFragen(d) && (d.wertungen || []).includes("ki")) && !S.status.pruefer)
-    L.push(el("div", { class: "klein", style: "margin-top:6px" }, "Freie Antworten werden ohne Prüfer-Schlüssel nur geschätzt (Zahnrad → Prüfer)."));
   const mitFragen = gewDs.some((d) => istFragen(d));
   const untertitel = (id) => {   // bei „Mit Werkzeugen“: welche Add-ons aktiv sind
     if (id !== "rechner" && id !== "werkzeuge") return MODI[id].kurz;
@@ -1113,6 +1150,8 @@ function zeichneArena() {
   if (job.laeuft) {
     L.push(el("div", { class: "ma-summe", style: "margin-top:16px" }, "Läuft gerade – den Fortschritt siehst du oben rechts."));
   } else {
+    const mitKi = gewDs.filter((d) => istFragen(d) && (d.wertungen || []).includes("ki"));
+    if (mitKi.length) L.push(prueferWahl(mitKi));
     const n = AR.auswahl.size, fr = !mitBew, modiN = fr ? AR.fmodi.size : AR.modi.size;
     const anz = gewDs.reduce((a, d) => a + n * (istFragen(d) ? AR.fmodi.size : AR.modi.size) * d.antworten, 0);
     L.push(el("div", { class: "ma-summe" }, n && modiN ? [el("b", {}, anz.toLocaleString(LOC())), mehrere ? ` Antworten · ${n} Modell${n === 1 ? "" : "e"} × ${gewDs.length} Datensätze` : fr ? ` Antworten · ${n} × ${modiN > 1 ? modiN + " × " : ""}${ds.antworten} Fragen` : ` Bewertungen · ${n} × ${modiN} × ${ds.antworten}`]
@@ -1122,7 +1161,8 @@ function zeichneArena() {
         onclick: async (ev) => {
           if (AR.neu && !confirm(`Die vorhandenen Ergebnisse von ${n} Modell${n === 1 ? "" : "en"} in ${gewDs.length} Datensatz${gewDs.length === 1 ? "" : "en"} (gewählte Modi) werden gelöscht und komplett neu gerechnet. Fortfahren?`)) return;
           ev.currentTarget.disabled = true; AR.meldung = null;
-          try { await api("api/arena/start", { datensaetze: gewDs.map((d) => d.id), modelle: [...AR.auswahl], modi: [...AR.modi, ...AR.fmodi], neu: !!AR.neu, grenzen: AR.grenzen }); AR.neu = false; AR.mehr.schluessel = ""; } catch (e) { AR.meldung = e.message; }
+          const mitPruefer = gewDs.some((d) => istFragen(d) && (d.wertungen || []).includes("ki")) ? prueferAn() : undefined;
+          try { await api("api/arena/start", { datensaetze: gewDs.map((d) => d.id), modelle: [...AR.auswahl], modi: [...AR.modi, ...AR.fmodi], neu: !!AR.neu, grenzen: AR.grenzen, pruefer: mitPruefer }); AR.neu = false; AR.mehr.schluessel = ""; } catch (e) { AR.meldung = e.message; }
           await ladeDatensaetze(); zeichneArena(); } }),
       el("label", { class: "neu-rechnen" + (AR.neu ? " an" : ""), title: "Sonst geht es bei schon gerechneten Modellen dort weiter, wo sie aufgehört haben" },
         el("input", { type: "checkbox", checked: !!AR.neu, onchange: (ev) => { AR.neu = ev.target.checked; zeichneArena(); } }),
@@ -1149,7 +1189,7 @@ function zeichneLauf(job) {
     el("div", { class: "al-kopf" },
       el("span", { class: "al-puls" }),
       el("div", { class: "al-titel" }, el("b", {}, haelt ? "Wird angehalten …" : "Benchmark läuft"),
-        el("span", {}, haelt ? `${name(job.modell)} wird gestoppt – die laufende Antwort wird abgebrochen und nicht gewertet, alles bisher Gerechnete bleibt gespeichert.` : `${name(job.modell)} · ${job.modus ? MODI[job.modus].name : "startet …"}`)),
+        el("span", { title: job.pruefer === false ? "Freie Antworten werden in diesem Lauf ohne Prüfer-KI nur geschätzt" : "" }, haelt ? `${name(job.modell)} wird gestoppt – die laufende Antwort wird abgebrochen und nicht gewertet, alles bisher Gerechnete bleibt gespeichert.` : `${name(job.modell)} · ${job.modus ? MODI[job.modus].name : "startet …"}`)),
       el("div", { class: "al-prozent" }, el("b", {}, Math.floor(p * 100) + " %"), el("small", {}, job.rest_s ? restText(job.rest_s) : "Restzeit wird berechnet …"))),
     el("div", { class: "fortschritt al-balken" }, el("i", { style: `width:${p * 100}%` })),
     el("div", { class: "al-fuss" },

@@ -638,6 +638,7 @@ def _lauf_alle(plaene: list, modelle: list[str]):
         JOB["laeuft"] = False
         _stopp.clear()
         kern.setze_grenzen(None)   # Grenzen gelten nur für diesen Lauf (Chat/Pipeline wieder mit Standardwerten)
+        fr.MIT_PRUEFER = True
         innen.LIVE["aktiv"] = False
 
 
@@ -664,7 +665,7 @@ def verwerfe(ds: str, tag: str, modi: tuple):
         p.unlink(missing_ok=True)
 
 
-def starte(ds, modelle: list[str], modi: list[str] | None = None, neu: bool = False, grenzen: dict | None = None) -> dict:
+def starte(ds, modelle: list[str], modi: list[str] | None = None, neu: bool = False, grenzen: dict | None = None, pruefer: bool | None = None) -> dict:
     """ds: ein Datensatz oder eine Liste von Datensätzen (laufen nacheinander). neu: vorhandene Ergebnisse vorher verwerfen.
     grenzen: Token-Grenzen je Antwort für diesen Lauf ({"antwort": n, "denken": m}), sonst Standard."""
     liste = [ds] if isinstance(ds, str) else list(dict.fromkeys(ds))
@@ -686,8 +687,10 @@ def starte(ds, modelle: list[str], modi: list[str] | None = None, neu: bool = Fa
             raise RuntimeError(f"Es läuft schon ein Durchlauf ({JOB.get('modell')}).")
         _stopp.clear()
         g = kern.setze_grenzen(grenzen)
+        fr.MIT_PRUEFER = pruefer is not False   # ohne Angabe wie bisher: mit Prüfer, falls ein Schlüssel da ist
         JOB.clear()
         JOB["grenzen"] = g
+        JOB["pruefer"] = fr.MIT_PRUEFER
         JOB.update(laeuft=True, datensatz=liste[0], datensaetze=liste, ds_nr=1, modelle=list(modelle), modi=list(plaene[0][1]), nr=1, modell=modelle[0], modus=None,
                    i=erledigt, n=n, typ="fragen" if set(plaene[0][1]) <= set(FRAGEN_MODI) else "bewertung",
                    start=time.time(), start_i=erledigt, fehler=None)
@@ -741,7 +744,7 @@ def auswerten(d: dict, eintraege: list[dict]) -> dict:
 
 
 def status() -> dict:
-    j = {k: JOB.get(k) for k in ("laeuft", "stoppt", "live", "tok_lauf", "datensatz", "datensaetze", "ds_nr", "modelle", "modi", "nr", "modell", "modus", "i", "n", "fehler", "grenzen", "ende")}
+    j = {k: JOB.get(k) for k in ("laeuft", "stoppt", "live", "tok_lauf", "datensatz", "datensaetze", "ds_nr", "modelle", "modi", "nr", "modell", "modus", "i", "n", "fehler", "grenzen", "ende", "pruefer")}
     from arena import pruefer
     j["pruefer_fehler"] = pruefer.gesperrt()   # z. B. Guthaben-Limit erreicht – freie Antworten werden dann nur geschätzt
     if JOB.get("laeuft") and JOB.get("i", 0) > JOB.get("start_i", 0):

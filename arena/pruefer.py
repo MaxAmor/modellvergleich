@@ -42,6 +42,32 @@ def _dauerfehler(code: int, text: str) -> str | None:
     return None
 
 
+_stand = {"zeit": 0.0, "wert": None}
+
+
+def stand(frisch: bool = False) -> dict:
+    """Für die Anzeige vor einem Lauf: Schlüssel da? Modell, Anbieter, gesperrt (Limit) und – bei OpenRouter – echtes Restguthaben."""
+    from urllib.parse import urlparse
+    url = einstellungen.get("pruefer_url") or ""
+    aus = {"gesetzt": bool(schluessel()), "modell": modell(), "anbieter": urlparse(url).hostname, "gesperrt": gesperrt(), "guthaben": None}
+    if aus["gesetzt"] and "openrouter.ai" in url:
+        if frisch or time.time() - _stand["zeit"] > 60:
+            try:   # OpenRouter: /api/v1/key liefert Limit und Verbrauch dieses Schlüssels
+                req = urllib.request.Request(url.split("/api/")[0] + "/api/v1/key", headers={"Authorization": f"Bearer {schluessel()}"})
+                with urllib.request.urlopen(req, timeout=8) as r:
+                    d = json.load(r).get("data") or {}
+                lim, rest = d.get("limit"), d.get("limit_remaining")
+                _stand.update(wert={"limit": lim, "rest": rest, "verbraucht": d.get("usage")})
+                if lim is not None and rest is not None and rest <= 0.001:
+                    SPERRE.update(bis=time.time() + 600, grund=f"Limit des Schlüssels aufgebraucht ({d.get('usage', 0):.2f} von {lim:.2f} $)")
+            except Exception:
+                _stand.update(wert=None)
+            _stand["zeit"] = time.time()
+        aus["guthaben"] = _stand["wert"]
+        aus["gesperrt"] = gesperrt()
+    return aus
+
+
 def _anfrage(body: dict, k: str) -> dict:
     req = urllib.request.Request(einstellungen.get("pruefer_url"), data=json.dumps(body).encode(), headers={
         "Authorization": f"Bearer {k}", "Content-Type": "application/json", "X-Title": "Modellvergleich"})

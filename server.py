@@ -642,6 +642,9 @@ class Handler(BaseHTTPRequestHandler):
         if pfad == "/api/gpu":
             g = gpu_status()
             return self._json(200 if g else 404, g or {"fehler": "keine Auslastung verfügbar (GPU-Modus oder GPU-Server, siehe Einrichtung)"})
+        if pfad == "/api/pruefer/stand":    # vor einem Lauf: Prüfer verfügbar? (Schlüssel, Limit, Restguthaben)
+            from arena import pruefer
+            return self._json(200, pruefer.stand("frisch=1" in self.path))
         if pfad == "/api/innen/live":       # Blick ins Modell: Token mit Wahrscheinlichkeiten seit Nummer „seit“
             try:
                 seit = int((parse_qs(urlparse(self.path).query).get("seit") or ["0"])[0])
@@ -932,7 +935,7 @@ class Handler(BaseHTTPRequestHandler):
                 if fehlt:
                     return self._json(400, {"fehler": f"Nicht in deinem Ollama installiert: {', '.join(fehlt)}"})
                 dsl = [str(x) for x in (d.get("datensaetze") or [])][:50] or str(d.get("datensatz") or "demo")
-                return self._json(200, hf.starte(dsl, modelle, [str(x) for x in (d.get("modi") or [])], neu=d.get("neu") is True, grenzen=d.get("grenzen") if isinstance(d.get("grenzen"), dict) else None))
+                return self._json(200, hf.starte(dsl, modelle, [str(x) for x in (d.get("modi") or [])], neu=d.get("neu") is True, grenzen=d.get("grenzen") if isinstance(d.get("grenzen"), dict) else None, pruefer=d.get("pruefer") if isinstance(d.get("pruefer"), bool) else None))
             if pfad == "/api/arena/stopp":
                 hf.stoppe()
                 return self._json(200, hf.status())

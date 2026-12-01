@@ -361,6 +361,11 @@
     "Ollama kann das bei diesem Modell nicht abschalten – im Vergleich mit Modellen, die sofort antworten, hat es also mehr Rechenzeit.": "Ollama can’t turn this off for this model – compared with models that answer right away it gets more compute.",
     "Prüfer nicht verfügbar – freie Antworten werden gerade nur geschätzt. ": "Grader unavailable – free answers are currently only estimated. ",
     "Schlüssel oder Limit beim Anbieter prüfen (Zahnrad → Prüfer); geschätzte Antworten sind in der Rangliste markiert.": "Check the key or the limit at the provider (gear → Grader); estimated answers are marked in the ranking.",
+    "Freie Antworten bewerten": "Grading free answers", "Mit Prüfer-KI": "With AI grader", "Ohne Prüfer": "Without grader", "neu prüfen": "check again",
+    "prüfe den Prüfer …": "checking the grader …", "Kein Schlüssel hinterlegt (Zahnrad → Prüfer).": "No key stored (gear → Grader).",
+    "Ein Cloud-Modell vergleicht jede Antwort mit der Soll-Lösung – genau, kostet beim Anbieter.": "A cloud model compares every answer with the reference solution – accurate, costs money at the provider.",
+    "Nur geschätzt über Wortüberlappung mit der Soll-Lösung – kostenlos, bei Rechenwegen ungenau.": "Only estimated via word overlap with the reference solution – free, inaccurate for worked solutions.",
+    "Freie Antworten werden in diesem Lauf ohne Prüfer-KI nur geschätzt": "Free answers are only estimated without AI grader in this run",
     "Keine Antwort (leer)": "No answer (empty)",
     " – älteres Modell, neuere sind meist besser": " – older model, newer ones are usually better", "Modell hat keinen Reasoning-Modus": "Model has no reasoning mode", "Modell kann keine Bilder lesen": "Model can’t read images",
   };
@@ -471,6 +476,9 @@
     [/^(.+) · ([A-Z0-9_?]+)$/, "$1 · $2", true],
     [/^ab Token (.+) dieser Antwort$/, "from token $1 of this answer"],
     [/^In (\d+) % der (\d+) gezählten Antworten hat das Modell im Modus „Direkt“ erst nachgedacht \(Ø (.+) Denk-Token\)\. (.*)$/, "In $1 % of the $2 counted answers the model thought first in “Direct” mode (Ø $3 thinking tokens). $4", true],
+    [/^(.+) (hat|haben) Fragen ohne feste Antwortform\.$/, "$1 contain(s) questions without a fixed answer format."],
+    [/^noch \$(.+) von \$(.+)$/, "$$1 of $$2 left"], [/^bisher \$(.+) verbraucht$/, "$$1 used so far"],
+    [/^Limit des Schlüssels aufgebraucht \((.+) von (.+) \$\)$/, "The key’s limit is used up ($1 of $2 $)"],
     [/^Bewertungen · (.+)$/, "gradings · $1"], [/^· ([\d.,]+) Antworten$/, "· $1 answers"], [/^(.+) Mrd\. Parameter$/, "$1 B parameters"],
     [/^(.+) · (\d+) P\. · (\d+) Antworten$/, "$1 · $2 pts. · $3 answers"], [/^Restzeit: (.+)$/, "Time left: $1"],
   ];

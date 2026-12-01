@@ -154,7 +154,7 @@ def werte(f: dict, ist: str) -> dict:
         return {"richtig": bool(_norm(soll)) and _norm(soll) in _norm(ist), "wertung": w, "erklaerung": f"„{soll}“ in der Antwort?"}
     # ki: Prüfer, sonst Schätzung über Wortüberlappung
     from arena import pruefer
-    if pruefer.schluessel():
+    if MIT_PRUEFER and pruefer.schluessel():
         try:
             u = pruefer.urteil_frage(f, ist)
             return {"richtig": bool(u.get("richtig")), "wertung": w, "erklaerung": u.get("begruendung") or "Prüfer-KI"}
@@ -167,6 +167,9 @@ def werte(f: dict, ist: str) -> dict:
 
 
 # ---------------------------------------------------------------- Fragen stellen
+# Freie Antworten mit Prüfer-KI bewerten? Im Benchmark legt das fest, wer den Lauf startet; sonst an (falls Schlüssel da)
+MIT_PRUEFER = True
+
 SYSTEM = "Du beantwortest Fragen korrekt und knapp. Antworte ausschließlich mit JSON."
 SCHEMA = {"type": "object", "properties": {"antwort": {"type": "string"}}, "required": ["antwort"]}
 
