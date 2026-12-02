@@ -10,10 +10,13 @@
   const T = (s) => (window.I18N ? window.I18N.t(s) : s);
   const fmt = (x, n = 0) => x == null || !isFinite(x) ? String(x) : Number(x).toLocaleString(window.I18N?.locale || "de-DE", { maximumFractionDigits: n, minimumFractionDigits: n });
   const big = (x) => x >= 1e9 ? fmt(x / 1e9, 1) + " Mrd." : x >= 1e6 ? fmt(x / 1e6, 1) + " Mio." : x >= 1e4 ? fmt(x / 1e3, 0) + " Tsd." : fmt(x);
-  const exact = (v) => !isFinite(v) ? (v > 0 ? "+∞" : v < 0 ? "−∞" : "NaN") : Math.abs(v) >= 1e-4 && Math.abs(v) < 1e6 ? v.toPrecision(8).replace(/\.?0+$/, "") : v.toExponential(6);
+  const exact = (v) => v === 0 ? "0" : !isFinite(v) ? (v > 0 ? "+∞" : v < 0 ? "−∞" : "NaN") : Math.abs(v) >= 1e-4 && Math.abs(v) < 1e6 ? v.toPrecision(8).replace(/\.?0+$/, "") : v.toExponential(6);
   const visibleText = (t) => (t ?? "").replace(/\n/g, "⏎").replace(/\t/g, "⇥").replace(/^ /, "·") || "∅";
   // how x was rounded before the product: the engine tries each rounding and keeps the one that reproduces the model's values
-  const ROUNDING = { q8_1: "8 Bit in Blöcken à 32", q8_K: "8 Bit in Blöcken à 256", f16: "16 Bit (fp16)", bf16: "16 Bit (bf16)" };
+  const ROUNDING = { q8_1: "8 Bit in Blöcken à 32", q8_1_mmq: "8 Bit in Blöcken à 32", q8_1_mmq_h: "8 Bit in Blöcken à 32", q8_1_mmq_offset: "8 Bit in Blöcken à 32",
+    q8_K: "8 Bit in Blöcken à 256", f16: "16 Bit (fp16)", "f16+W16": "16 Bit (fp16)", bf16: "16 Bit (bf16)", tf32: "TF32 (Tensor-Kerne)", tf32_cut: "TF32 (Tensor-Kerne)" };
+  // the graphics card's own rounding term (several tokens at once, formats with an offset per block): part of the sum, never a line
+  const kernelNote = (row) => row?.kernel ? [" ", el("span", {}, "davon Rundung der Grafikkarte:"), " ", el("span", { translate: "no" }, exact(row.kernel))] : [];
   const tok = (t) => el("span", { translate: "no", class: "nv-q" }, "„" + visibleText(t) + "“");
   const SPEEDS = [[1, "1×"], [0.25, "¼×"], [0.05, "1/20×"], [0.01, "1/100×"], [0.002, "1/500×"]];
   const CELL_ROWS = 10;            // squares per node block, vertically
@@ -156,10 +159,15 @@
 
   async function poll() {
     clearTimeout(N.pollTimer);
-    if (!active()) return;
+    if (!polling()) return;
     try {
       const j = await api(`api/net/session?since=${N.steps.length}&schemas=${N.schemas.length}`);
-      if (j.session !== N.session) { if (j.session > N.session) resetSession(j.session); else return schedule(); }
+      if (j.session !== N.session) {
+        if (j.session < N.session) return schedule();
+        // the engine has moved on (freed the model after a long pause, or another answer started): a bubble still waiting ends here
+        if (N.onText && j.session > N.session) { const done = N.onText; N.onText = null; done(N.text, "stopped", true); }
+        resetSession(j.session);
+      }
       for (const sc of j.schemas) N.schemas[sc.id] = sc.nodes;
       if (j.schemas.length && N.view === "neurons") renderNeuronBar();
       for (const s of j.steps) N.steps[s.i] = s;
@@ -175,7 +183,7 @@
   const joinBytes = (steps) => { const hex = steps.map((s) => s.chosen_hex || "").join(""), b = new Uint8Array(hex.length / 2);
     for (let k = 0; k < b.length; k++) b[k] = parseInt(hex.substr(k * 2, 2), 16); return new TextDecoder().decode(b); };
   const isEnd = (s) => /^<\|.*\|>$|^<\/?s>$|^<end_of_turn>$|^<eos>$/.test(s.chosen);
-  function schedule() { if (active()) N.pollTimer = setTimeout(poll, N.status === "running" || N.status === "starting" ? POLL_MS : 2500); }
+  function schedule() { if (polling()) N.pollTimer = setTimeout(poll, N.status === "running" || N.status === "starting" ? POLL_MS : 2500); }
   function resetSession(id) {
     Object.assign(N, { session: id, steps: [], schemas: [], layouts: {}, cache: new Map(), inflight: new Map(), pos: null, selected: null, detail: null, verified: 0, recomputed: 0, failed: 0, text: "",
       traces: new Map(), traceBusy: false, lastTrace: null, focus: null, depth: null });
@@ -218,6 +226,8 @@
   }
   function wake() { if (active() && !N.raf) { N.lastFrame = 0; N.raf = requestAnimationFrame(tick); } }
   const active = () => N.on && N.inView && !document.hidden;
+  // while a chat bubble waits for its answer, the text keeps coming even if the view is scrolled away or the tab is in the background
+  const polling = () => N.on && (!!N.onText || (N.inView && !document.hidden));
   function seek(step, t = 0, keepPlaying = true) {
     const p = N.play; p.step = Math.max(0, Math.min(N.steps.length - 1, step)); p.t = t; p.live = false; if (!keepPlaying) p.playing = false;
     overview(p.step, true).then(() => { N.dirty = true; });
@@ -237,7 +247,7 @@
   function setView(v) {
     N.view = v; try { localStorage.setItem("mv-net-mode", v); } catch {}
     N.canvas.hidden = v !== "grid"; N.ncv.hidden = v !== "neurons"; N.dcv.hidden = v !== "depth"; N.nbar.hidden = v !== "neurons"; N.tip.hidden = true;
-    N.viewBtns.forEach((b) => b.classList.toggle("on", b.dataset.v === v));
+    N.viewBtns.forEach((b) => { b.classList.toggle("on", b.dataset.v === v); b.setAttribute("aria-pressed", String(b.dataset.v === v)); });
     if (v === "neurons") renderNeuronBar();
     N.dirty = true; wake();
   }
@@ -427,7 +437,8 @@
     const s = N.statusEl; if (!s) return;
     const proof = N.recomputed ? `${N.verified} von ${N.recomputed} nachgerechneten Schritten bitgleich` + (N.failed ? ` · ${N.failed} abweichend!` : "") : "";
     const where = N.gpuLayers == null ? "" : N.gpuLayers === 0 ? "rechnet auf dem Prozessor (Grafikspeicher belegt)" : N.gpuLayers < 99 ? `${N.gpuLayers} Schichten auf der Grafikkarte, Rest Prozessor` : "";
-    const parts = N.error ? [N.error] : [N.status === "idle" || !N.status ? N.engineInfo : "", { idle: "bereit", starting: "lädt das Modell …", running: "rechnet und schreibt mit …", finished: "fertig", stopped: "angehalten", error: "Fehler" }[N.status] || N.status, where.replace(/^ · /, ""), proof].filter(Boolean);
+    const trimmed = N.trimmed ? (N.trimmed === 1 ? "die älteste Nachricht passt nicht mehr in den Kontext – ausgelassen" : `die ${N.trimmed} ältesten Nachrichten passen nicht mehr in den Kontext – ausgelassen`) : "";
+    const parts = N.error ? [N.error] : [N.status === "idle" || !N.status ? N.engineInfo : "", trimmed, { idle: "bereit", starting: "lädt das Modell …", running: "rechnet und schreibt mit …", finished: "fertig", stopped: "angehalten", error: "Fehler" }[N.status] || N.status, where.replace(/^ · /, ""), proof].filter(Boolean);
     s.replaceChildren(...parts.flatMap((x, k) => [k ? " · " : "", el("span", {}, x)]));
     s.className = "nv-status" + (N.error ? " err" : "");
   }
@@ -459,7 +470,9 @@
   }
   const traceKey = (step) => `${N.session}:${step}:${effectiveTarget(step) ?? "out"}:${N.focus ? N.focus.name + "/" + N.focus.ids.join(",") : ""}`;
   async function buildTrace(step, target) {
-    const s = N.steps[step], nodes = N.schemas[s.schema], pos = stepPos(step), q = `step=${step}&pos=${pos}`;
+    const s = N.steps[step], nodes = N.schemas[s.schema], pos = stepPos(step), q = `step=${step}&pos=${pos}`, session = N.session;
+    // hidden, off screen or a new answer: no further request for this trace
+    const api = (url) => active() && N.session === session ? window.api(url) : Promise.reject(new Error("abgebrochen"));
     let cur = resolveTarget(nodes, target);
     if (cur < 0) return { step, error: "In diesem Schritt gibt es kein Produkt mit Gewichten." };
     const fromFocus = N.focus && nodes[cur].name === N.focus.name, isOut = !fromFocus && target == null;
@@ -512,6 +525,7 @@
     buildTrace(step, effectiveTarget(step)).then((t) => t, (e) => ({ step, error: e.message, retryAt: performance.now() + (e.message.startsWith("busy") ? 1500 : 4000) }))
       .then((t) => {
         N.traceBusy = false; if (session !== N.session) return;
+        if (t.error === "abgebrochen") { N.traces.delete(key); return; }   // stopped while hidden: build again when visible
         N.traces.set(key, t); while (N.traces.size > TRACE_CACHE) N.traces.delete(N.traces.keys().next().value);
         if (!t.error) N.lastTrace = t;
         N.dirty = true;
@@ -582,9 +596,11 @@
     shown.cols.forEach((col, k) => {
       const G = geo[k], n = nodes[col.node], on = ready(col.node), tt = nodeTitle(n), row = rows[col.node];
       g.textAlign = "center"; g.fillStyle = on ? "#e8edf8" : "#59627a"; g.font = "600 11px system-ui";
-      const colW = geo.length > 1 ? geo[1].x - geo[0].x : W, tw = Math.max(40, Math.min(120, colW - 8)), hx = Math.max(tw / 2 + 4, Math.min(W - tw / 2 - 4, G.x));
-      g.fillText(clip(g, T(tt.title), tw), hx, 18);
-      g.font = "10px system-ui"; g.fillStyle = "#8a97b8"; g.fillText(clip(g, T(rowLabel(row)) + " · " + fmt(sliceCount(n, stepPos(shown.step))), tw), hx, 32);
+      // narrow (phone): the titles take turns on two lines, each gets the width of two columns; the detail line is left out
+      const colW = geo.length > 1 ? geo[1].x - geo[0].x : W, narrow = colW < 48;
+      const tw = narrow ? Math.max(20, 2 * colW - 6) : Math.min(120, colW - 8), hx = Math.max(tw / 2 + 4, Math.min(W - tw / 2 - 4, G.x));
+      g.fillText(clip(g, T(tt.title), tw), hx, narrow && k % 2 ? 32 : 18);
+      if (!narrow) { g.font = "10px system-ui"; g.fillStyle = "#8a97b8"; g.fillText(clip(g, T(rowLabel(row)) + " · " + fmt(sliceCount(n, stepPos(shown.step))), tw), hx, 32); }
       col.ids.forEach((id, r) => {
         const y = G.ys[r], v = col.values[r] ?? 0, hot = hv && hv.k === k && hv.r === r;
         if (on) { g.save(); g.shadowColor = ncolor(v, col.max, 0.9); g.shadowBlur = 10 * Math.pow(Math.abs(v) / col.max, 0.6); g.fillStyle = ncolor(v, col.max); g.beginPath(); g.arc(G.x, y, G.r + (hot ? 2 : 0), 0, 7); g.fill(); g.restore(); }
@@ -623,7 +639,7 @@
     const nodes = N.schemas[N.steps[step].schema], rows = rowOf(nodes), end = Math.max(...times);
     let i = times.findIndex((t) => t > revealT); if (i < 0) i = times.length - 1;
     const text = `${T("Rechenzeit")} ${fmt(Math.min(revealT, end) * 1000, 2)} / ${fmt(end * 1000, 2)} ms · ${T("gerade")}: ${T(rowLabel(rows[i]))} · ${T(nodeTitle(nodes[i]).title)}`;
-    g.save(); g.font = "600 12px system-ui"; g.textAlign = align; g.fillStyle = "#ffd27a"; g.fillText(text, align === "center" ? W / 2 : W - 12, y); g.restore();
+    g.save(); g.font = "600 12px system-ui"; g.textAlign = align; g.fillStyle = "#ffd27a"; g.fillText(clip(g, text, W - 24), align === "center" ? W / 2 : W - 12, y); g.restore();
   }
   function clip(g, text, w) { if (g.measureText(text).width <= w) return text; let s = text; while (s.length > 1 && g.measureText(s + "…").width > w) s = s.slice(0, -1); return s + "…"; }
   function neuronAt(ev) {
@@ -644,7 +660,7 @@
     } else parts.push(el("div", {}, el("span", {}, "Neuron"), " ", el("b", { translate: "no" }, "#" + id), " · ", el("span", {}, "Wert"), " ", el("b", { translate: "no" }, exact(v))));
     const sum = col.sums?.[h.r], inLink = t.links[h.k - 1];
     if (sum && inLink?.kind === "w") parts.push(el("small", {}, el("span", {}, `= Summe aus ${fmt(inLink.K)} Beiträgen (Gewicht × Eingang).`), " ",
-      el("span", {}, `Die ${t.cols[h.k - 1].ids.length} Linien links sind die stärksten (${fmt(100 * sum.shown_abs / sum.abs_total, 0)} % des Betrags), alle übrigen zusammen:`), " ", el("span", { translate: "no" }, exact(sum.rest)), ". ",
+      el("span", {}, `Die ${t.cols[h.k - 1].ids.length} Linien links sind die stärksten (${fmt(100 * sum.shown_abs / sum.abs_total, 0)} % des Betrags), alle übrigen zusammen:`), " ", el("span", { translate: "no" }, exact(sum.rest)), ...kernelNote(sum), ". ",
       el("span", {}, "Nachgerechnet:"), " ", el("span", { translate: "no" }, exact(sum.sum)), " ", Math.abs(sum.sum - sum.y) > 1e-6 * Math.max(1, sum.abs_total) ? el("span", {}, `(Grafikkarte rundet anders: Abweichung ${exact(sum.sum - sum.y)})`) : el("span", {}, "✓ genau der Wert des Modells")));
     const outLink = t.links[h.k];
     if (outLink?.kind === "w" && outLink.rounding !== "keine") parts.push(el("small", {}, el("span", {}, `Für das Produkt rundet llama.cpp diesen Wert auf ${ROUNDING[outLink.rounding] || outLink.rounding} (aus den Zahlen des Modells ermittelt):`), " ", el("span", { translate: "no" }, exact(outLink.xq[h.r]))));
@@ -749,7 +765,8 @@
     parts.forEach((p, k) => tiles.append(el("button", { class: "nv-tile " + (p.c >= 0 ? "pos" : "neg"), onclick: (ev) => { if (used.has(k)) used.delete(k); else used.add(k); ev.currentTarget.classList.toggle("on"); update(); } },
       el("small", { translate: "no" }, "#" + p.i), el("span", { translate: "no" }, `${exact(p.w).slice(0, 7)} × ${exact(p.x).slice(0, 7)}`), el("b", { translate: "no" }, (p.c >= 0 ? "+" : "") + exact(p.c).slice(0, 8)))));
     tiles.append(el("button", { class: "nv-tile rest", onclick: (ev) => { restUsed = !restUsed; ev.currentTarget.classList.toggle("on"); update(); } },
-      el("small", {}, `alle übrigen ${fmt(j.in_features - parts.length)}`), el("span", {}, "zusammen"), el("b", { translate: "no" }, (row.rest >= 0 ? "+" : "") + exact(row.rest).slice(0, 8))));
+      el("small", {}, `alle übrigen ${fmt(j.in_features - parts.length)}`), el("span", {}, "zusammen"), el("b", { translate: "no" }, (row.rest >= 0 ? "+" : "") + exact(row.rest).slice(0, 8)),
+      row.kernel ? el("small", {}, el("span", {}, "inkl. Rundung der Grafikkarte"), " ", el("span", { translate: "no" }, exact(row.kernel).slice(0, 9))) : null));
     box.replaceChildren(el("p", {}, el("span", {}, "Das Modell gibt dem Token"), " ", tok(s.candidates[0].text), " ", el("span", {}, "den Wert (Logit)"), " ", el("b", { translate: "no" }, exact(row.y)), ". ",
       el("span", {}, `Der entsteht aus ${fmt(j.in_features)} Multiplikationen: jedes Neuron des Endzustands mal sein Gewicht für dieses Token. Tippe die Beiträge an und addiere selbst – das sind die echten Zahlen.`)), tiles, bar, status);
     requestAnimationFrame(update);
@@ -775,12 +792,20 @@
 
   /* ---------------------------------------------------------------- info: explained with the real data of this step */
   async function openInfo() {
-    const s = N.steps[N.play.step], ov = cached(N.play.step), nodes = s ? N.schemas[s.schema] : null;
+    const step = N.play.step, s = N.steps[step], nodes = s ? N.schemas[s.schema] : null;
     const box = el("div", { class: "nv-info" }); N.infoBox.replaceChildren(box); N.infoBox.hidden = false;
+    // the numbers of this step may not be loaded yet (the view was out of sight while the answer came)
+    let ov = cached(step);
+    if (s && !ov) {
+      box.append(el("button", { class: "nv-x", onclick: () => { N.infoBox.hidden = true; } }, "×"), el("p", { class: "nv-muted" }, "lädt …"));
+      ov = await overview(step, true);
+      if (N.infoBox.firstChild !== box || N.infoBox.hidden) return;   // closed or opened again meanwhile
+      box.replaceChildren();
+    }
     const close = el("button", { class: "nv-x", onclick: () => { N.infoBox.hidden = true; } }, "×");
     const section = (title, ...body) => el("section", {}, el("h4", {}, title), ...body);
     if (!s || !ov) { box.append(close, section("Blick ins Netz", el("p", {}, "Stell zuerst eine Frage. Alle Erklärungen hier zeigen dann die echten Zahlen des gerade gewählten Tokens."))); return; }
-    const pos = stepPos(N.play.step), total = nodes.reduce((a, n) => a + sliceCount(n, pos), 0), lay = currentLayout(N.play.step);
+    const pos = stepPos(step), total = nodes.reduce((a, n) => a + sliceCount(n, pos), 0), lay = currentLayout(step);
     // 1: what one square is – a real node of this step, magnified
     const sample = nodes.findIndex((n) => /ffn_swiglu|ffn_geglu/.test(n.base)) >= 0 ? nodes.findIndex((n) => /ffn_swiglu|ffn_geglu/.test(n.base)) : nodes.findIndex((n) => n.op === "MUL_MAT");
     const zoom = el("canvas", { class: "nv-zoom" }); drawNode(zoom, ov, sample, 6);
@@ -816,9 +841,9 @@
     const ai = nodes.findIndex((n) => n.op === "SOFT_MAX" && N.schemas[s.schema][nodes.indexOf(n)]);
     if (ai < 0) { att.replaceChildren(el("p", {}, "Dieses Modell hat in diesem Schritt keine Softmax-Attention (z. B. nur Zustands-Schichten).")); return; }
     try {
-      const r = await fetch(`api/net/values?step=${N.play.step}&node=${ai}&pos=${pos}&from=0&count=4194304`, { cache: "no-store" });
+      const r = await fetch(`api/net/values?step=${step}&node=${ai}&pos=${pos}&from=0&count=4194304`, { cache: "no-store" });
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Fehler " + r.status);
-      const v = new Float32Array(await r.arrayBuffer()), n = nodes[ai], ctx = contextTokens(N.play.step), keys = n.ne[0], heads = v.length / keys;
+      const v = new Float32Array(await r.arrayBuffer()), n = nodes[ai], ctx = contextTokens(step), keys = n.ne[0], heads = v.length / keys;
       const used = Math.min(ctx.length, keys), cv = el("canvas", { class: "nv-att" }), cell = Math.max(4, Math.min(18, Math.floor(620 / used)));
       cv.width = used * cell; cv.height = heads * 14 + 70; const g = cv.getContext("2d");
       for (let h = 0; h < heads; h++) for (let k = 0; k < used; k++) { const w = v[h * keys + k]; const a = Math.pow(Math.max(0, w), 0.5); g.fillStyle = `rgba(255,176,72,${a})`; g.fillRect(k * cell, h * 14, cell - 1, 13); }
@@ -910,7 +935,9 @@
         clearInterval(N.keepTimer); N.keepTimer = setInterval(() => { if (active()) api(`api/net/session?since=${N.steps.length}&schemas=${N.schemas.length}`).catch(() => {}); }, KEEPALIVE_MS);
       } else {
         clearTimeout(N.pollTimer); clearInterval(N.keepTimer); if (N.raf) cancelAnimationFrame(N.raf); N.raf = 0;
-        api("api/net/unload", {}).catch(() => {});
+        api("api/net/unload", {}).catch(() => {});   // also stops an answer that is still being written
+        // a chat bubble waiting for this answer ends with what was written so far (else it waits forever)
+        if (N.onText) { const done = N.onText; N.onText = null; done(N.text, "stopped", true); }
         resetSession(N.session); N.session = 0;
       }
     },
@@ -920,7 +947,7 @@
       N.error = ""; N.status = "starting"; renderStatus();
       api("api/model-view/architecture?model=" + encodeURIComponent(model)).then((a) => { N.arch = a; N.dirty = true; }).catch(() => { N.arch = null; });
       const j = await api("api/net/session", { model, messages, system, think, max_tokens });
-      resetSession(j.session); N.model = model; N.onText = onText; N.status = "starting"; N.gpuLayers = j.gpu_layers_used;
+      resetSession(j.session); N.model = model; N.onText = onText; N.status = "starting"; N.gpuLayers = j.gpu_layers_used; N.trimmed = j.trimmed_messages || 0;
       N.speedSel.value = "1"; N.play.speed = 1;
       poll(); wake();
       return j;

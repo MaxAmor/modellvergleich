@@ -59,6 +59,8 @@ def _call(path: str, body: dict | None = None, timeout: float = TIMEOUT_S) -> tu
                 message = str(error)
         raise EngineError(error.code, message) from None
     except (urllib.error.URLError, OSError) as error:
+        if isinstance(error, TimeoutError) or isinstance(getattr(error, "reason", None), TimeoutError):
+            raise EngineError(504, "Die Blick-Engine antwortet nicht rechtzeitig – sie lädt vermutlich noch das Modell. Gleich noch einmal versuchen.") from None
         raise EngineError(503, f"Blick-Engine nicht erreichbar unter {engine_url()} ({getattr(error, 'reason', error)})") from None
 
 
@@ -93,7 +95,7 @@ def start(model: str, messages, max_tokens, think: bool, system: str = "") -> di
     if system:
         clean.insert(0, {"role": "system", "content": system[:MAX_PROMPT_CHARS]})
     return _json("/session", {"model": model, "messages": clean, "max_tokens": _int(max_tokens, 200, 1, MAX_TOKENS), "think": bool(think)},
-                 timeout=180)   # the first call loads the model
+                 timeout=900)   # the first call loads the model: large models, slow disks or the CPU fallback take minutes
 
 
 def session(since, schemas) -> dict:

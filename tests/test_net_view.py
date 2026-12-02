@@ -88,6 +88,18 @@ class Proxy(unittest.TestCase):
                 net_view.session(0, 0)
             self.assertEqual(caught.exception.status, 503)
 
+    def test_slow_engine_says_it_is_still_loading(self):
+        # an engine that accepts the connection but answers too late (e.g. while it loads a big model)
+        import socket
+        with socket.socket() as server:
+            server.bind(("127.0.0.1", 0))
+            server.listen(1)
+            with mock.patch.object(net_view, "engine_url", return_value=f"http://127.0.0.1:{server.getsockname()[1]}"):
+                with self.assertRaises(net_view.EngineError) as caught:
+                    net_view._json("/session", {}, timeout=0.5)
+        self.assertEqual(caught.exception.status, 504)
+        self.assertIn("lädt vermutlich noch", str(caught.exception))
+
 
 class Routes(unittest.TestCase):
     """server.py forwards /api/net/* to the engine; models are checked, a running benchmark keeps the graphics card."""

@@ -76,7 +76,7 @@ class FakeEngine:
                     for j in rows:
                         c = [WEIGHT[j][i] * x[i] for i in range(4)]
                         out.append({"j": j, "y": sum(c), "sum": sum(c), "abs_total": sum(abs(v) for v in c), "shown_abs": sum(abs(c[i]) for i in cols),
-                                    "rest": sum(c) - sum(c[i] for i in cols), "w": [WEIGHT[j][i] for i in cols]})
+                                    "rest": sum(c) - sum(c[i] for i in cols), "kernel": 0.0, "w": [WEIGHT[j][i] for i in cols]})
                     return self._json({"step": step, "node": 1, "pos": -1, "input": 0, "weight": "output.weight", "weight_type": "f32", "in_features": 4,
                                        "out_features": 3, "rounding": "keine", "rows": out, "cols": cols, "x": [x[i] for i in cols], "x_rounded": [x[i] for i in cols],
                                        "c": [[WEIGHT[j][i] * x[i] for i in cols] for j in rows], "verified": True, "recomputed": step == 1})

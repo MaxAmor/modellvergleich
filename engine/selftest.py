@@ -98,18 +98,20 @@ def check(engine: Engine, label: str, target: dict, prompt: str, tokens: int, to
     if not products:
         problems.append("keine Gewichtsprodukte erkannt")
     worst, worst_at, roundings = 0.0, "", {}
-    step = len(steps) - 1
-    for n in products:
+    # the prompt step (several tokens at once, other kernels) and the last step (one token)
+    schemas = state["schemas"]
+    checks = [(i, n) for i in sorted({0, len(steps) - 1}) for n in schemas[steps[i]["schema"]]["nodes"] if n.get("w") and n.get("in", -1) >= 0]
+    for step, n in checks:
         d = engine.call(f"/contrib?step={step}&node={n['i']}&rows=4&cols=8")
         if "error" in d:
-            problems.append(f"{n['w']}: {d['error']}")
+            problems.append(f"{n['w']} (Schritt {step}): {d['error']}")
             continue
         key = f"{d['weight_type']}→{d['rounding']}"
         roundings[key] = roundings.get(key, 0) + 1
         for row in d["rows"]:
             deviation = abs(row["sum"] - row["y"]) / max(1e-12, row["abs_total"])
             if deviation > worst:
-                worst, worst_at = deviation, d["weight"]
+                worst, worst_at = deviation, f"{d['weight']}, Schritt {step}"
             shown = sum(row_c for row_c in d["c"][d["rows"].index(row)])
             if abs(shown + row["rest"] - row["sum"]) > 1e-6 * max(1.0, row["abs_total"]):
                 problems.append(f"{d['weight']}: Linien + Rest ≠ Summe")
@@ -125,7 +127,7 @@ def check(engine: Engine, label: str, target: dict, prompt: str, tokens: int, to
             if not header.get("verified"):
                 problems.append(f"Schritt {s}: nachgerechnet, aber nicht bitgleich")
     print(f"{'OK  ' if not problems else 'FEHLER'} {label}: {len(steps)} Schritte, {len(nodes)} Knoten/Schritt, "
-          f"{len(products)} Gewichtsprodukte {roundings}, größte Abweichung {worst:.1e}, {recomputed} Schritte nachgerechnet "
+          f"{len(products)} Gewichtsprodukte × {len({c[0] for c in checks})} Schritte {roundings}, größte Abweichung {worst:.1e}, {recomputed} Schritte nachgerechnet "
           f"und geprüft, Antwort {text!r}, {time.time() - t0:.0f} s", flush=True)
     for problem in problems[:10]:
         print(f"       - {problem}", flush=True)
@@ -150,7 +152,8 @@ def main() -> None:
     if args.engine:
         engine = Engine(args.engine)
     else:
-        process, engine = start_engine(Path(args.exe), args.engine_args.split())
+        # GGUF files are named directly, which the engine only allows with --allow-model-path
+        process, engine = start_engine(Path(args.exe), args.engine_args.split() + (["--allow-model-path"] if args.gguf else []))
     try:
         status = engine.call("/status")
         print(f"Engine: llama.cpp {status.get('llama_cpp', '?')}, Geräte: {', '.join(d['name'] for d in status.get('devices', [])) or '?'}", flush=True)

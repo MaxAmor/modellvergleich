@@ -26,9 +26,9 @@ Im Modellvergleich: Chat → Schalter **„Blick ins Netz“**. Aus = keine Anfr
   den mitgeschriebenen Eingang. `/contrib` zerlegt ein Neuron y[j] in seine Beiträge W[j][i]·x[i] – die Gewichte liest sie dafür
   direkt aus der GGUF-Datei (im Original-Format, auch wenn llama.cpp sie im Speicher umgepackt oder auf die Grafikkarte gelegt hat)
   und rundet x genau so, wie llama.cpp es vor dem Skalarprodukt tut (welche Rundung, ermittelt die Engine aus den Zahlen selbst, s. u.).
-  Die Summe aller Beiträge trifft den Wert des Modells bis auf die Reihenfolge der float32-Additionen (gemessen am 2. 12. 2026 an allen
-  Gewichtsprodukten von 15 Modellen, CPU und CUDA: meist ~1e-8 des Betrags, höchstens 1,5e-5). Ausnahme: Wählt die Grafikkarte für ein
-  Produkt einen anderen Rechenweg (gesehen bei einem Q4_0-Modell, eine Matrix: 2e-3), zeigt die Ansicht die Abweichung als Zahl an.
+  Die Summe aller Beiträge trifft den Wert des Modells bis auf die Reihenfolge der float32-Additionen (gemessen am 2. 12. 2026 an
+  jedem Gewichtsprodukt von 17 Modellen im Prompt-Schritt und im letzten Schritt, CPU und CUDA: meist ~1e-8 des Betrags, höchstens
+  6,6e-5). Bliebe auf einem neuen Rechenweg doch eine größere Abweichung, zeigt die Ansicht sie als Zahl an.
 - **Wenig Last:** Der Browser bekommt pro Token eine Übersicht (jeder Knoten als 8-Bit-Kästchen, große Knoten auf den Betrag-größten
   Wert einer Gruppe verdichtet, ~0,2–0,4 MB) höchstens etwa 6-mal pro Sekunde. Exakte Werte holt er nur für den Knoten, den man
   anklickt. Ist die Ansicht aus oder nicht sichtbar, fragt er nichts an. Ohne Anfrage gibt die Engine das Modell nach 2 Minuten frei.
@@ -67,16 +67,19 @@ auf dem Mac kann Metal nicht nutzen – dort Ollama und Engine direkt installier
 ## Neue Modelle und neue llama.cpp-Versionen
 
 - **Neue Modelle** brauchen keinen Code: Schichten, Rechenschritte und der Rechenweg kommen zur Laufzeit aus dem Graphen. Wie
-  der Eingang eines Produkts vor dem Skalarprodukt gerundet wird (8 Bit in Blöcken à 32 oder 256, 16 Bit oder gar nicht – je
-  nach Grafik-Backend, Version und Rechenweg), probiert die Engine aus und nimmt die Rundung, mit der die Beiträge den Wert des
-  Modells reproduzieren. So bleibt die Zerlegung auch auf neuen Backends exakt, ohne dass jemand Regeln nachpflegt.
+  der Eingang eines Produkts vor dem Skalarprodukt gerundet wird (8 Bit in Blöcken à 32 oder 256, 16 Bit, TF32 auf
+  Tensor-Kernen oder gar nicht – je nach Grafik-Backend, Version und Rechenweg), probiert die Engine aus und nimmt die Rundung,
+  mit der die Beiträge den Wert des Modells reproduzieren. So bleibt die Zerlegung auch auf neuen Backends exakt, ohne dass
+  jemand Regeln nachpflegt. Der CUDA-Kern für viele Token auf einmal rechnet bei Formaten mit Versatz je Block (Q4_0, Q4_K,
+  Q5_K, …) den Versatz mit einer eigenen, gerundeten Blocksumme; diesen kleinen Anteil weist die Antwort als `kernel` aus und
+  zählt ihn zur Summe, ohne ihn auf einzelne Beiträge zu verteilen.
 - **Neue Architekturen** (ein Modell läuft in Ollama, aber nicht in der Engine) brauchen ein neueres llama.cpp. Die Ansicht
   sagt das mit Namen der Architektur und der llama.cpp-Version der Engine; `python engine/install.py --update` holt die neueste.
 - **Automatisch aktuell:** Jeden Montag baut der Workflow `.github/workflows/engine.yml` die Engine gegen das neueste
   llama.cpp-Release auf Windows, macOS und Linux und lässt den Selbsttest laufen. Besteht alles, schlägt er per Pull Request
   vor, die getestete Version (`engine/LLAMA_VERSION`) anzuheben; nach dem Merge erscheinen neue fertige Engines. Bricht etwas,
   öffnet er ein Issue, und die bisherige Engine bleibt.
-- **Selbsttest:** `engine/selftest.py` zeichnet eine kurze Antwort auf, zerlegt **jedes** Gewichtsprodukt und prüft, dass die
+- **Selbsttest:** `engine/selftest.py` zeichnet eine kurze Antwort auf, zerlegt **jedes** Gewichtsprodukt im Prompt-Schritt und im letzten Schritt und prüft, dass die
   Beiträge den Wert des Modells ergeben, rechnet jeden Schritt neu und prüft ihn bitgleich. Mit `--gguf datei.gguf` startet er
   `engine/bin` selbst, mit `--model` und `--engine` prüft er eine laufende Engine mit beliebigen Ollama-Modellen.
 
@@ -96,10 +99,22 @@ engine/bin/llama-blick-engine --port 11436        # Windows: engine\bin\llama-bl
 | `-ngl N` | `99` (alles) | Schichten auf der Grafikkarte. Reicht der Speicher nicht, nimmt die Engine selbst weniger (24, 16, 8, 0 = CPU) und zeigt es an. |
 | `--ram-mb MB` | `2048` | Arbeitsspeicher für exakte Werte; ältere Schritte werden bei Bedarf nachgerechnet. |
 | `-c CTX`, `-b N` | `4096`, `1024` | Kontextlänge; längster Prompt (ohne Flash-Attention wächst der Speicher mit dem Quadrat). |
+| `--allow-host NAME` | – | weiterer Rechnername, unter dem die Engine angesprochen werden darf (mehrfach möglich), s. u. |
+| `--allow-model-path` | aus | erlaubt `model_path` (beliebige GGUF-Datei statt Ollama-Name) – nur für Tests und den Selbsttest |
 | `--version` | | Engine- und llama.cpp-Version |
 
 Der Modellvergleich findet die Engine von selbst auf dem Ollama-Rechner unter Port 11436. Eine andere Adresse:
 Umgebungsvariable `NET_ENGINE_URL` (z. B. in `.env`) oder Einstellung `net_engine_url`.
+
+**Schutz:** Die Engine hat keine Anmeldung, nimmt aber nur Anfragen an, die nicht aus einem Browser-Tab kommen: Anfragen mit
+`Origin`-Kopf werden abgelehnt (kein CORS), POST nur als `application/json`, und der `Host`-Kopf muss eine IP-Adresse,
+`localhost`, `host.docker.internal`, ein Name ohne Punkt (Docker-Dienstname) oder ein mit `--allow-host` erlaubter Name sein.
+So kann eine fremde Webseite die Engine weder direkt noch über DNS-Rebinding steuern. Beliebige Dateien lädt sie nur mit
+`--allow-model-path`. Läuft der Modellvergleich in Docker und die Engine direkt auf dem Rechner, erreicht er sie unter
+`http://host.docker.internal:11436` (erlaubt) – ein anderer Rechnername braucht `--allow-host`.
+
+**Lange Chats:** Passt der Verlauf nicht mehr in den Kontext (abzüglich `max_tokens`) oder in einen Batch, lässt die Engine die
+ältesten Nachrichten weg, bis er passt; die Antwort nennt ihre Zahl (`trimmed_messages`), die Ansicht zeigt es an.
 
 Engine und Ollama teilen sich die Grafikkarte: Vor dem Start einer Aufnahme gibt der Modellvergleich die in Ollama geladenen
 Modelle frei. Während ein Benchmark läuft, startet keine Aufnahme.
@@ -114,7 +129,7 @@ Modelle frei. Während ein Benchmark läuft, startet keine Aufnahme.
 | `POST /session/stop`, `POST /unload` | anhalten; Modell freigeben |
 | `GET /overview?step=&pos=&bins=` | binär: `uint32` Länge, JSON-Kopf (Knoten, Skala, Prüfsumme, gemessene Fertig-Zeitpunkte), dann `int8` je Kästchen |
 | `GET /values?step=&node=&pos=&from=&count=` | binär `float32` (Little Endian), exakt; Kopfzeilen `X-Hash`, `X-Verified`, `X-Recomputed`, `X-Total` |
-| `GET /contrib?step=&node=&pos=&rows=&cols=&ids=` | ein Gewichtsprodukt zerlegt: für die Neuronen `ids` (oder die `rows` größten) die `cols` stärksten Beiträge W[j][i]·x[i], die Gewichte, x exakt und gerundet, die ermittelte Rundung (`rounding`, `rounding_fit`: Abweichung je Kandidat), je Neuron Summe, Rest und Wert des Modells |
+| `GET /contrib?step=&node=&pos=&rows=&cols=&ids=` | ein Gewichtsprodukt zerlegt: für die Neuronen `ids` (oder die `rows` größten) die `cols` stärksten Beiträge W[j][i]·x[i], die Gewichte, x exakt und gerundet, die ermittelte Rundung (`rounding`, `rounding_fit`: Abweichung je Kandidat), je Neuron Summe, Rest, Rundungsanteil des Kerns (`kernel`) und Wert des Modells |
 | `GET /pick?step=&node=&pos=&ids=&top=` | exakte Werte einzelner Elemente eines Knotens (und die Nummern der `top` größten) |
 
 Jeder Knoten in der Knotenliste nennt außerdem seine Quellen (`src`, Index des mitgeschriebenen Knotens oder −1), bei Produkten

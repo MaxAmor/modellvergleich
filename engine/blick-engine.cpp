@@ -64,6 +64,8 @@ struct engine_config {
     int n_threads = 0;
     size_t ram_budget = (size_t) 2048 << 20;   // exact values kept in RAM; older steps are recomputed on request
     int max_tokens_limit = 2048;
+    bool allow_model_path = false;          // POST /session may name a file directly (self-test); otherwise only Ollama models
+    std::vector<std::string> allow_hosts;   // extra host names this engine may be addressed as (besides IPs, localhost, single names)
     int top_candidates = 8;
 };
 
@@ -160,12 +162,15 @@ struct candidate {
     float prob;
 };
 
+// the exact values of one step, per node; shared so a request can read them without copying under the lock
+using step_values_t = std::shared_ptr<const std::vector<std::vector<float>>>;
+
 struct step_record {
     int index = 0;
     std::vector<llama_token> input;        // tokens fed in this step (prompt: all of them)
     std::vector<std::string> input_text;
     int schema = -1;                       // index into session.schemas
-    std::vector<std::vector<float>> values;   // per node, exact (empty when evicted)
+    step_values_t values;                  // per node, exact (null when evicted)
     std::vector<uint64_t> hashes;          // per node, of the exact bytes as computed
     std::vector<float> times;              // per node, when it was ready (s after the step started)
     std::vector<uint8_t> checkpoint;       // model state after this step (every CHECKPOINT_EVERY steps) – recompute starts here
@@ -207,6 +212,7 @@ struct capture_ctx {
 
 static std::mutex g_mutex;            // guards g_session (HTTP threads vs. generation thread)
 static std::mutex g_model_mutex;      // one computation at a time (generation or recompute)
+static std::mutex g_control_mutex;    // start, stop-and-join and unload one after the other (g_worker, model load/free)
 static session_state g_session;
 static capture_ctx g_capture;
 static llama_model * g_model = nullptr;
@@ -236,7 +242,8 @@ static bool open_for_reading(std::ifstream & file) {
     return file.is_open();
 }
 // one row of a weight matrix as float32, read from the model file
-static bool read_weight_row(std::ifstream & file, const std::string & name, int64_t row, int64_t K, std::vector<float> & out, std::string & err) {
+static bool read_weight_row(std::ifstream & file, const std::string & name, int64_t row, int64_t K, std::vector<float> & out, std::string & err,
+                            std::vector<uint8_t> * raw_out = nullptr) {
     if (!g_gguf || !file.is_open()) { err = "Modelldatei nicht geöffnet"; return false; }
     const int64_t id = gguf_find_tensor(g_gguf, name.c_str());
     if (id < 0) { err = "Gewicht nicht in der Modelldatei: " + name; return false; }
@@ -252,7 +259,50 @@ static bool read_weight_row(std::ifstream & file, const std::string & name, int6
     out.resize(K);
     if (type == GGML_TYPE_F32) memcpy(out.data(), raw.data(), K * sizeof(float));
     else traits->to_float(raw.data(), out.data(), K);
+    if (raw_out) *raw_out = std::move(raw);
     return true;
+}
+
+// Formats whose 32 weights of a block are a·q + b (an offset or minimum b per block of 32): b for each block of a row, read from
+// the raw bytes in the GGUF layout (which never changes for a format). Empty for other formats. Used to reproduce the CUDA
+// kernel for several tokens at once (MMQ): it multiplies b with the block sum of x in fp16, not with the sum of the rounded x.
+static float half_at(const uint8_t * p) {
+    ggml_fp16_t h;
+    memcpy(&h, p, sizeof(h));
+    return ggml_fp16_to_fp32(h);
+}
+static std::vector<float> block_offsets(ggml_type type, const std::vector<uint8_t> & raw, int64_t K) {
+    std::vector<float> b;
+    const uint8_t * p = raw.data();
+    switch (type) {
+        case GGML_TYPE_Q4_0:   // 18 bytes: d, 16 bytes of 4-bit q; w = d·(q − 8)
+            for (int64_t k = 0; k < K / 32; ++k) b.push_back(-8.0f * half_at(p + 18 * k));
+            break;
+        case GGML_TYPE_Q4_1:   // 20 bytes: d, m, …; w = d·q + m
+            for (int64_t k = 0; k < K / 32; ++k) b.push_back(half_at(p + 20 * k + 2));
+            break;
+        case GGML_TYPE_Q5_1:   // 24 bytes: d, m, …
+            for (int64_t k = 0; k < K / 32; ++k) b.push_back(half_at(p + 24 * k + 2));
+            break;
+        case GGML_TYPE_Q4_K:   // 144 bytes per 256: d, dmin, 12 bytes of 6-bit scales and mins, …; w = d·sc·q − dmin·m
+        case GGML_TYPE_Q5_K: { // 176 bytes per 256: same head
+            const size_t size = type == GGML_TYPE_Q4_K ? 144 : 176;
+            for (int64_t k = 0; k < K / 256; ++k) {
+                const uint8_t * blk = p + size * k;
+                const float dmin = half_at(blk + 2);
+                const uint8_t * sc = blk + 4;
+                for (int j = 0; j < 8; ++j) {
+                    const uint8_t m = j < 4 ? sc[j + 4] & 63 : (uint8_t) ((sc[j + 4] >> 4) | ((sc[j] >> 6) << 4));
+                    b.push_back(-dmin * m);
+                }
+            }
+            break;
+        }
+        default:
+            break;
+    }
+    if ((int64_t) b.size() * 32 != K) b.clear();
+    return b;
 }   // exclusive while the model is loaded or freed; shared while weights are read
 static llama_context * g_ctx = nullptr;
 static common_chat_templates_ptr g_templates;
@@ -311,12 +361,15 @@ static bool eval_cb(struct ggml_tensor * t, bool ask, void * /*user*/) {
     }
     c.index[t] = (int) c.nodes.size();
     if (c.n_batch_tokens > 1) {
+        // the dimension of the prompt tokens: the one whose size is the number of tokens. If two dimensions have that size
+        // (e.g. as many tokens as attention heads), it is not certain which one – then the node is shown whole, never wrong.
+        int matches = 0;
         for (int d = 1; d < 4; ++d) {
             if (t->ne[d] == c.n_batch_tokens) {
-                info.token_dim = d;
-                break;
+                if (!matches++) info.token_dim = d;
             }
         }
+        if (matches > 1) info.token_dim = -1;
     } else {
         info.token_dim = -1;
     }
@@ -393,6 +446,14 @@ static std::string resolve_model_path(const std::string & model) {
     throw std::runtime_error("Modelldatei nicht gefunden für " + model);
 }
 
+// a fresh session; the id keeps counting up, so a client always sees that its session is gone (never an older id again)
+static void reset_session_locked(const std::string & status = "idle") {
+    const int next_id = g_session.id + 1;
+    g_session = session_state();
+    g_session.id = next_id;
+    g_session.status = status;
+}
+
 static void unload_model() {
     std::unique_lock<std::shared_mutex> weights_lock(g_weights_mutex);
     close_model_file();
@@ -433,7 +494,7 @@ static void load_model(const std::string & path) {
     }
     // The usual reason a model that runs in Ollama does not load here: an architecture newer than this engine's llama.cpp.
     std::string last_error = "Modell konnte nicht geladen werden: Architektur „" + (arch.empty() ? std::string("?") : arch) +
-        "“ kennt diese Engine (llama.cpp " + llama_build_info() + ") vermutlich noch nicht. Neuere Engine: python engine/setup.py --update";
+        "“ kennt diese Engine (llama.cpp " + llama_build_info() + ") vermutlich noch nicht. Neuere Engine: python engine/install.py --update";
     for (int layers : tries) {
         llama_model_params mp = llama_model_default_params();
         mp.n_gpu_layers = layers;
@@ -530,8 +591,7 @@ static void evict_if_needed(session_state & s) {
         }
         if (!st.evicted && &st != &s.steps.back()) {
             s.ram_used -= st.bytes;
-            st.values.clear();
-            st.values.shrink_to_fit();
+            st.values.reset();
             st.evicted = true;
         }
     }
@@ -569,13 +629,16 @@ static void generation_thread(std::vector<llama_token> prompt, int session_id) {
     std::lock_guard<std::mutex> model_lock(g_model_mutex);
     g_busy = true;
     try {
+        if (!g_model) {
+            throw std::runtime_error("Modell wurde freigegeben");
+        }
         new_context();
         const llama_vocab * vocab = llama_model_get_vocab(g_model);
         std::vector<llama_token> input = prompt;
         for (int step = 0;; ++step) {
             {
                 std::lock_guard<std::mutex> lock(g_mutex);
-                if (g_session.id != session_id || g_session.stop || step > g_session.max_tokens) {
+                if (g_session.id != session_id || g_session.stop || step >= g_session.max_tokens) {
                     break;
                 }
             }
@@ -591,14 +654,14 @@ static void generation_thread(std::vector<llama_token> prompt, int session_id) {
             }
             st.seconds = now_s() - st.started;
             choose(st);
-            st.values = std::move(g_capture.values);
+            st.values = std::make_shared<const std::vector<std::vector<float>>>(std::move(g_capture.values));
             st.hashes = std::move(g_capture.hashes);
             st.times = std::move(g_capture.times);
             if (step % CHECKPOINT_EVERY == 0) {
                 st.checkpoint.resize(llama_state_seq_get_size(g_ctx, 0));
                 st.checkpoint.resize(llama_state_seq_get_data(g_ctx, st.checkpoint.data(), st.checkpoint.size(), 0));
             }
-            for (auto & v : st.values) {
+            for (auto & v : *st.values) {
                 st.bytes += v.size() * sizeof(float);
             }
             const bool end = llama_vocab_is_eog(vocab, st.chosen);
@@ -685,9 +748,9 @@ static std::vector<std::vector<float>> recompute(int target, bool & verified) {
     return run(0, verified);
 }
 
-// values of one step (from RAM, or recomputed); pos: token position inside a prompt step (-1: whole tensor)
-static bool step_values(int step, std::vector<std::vector<float>> & values, std::vector<node_info> & schema,
-                        std::vector<uint64_t> & hashes, bool & verified, bool & recomputed) {
+// values of one step (from RAM, or recomputed); `session` tells which session they belong to
+static bool step_values(int step, step_values_t & values, std::vector<node_info> & schema,
+                        std::vector<uint64_t> & hashes, bool & verified, bool & recomputed, int * session = nullptr) {
     {
         std::lock_guard<std::mutex> lock(g_mutex);
         if (step < 0 || step >= (int) g_session.steps.size()) {
@@ -696,6 +759,7 @@ static bool step_values(int step, std::vector<std::vector<float>> & values, std:
         auto & st = g_session.steps[step];
         schema = g_session.schemas[st.schema];
         hashes = st.hashes;
+        if (session) *session = g_session.id;
         if (!st.evicted) {
             values = st.values;
             verified = true;
@@ -704,7 +768,7 @@ static bool step_values(int step, std::vector<std::vector<float>> & values, std:
         }
     }
     recomputed = true;
-    values = recompute(step, verified);
+    values = std::make_shared<const std::vector<std::vector<float>>>(recompute(step, verified));
     return true;
 }
 
@@ -749,10 +813,39 @@ static void round_blocks(std::vector<float> & x, int block, bool half_scale) {
         for (int i = 0; i < block; ++i) x[b + i] = (float) std::lround(x[b + i] * id) * ds;
     }
 }
+// The CUDA kernel for several tokens at once (MMQ) rounds a little differently: q = round(x · 127/amax), scale 1/(127/amax),
+// kept as float or fp16 depending on the weight format.
+static void round_blocks_mmq(std::vector<float> & x, int block, bool half_scale) {
+    for (size_t b = 0; b + block <= x.size(); b += block) {
+        float amax = 0;
+        for (int i = 0; i < block; ++i) amax = std::max(amax, std::fabs(x[b + i]));
+        const float d_inv = amax == 0.0f ? 0.0f : 127.0f / amax;
+        const float d = amax == 0.0f ? 0.0f : 1.0f / d_inv;
+        const float ds = half_scale ? ggml_fp16_to_fp32(ggml_fp32_to_fp16(d)) : d;
+        for (int i = 0; i < block; ++i) x[b + i] = std::round(x[b + i] * d_inv) * ds;
+    }
+}
+// TF32 (tensor cores, cuBLAS on NVIDIA from Ampere on): 10 bits of mantissa; round to nearest, ties away (cvt.rna) or cut off
+static float to_tf32(float v, bool nearest) {
+    uint32_t u;
+    memcpy(&u, &v, 4);
+    if ((u & 0x7f800000u) != 0x7f800000u) u = ((u + (nearest ? 0x1000u : 0u)) & 0xffffe000u);
+    memcpy(&v, &u, 4);
+    return v;
+}
+enum weight_rounding { W_NONE, W_F16, W_TF32, W_TF32_CUT };
+static float round_weight(float w, weight_rounding r) {
+    switch (r) {
+        case W_F16: return ggml_fp16_to_fp32(ggml_fp32_to_fp16(w));
+        case W_TF32: return to_tf32(w, true);
+        case W_TF32_CUT: return to_tf32(w, false);
+        default: return w;
+    }
+}
 struct rounding_candidate {
     std::string name;
     std::vector<float> x;
-    bool weights_f16 = false;   // the weights too were converted to fp16 (dequantize + fp16 matrix product, e.g. cuBLAS)
+    weight_rounding weights = W_NONE;   // the weights were rounded too (fp16 matrix product, or TF32 tensor cores, e.g. cuBLAS)
 };
 static std::vector<rounding_candidate> rounding_candidates(const std::vector<float> & x) {
     std::vector<rounding_candidate> out;
@@ -760,6 +853,10 @@ static std::vector<rounding_candidate> rounding_candidates(const std::vector<flo
     if (x.size() % 32 == 0) {
         out.push_back({ "q8_1", x });
         round_blocks(out.back().x, 32, true);
+        out.push_back({ "q8_1_mmq", x });
+        round_blocks_mmq(out.back().x, 32, false);
+        out.push_back({ "q8_1_mmq_h", x });
+        round_blocks_mmq(out.back().x, 32, true);
     }
     if (x.size() % 256 == 0) {
         out.push_back({ "q8_K", x });
@@ -769,7 +866,12 @@ static std::vector<rounding_candidate> rounding_candidates(const std::vector<flo
     for (float & v : out.back().x) v = ggml_fp16_to_fp32(ggml_fp32_to_fp16(v));
     out.push_back({ "bf16", x });
     for (float & v : out.back().x) v = ggml_bf16_to_fp32(ggml_fp32_to_bf16(v));
-    out.push_back({ "f16+W16", out[out.size() - 2].x, true });
+    out.push_back({ "f16+W16", out[out.size() - 2].x, W_F16 });
+    out.push_back({ "tf32", x, W_TF32 });
+    for (float & v : out.back().x) v = to_tf32(v, true);
+    out.push_back({ "tf32_cut", x, W_TF32_CUT });
+    for (float & v : out.back().x) v = to_tf32(v, false);
+    out.push_back({ "q8_1_mmq_offset", {} });   // filled in by /contrib (needs the weights' block offsets)
     return out;
 }
 
@@ -780,8 +882,20 @@ static json node_json(const node_info & n, int i) {
 }
 
 static void cors(httplib::Response & res) {
-    res.set_header("Access-Control-Allow-Origin", "*");
     res.set_header("Cache-Control", "no-store");
+}
+
+// Only programs talk to the engine (the Modellvergleich server, the self-test), never a web page: a page in the browser could
+// otherwise use it from any site. So: no CORS, requests that a browser marks as coming from a page (Origin) are refused, the
+// host name must be one this engine is meant to be reached as (against DNS rebinding), and POST bodies must be JSON.
+static bool host_allowed(std::string host) {
+    if (host.empty()) return true;   // HTTP/1.0 clients
+    if (host[0] == '[') return true;   // IPv6 literal
+    host = host.substr(0, host.rfind(':') == std::string::npos ? host.size() : host.rfind(':'));
+    std::transform(host.begin(), host.end(), host.begin(), [](unsigned char c) { return (char) std::tolower(c); });
+    if (host == "localhost" || host == "host.docker.internal" || host.find('.') == std::string::npos) return true;   // single names: Docker services
+    if (host.find_first_not_of("0123456789.") == std::string::npos) return true;   // IPv4 literal
+    return std::find(CFG.allow_hosts.begin(), CFG.allow_hosts.end(), host) != CFG.allow_hosts.end();
 }
 
 static void send_json(httplib::Response & res, const json & j, int status = 200) {
@@ -804,9 +918,11 @@ int main(int argc, char ** argv) {
         else if (a == "-b" || a == "--batch") CFG.n_batch = std::stoi(next());
         else if (a == "-t" || a == "--threads") CFG.n_threads = std::stoi(next());
         else if (a == "--ram-mb") CFG.ram_budget = (size_t) std::stoll(next()) << 20;
+        else if (a == "--allow-host") CFG.allow_hosts.push_back(next());
+        else if (a == "--allow-model-path") CFG.allow_model_path = true;
         else if (a == "--version") { printf("blick-engine 2, llama.cpp %s\n", llama_build_info()); return 0; }
         else {
-            fprintf(stderr, "usage: %s [--host H] [--port P] [--ollama URL] [--blobs DIR] [-ngl N] [-c CTX] [-t THREADS] [--ram-mb MB]\n", argv[0]);
+            fprintf(stderr, "usage: %s [--host H] [--port P] [--ollama URL] [--blobs DIR] [-ngl N] [-c CTX] [-t THREADS] [--ram-mb MB] [--allow-host NAME] [--allow-model-path]\n", argv[0]);
             return 1;
         }
     }
@@ -817,10 +933,15 @@ int main(int argc, char ** argv) {
     }, nullptr);
 
     httplib::Server srv;
-    srv.Options(R"(.*)", [](const httplib::Request &, httplib::Response & res) {
-        cors(res);
-        res.set_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-        res.set_header("Access-Control-Allow-Headers", "Content-Type");
+    srv.set_pre_routing_handler([](const httplib::Request & req, httplib::Response & res) {
+        const char * refused = nullptr;
+        if (req.has_header("Origin")) refused = "Anfragen aus dem Browser sind nicht erlaubt";
+        else if (!host_allowed(req.get_header_value("Host"))) refused = "Unbekannter Hostname (--allow-host NAME)";
+        else if (req.method == "POST" && req.get_header_value("Content-Type").rfind("application/json", 0) != 0) refused = "JSON erwartet (Content-Type: application/json)";
+        else if (req.method != "GET" && req.method != "POST") refused = "Methode nicht erlaubt";
+        if (!refused) return httplib::Server::HandlerResponse::Unhandled;
+        send_json(res, { { "error", refused } }, 403);
+        return httplib::Server::HandlerResponse::Handled;
     });
 
     srv.Get("/status", [](const httplib::Request &, httplib::Response & res) {
@@ -844,6 +965,12 @@ int main(int argc, char ** argv) {
         } catch (...) {
             return send_json(res, { { "error", "JSON erwartet" } }, 400);
         }
+        const std::string model = body.value("model", "");
+        std::string path = body.value("model_path", "");
+        if (!path.empty() && !CFG.allow_model_path) {
+            return send_json(res, { { "error", "model_path ist abgeschaltet (Engine mit --allow-model-path starten)" } }, 403);
+        }
+        std::lock_guard<std::mutex> control(g_control_mutex);
         // stop a running generation first
         {
             std::lock_guard<std::mutex> lock(g_mutex);
@@ -852,55 +979,71 @@ int main(int argc, char ** argv) {
         if (g_worker.joinable()) {
             g_worker.join();
         }
+        int id;
+        {
+            // the old answer ends here, before a model may be swapped (its node list points into the old model)
+            std::lock_guard<std::mutex> lock(g_mutex);
+            reset_session_locked("starting");
+            id = g_session.id;
+        }
         std::vector<llama_token> prompt;
-        std::string model = body.value("model", ""), path = body.value("model_path", "");
+        int trimmed = 0;
         try {
             std::lock_guard<std::mutex> model_lock(g_model_mutex);
             if (path.empty()) {
                 path = resolve_model_path(model);
             }
             load_model(path);
-            std::string text;
-            if (body.contains("messages")) {
-                common_chat_templates_inputs in;
+            const llama_vocab * vocab = llama_model_get_vocab(g_model);
+            const int max_tokens = std::clamp(body.value("max_tokens", 256), 1, CFG.max_tokens_limit);
+            const auto fits = [&](size_t n) { return (int) n <= CFG.n_batch && (int) n + max_tokens + 2 < CFG.n_ctx; };
+            if (body.contains("messages") && body["messages"].is_array()) {
+                std::vector<common_chat_msg> msgs;
                 for (auto & m : body["messages"]) {
+                    if (!m.is_object()) continue;
                     common_chat_msg msg;
                     msg.role = m.value("role", "user");
                     msg.content = m.value("content", "");
-                    in.messages.push_back(msg);
+                    msgs.push_back(msg);
                 }
-                in.add_generation_prompt = true;
-                in.enable_thinking = body.value("think", false);
-                text = common_chat_templates_apply(g_templates.get(), in).prompt.str();
+                // a long conversation: the oldest turns are left out until the prompt fits (system prompt and last question stay)
+                for (;;) {
+                    common_chat_templates_inputs in;
+                    in.messages = msgs;
+                    in.add_generation_prompt = true;
+                    in.enable_thinking = body.value("think", false);
+                    prompt = common_tokenize(vocab, common_chat_templates_apply(g_templates.get(), in).prompt.str(), llama_vocab_get_add_bos(vocab), true);
+                    const size_t first = !msgs.empty() && msgs[0].role == "system" ? 1 : 0;
+                    if (fits(prompt.size()) || msgs.size() <= first + 1) break;
+                    msgs.erase(msgs.begin() + first);
+                    ++trimmed;
+                }
             } else {
-                text = body.value("prompt", "");
+                const std::string text = body.value("prompt", "");
+                if (!text.empty()) prompt = common_tokenize(vocab, text, llama_vocab_get_add_bos(vocab), true);
             }
-            if (text.empty()) {
-                return send_json(res, { { "error", "Kein Text" } }, 400);
+            if (prompt.empty()) {
+                throw std::runtime_error("Kein Text");
             }
-            const llama_vocab * vocab = llama_model_get_vocab(g_model);
-            prompt = common_tokenize(vocab, text, llama_vocab_get_add_bos(vocab), true);
-            if ((int) prompt.size() > CFG.n_batch || (int) prompt.size() + 2 >= CFG.n_ctx) {
-                return send_json(res, { { "error", "Text zu lang für den Kontext" } }, 400);
+            if (!fits(prompt.size())) {
+                throw std::runtime_error("Text zu lang für den Kontext (" + std::to_string(prompt.size()) + " Token, höchstens " +
+                                         std::to_string(std::min(CFG.n_batch, CFG.n_ctx - max_tokens - 3)) + ")");
             }
-        } catch (const std::exception & e) {
-            return send_json(res, { { "error", e.what() } }, 400);
-        }
-        int id;
-        {
             std::lock_guard<std::mutex> lock(g_mutex);
-            const int next_id = g_session.id + 1;
-            g_session = session_state();
-            g_session.id = next_id;
             g_session.model = model;
             g_session.model_path = path;
-            g_session.status = "starting";
             g_session.started = now_s();
-            g_session.max_tokens = std::clamp(body.value("max_tokens", 256), 1, CFG.max_tokens_limit);
-            id = g_session.id;
+            g_session.max_tokens = max_tokens;
+        } catch (const std::exception & e) {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            if (g_session.id == id) {
+                g_session.status = "error";
+                g_session.error = e.what();
+            }
+            return send_json(res, { { "error", e.what() } }, 400);
         }
         g_worker = std::thread(generation_thread, prompt, id);
-        send_json(res, { { "session", id }, { "prompt_tokens", prompt.size() }, { "gpu_layers_used", g_gpu_layers_used } });
+        send_json(res, { { "session", id }, { "prompt_tokens", prompt.size() }, { "trimmed_messages", trimmed }, { "gpu_layers_used", g_gpu_layers_used } });
     });
 
     srv.Post("/session/stop", [](const httplib::Request &, httplib::Response & res) {
@@ -910,6 +1053,7 @@ int main(int argc, char ** argv) {
     });
 
     srv.Post("/unload", [](const httplib::Request &, httplib::Response & res) {
+        std::lock_guard<std::mutex> control(g_control_mutex);
         {
             std::lock_guard<std::mutex> lock(g_mutex);
             g_session.stop = true;
@@ -917,10 +1061,12 @@ int main(int argc, char ** argv) {
         if (g_worker.joinable()) {
             g_worker.join();
         }
+        {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            reset_session_locked();
+        }
         std::lock_guard<std::mutex> model_lock(g_model_mutex);
         unload_model();
-        std::lock_guard<std::mutex> lock(g_mutex);
-        g_session = session_state();
         send_json(res, { { "ok", true } });
     });
 
@@ -961,17 +1107,19 @@ int main(int argc, char ** argv) {
         const int step = std::stoi(req.get_param_value("step"));
         const int node = std::stoi(req.get_param_value("node"));
         const int pos = req.has_param("pos") ? std::stoi(req.get_param_value("pos")) : -1;
-        std::vector<std::vector<float>> values;
+        step_values_t shared_values;
         std::vector<node_info> schema;
         std::vector<uint64_t> hashes;
         bool verified = false, recomputed = false;
+        int session = 0;
         try {
-            if (!step_values(step, values, schema, hashes, verified, recomputed) || node < 0 || node >= (int) values.size()) {
+            if (!step_values(step, shared_values, schema, hashes, verified, recomputed, &session) || node < 0 || node >= (int) shared_values->size()) {
                 return send_json(res, { { "error", "unbekannt" } }, 404);
             }
         } catch (const std::exception & e) {
             return send_json(res, { { "error", e.what() } }, 500);
         }
+        const std::vector<std::vector<float>> & values = *shared_values;
         std::vector<float> v = slice(schema[node], values[node], pos);
         int last = -1;
         if (pos < 0 && schema[node].token_dim >= 1 && schema[node].ne[schema[node].token_dim] > 1) {
@@ -1011,24 +1159,30 @@ int main(int argc, char ** argv) {
         int pos = req.has_param("pos") ? std::stoi(req.get_param_value("pos")) : -1;
         const int n_rows = std::clamp(req.has_param("rows") ? std::stoi(req.get_param_value("rows")) : 32, 1, 256);
         const int n_cols = std::clamp(req.has_param("cols") ? std::stoi(req.get_param_value("cols")) : 32, 1, 256);
-        std::vector<std::vector<float>> values;
+        step_values_t shared_values;
         std::vector<node_info> schema;
         std::vector<uint64_t> hashes;
         bool verified = false, recomputed = false;
+        int session = 0;
         try {
-            if (!step_values(step, values, schema, hashes, verified, recomputed) || node < 0 || node >= (int) values.size()) {
+            if (!step_values(step, shared_values, schema, hashes, verified, recomputed, &session) || node < 0 || node >= (int) shared_values->size()) {
                 return send_json(res, { { "error", "unbekannt" } }, 404);
             }
         } catch (const std::exception & e) {
             return send_json(res, { { "error", e.what() } }, 500);
         }
+        const std::vector<std::vector<float>> & values = *shared_values;
         const node_info & n = schema[node];
         if (!n.weight || n.input < 0) {
             return send_json(res, { { "error", "kein Produkt mit Gewichten" } }, 400);
         }
         std::shared_lock<std::shared_mutex> weights_lock(g_weights_mutex);   // reading weights may run next to a computation
-        if (!g_model) {
-            return send_json(res, { { "error", "Modell nicht geladen" } }, 409);
+        {
+            // n.weight belongs to the model of that session: a new session (maybe another model) may have freed it
+            std::lock_guard<std::mutex> lock(g_mutex);
+            if (!g_model || g_session.id != session || g_session.model_path != g_loaded_path) {
+                return send_json(res, { { "error", "Diese Antwort gehört nicht mehr zum geladenen Modell" } }, 409);
+            }
         }
         const ggml_tensor * W = n.weight;
         const int64_t K = W->ne[0], M = W->ne[1];
@@ -1058,34 +1212,68 @@ int main(int argc, char ** argv) {
             std::partial_sort(order.begin(), order.begin() + k, order.end(), [&](int a, int b) { return std::fabs(y[a]) > std::fabs(y[b]); });
             rows.assign(order.begin(), order.begin() + k);
         }
-        // weight rows (dequantized from the model file)
+        // weight rows (dequantized from the model file) and, for formats with an offset per block, those offsets
         std::vector<std::vector<float>> wrow(rows.size(), std::vector<float>(K));
+        std::vector<std::vector<float>> offsets(rows.size());
         std::ifstream file;
         if (!open_for_reading(file)) {
             return send_json(res, { { "error", "Modelldatei nicht lesbar: " + g_gguf_path } }, 500);
         }
         for (size_t r = 0; r < rows.size(); ++r) {
             std::string err;
-            if (!read_weight_row(file, n.weight_name, rows[r], K, wrow[r], err)) {
+            std::vector<uint8_t> raw;
+            if (!read_weight_row(file, n.weight_name, rows[r], K, wrow[r], err, &raw)) {
                 return send_json(res, { { "error", err } }, 400);
             }
+            offsets[r] = block_offsets(W->type, raw, K);
         }
+        // MMQ with an offset format: x rounded with an fp16 scale; per block the offset meets half(d·Σq) instead of Σ(rounded x)
+        std::vector<float> mmq_x, mmq_sum;   // rounded x; per block of 32 the fp16 sum the kernel uses
+        if (!offsets.empty() && !offsets[0].empty()) {
+            mmq_x = x_exact;
+            for (int64_t b = 0; b + 32 <= K; b += 32) {
+                float amax = 0;
+                for (int i = 0; i < 32; ++i) amax = std::max(amax, std::fabs(x_exact[b + i]));
+                const float d_inv = amax == 0.0f ? 0.0f : 127.0f / amax, d = amax == 0.0f ? 0.0f : 1.0f / d_inv;
+                const float dh = ggml_fp16_to_fp32(ggml_fp32_to_fp16(d));
+                int sum_q = 0;
+                for (int i = 0; i < 32; ++i) {
+                    const float q = std::round(x_exact[b + i] * d_inv);
+                    sum_q += (int) q;
+                    mmq_x[b + i] = q * dh;
+                }
+                mmq_sum.push_back(ggml_fp16_to_fp32(ggml_fp32_to_fp16(d * (float) sum_q)));
+            }
+        }
+        // the part of row r that the kernel adds through the offsets beyond Σ w·x (0 for every other rounding)
+        const auto kernel_term = [&](size_t r, const std::vector<float> & xr) {
+            double t = 0;
+            for (size_t k = 0; k < mmq_sum.size(); ++k) {
+                double s = 0;
+                for (int i = 0; i < 32; ++i) s += xr[32 * k + i];
+                t += (double) offsets[r][k] * (mmq_sum[k] - s);
+            }
+            return t;
+        };
         // the rounding of x: the candidate whose sums reproduce the recorded values best
         std::string rounding = "keine";
-        bool weights_f16 = false;
+        weight_rounding weights_rounded = W_NONE;
         json fit = json::array();
         {
             double best = INFINITY;
-            const bool can_f16 = W->type != GGML_TYPE_F32;
             for (auto & cand : rounding_candidates(x_exact)) {
-                if (cand.weights_f16 && !can_f16) continue;
+                if (cand.name == "q8_1_mmq_offset") {
+                    if (mmq_sum.empty()) continue;
+                    cand.x = mmq_x;
+                }
                 double err_sum = 0;
                 for (size_t r = 0; r < rows.size(); ++r) {
                     double sum = 0;
                     for (int64_t i = 0; i < K; ++i) {
-                        const float w = cand.weights_f16 ? ggml_fp16_to_fp32(ggml_fp32_to_fp16(wrow[r][i])) : wrow[r][i];
+                        const float w = round_weight(wrow[r][i], cand.weights);
                         sum += (double) w * cand.x[i];
                     }
+                    if (cand.name == "q8_1_mmq_offset") sum += kernel_term(r, cand.x);
                     err_sum += std::fabs(sum - y[rows[r]]);
                 }
                 fit.push_back({ { "rounding", cand.name }, { "deviation", err_sum } });
@@ -1093,12 +1281,12 @@ int main(int argc, char ** argv) {
                     best = err_sum;
                     rounding = cand.name;
                     x = cand.x;
-                    weights_f16 = cand.weights_f16;
+                    weights_rounded = cand.weights;
                 }
             }
         }
-        if (weights_f16) {   // the product used the weights in fp16: the contributions are those values
-            for (auto & row : wrow) for (float & w : row) w = ggml_fp16_to_fp32(ggml_fp32_to_fp16(w));
+        if (weights_rounded != W_NONE) {   // the product used rounded weights: the contributions are made of those values
+            for (auto & row : wrow) for (float & w : row) w = round_weight(w, weights_rounded);
         }
         std::vector<double> col_total(K, 0.0);
         json out_rows = json::array();
@@ -1110,7 +1298,10 @@ int main(int argc, char ** argv) {
                 abs_total += std::fabs(ci);
                 col_total[i] += std::fabs(ci);
             }
-            out_rows.push_back({ { "j", rows[r] }, { "y", y[rows[r]] }, { "sum", sum }, { "abs_total", abs_total } });
+            // the kernel's own rounding term (MMQ with an offset format): part of the sum, shown separately, never mixed into a line
+            const double kernel = rounding == "q8_1_mmq_offset" ? kernel_term(r, x) : 0.0;
+            sum += kernel;
+            out_rows.push_back({ { "j", rows[r] }, { "y", y[rows[r]] }, { "sum", sum }, { "abs_total", abs_total }, { "kernel", kernel } });
         }
         std::vector<int> cols(K);
         for (int64_t i = 0; i < K; ++i) cols[i] = (int) i;
@@ -1154,17 +1345,18 @@ int main(int argc, char ** argv) {
         const int step = std::stoi(req.get_param_value("step"));
         const int pos = req.has_param("pos") ? std::stoi(req.get_param_value("pos")) : -1;
         const int bins = std::clamp(req.has_param("bins") ? std::stoi(req.get_param_value("bins")) : 256, 1, 1 << 16);
-        std::vector<std::vector<float>> values;
+        step_values_t shared_values;
         std::vector<node_info> schema;
         std::vector<uint64_t> hashes;
         bool verified = false, recomputed = false;
         try {
-            if (!step_values(step, values, schema, hashes, verified, recomputed)) {
+            if (!step_values(step, shared_values, schema, hashes, verified, recomputed)) {
                 return send_json(res, { { "error", "Schritt unbekannt" } }, 404);
             }
         } catch (const std::exception & e) {
             return send_json(res, { { "error", e.what() } }, 500);
         }
+        const std::vector<std::vector<float>> & values = *shared_values;
         json nodes = json::array();
         std::string data;
         for (size_t k = 0; k < schema.size() && k < values.size(); ++k) {
@@ -1218,17 +1410,19 @@ int main(int argc, char ** argv) {
         const int step = std::stoi(req.get_param_value("step"));
         const int node = std::stoi(req.get_param_value("node"));
         const int pos = req.has_param("pos") ? std::stoi(req.get_param_value("pos")) : -1;
-        std::vector<std::vector<float>> values;
+        step_values_t shared_values;
         std::vector<node_info> schema;
         std::vector<uint64_t> hashes;
         bool verified = false, recomputed = false;
+        int session = 0;
         try {
-            if (!step_values(step, values, schema, hashes, verified, recomputed) || node < 0 || node >= (int) values.size()) {
+            if (!step_values(step, shared_values, schema, hashes, verified, recomputed, &session) || node < 0 || node >= (int) shared_values->size()) {
                 return send_json(res, { { "error", "unbekannt" } }, 404);
             }
         } catch (const std::exception & e) {
             return send_json(res, { { "error", e.what() } }, 500);
         }
+        const std::vector<std::vector<float>> & values = *shared_values;
         std::vector<float> v = slice(schema[node], values[node], pos);
         const size_t from = std::min<size_t>(req.has_param("from") ? std::stoull(req.get_param_value("from")) : 0, v.size());
         const size_t count = std::min<size_t>(req.has_param("count") ? std::stoull(req.get_param_value("count")) : v.size(), v.size() - from);
@@ -1237,7 +1431,6 @@ int main(int argc, char ** argv) {
         res.set_header("X-Verified", verified ? "1" : "0");
         res.set_header("X-Recomputed", recomputed ? "1" : "0");
         res.set_header("X-Total", std::to_string(v.size()));
-        res.set_header("Access-Control-Expose-Headers", "X-Hash, X-Verified, X-Recomputed, X-Total");
         res.set_content(std::string((const char *) (v.data() + from), count * sizeof(float)), "application/octet-stream");
     });
 
@@ -1245,11 +1438,15 @@ int main(int argc, char ** argv) {
         for (;;) {
             std::this_thread::sleep_for(std::chrono::seconds(5));
             if (!g_model || g_busy || now_s() - g_last_request < IDLE_UNLOAD_S) continue;
+            std::unique_lock<std::mutex> control(g_control_mutex, std::try_to_lock);
+            if (!control.owns_lock()) continue;
             std::unique_lock<std::mutex> model_lock(g_model_mutex, std::try_to_lock);
             if (!model_lock.owns_lock() || !g_model) continue;
+            {
+                std::lock_guard<std::mutex> lock(g_mutex);
+                reset_session_locked();
+            }
             unload_model();
-            std::lock_guard<std::mutex> lock(g_mutex);
-            g_session = session_state();
             fprintf(stderr, "idle: model freed\n");
         }
     }).detach();
