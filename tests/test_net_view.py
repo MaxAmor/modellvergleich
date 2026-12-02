@@ -1,4 +1,4 @@
-"""Net view ("Röntgen" / X-Ray): the proxy to the Blick engine – unit tests of arena/net_view.py and the HTTP routes of server.py."""
+"""Net view ("Neuronales Netz" / Neural Net): the proxy to the Blick engine – unit tests of arena/net_view.py and the HTTP routes of server.py."""
 from __future__ import annotations
 
 import json

@@ -9,7 +9,7 @@ Plain HTML + classic scripts, no build step. UI text is German; `i18n.js` transl
 | `/i18n.js` | `arena/i18n.js` | `window.I18N` (`code`, `locale`, `t`, `set`, `untranslated`), fires `i18n:change` |
 | `/model_view.js` | `arena/model_view.js` | `window.ModelView` – live "Modell-Monitor" card |
 | `/static/<name>.js`, `/static/<name>.css` | `arena/static/` | split scripts and styles (flat folder) |
-| `/static/net_view.js` | `arena/static/net_view.js` | `window.NetView` – "Röntgen" (X-Ray) card in the chat tab (`show(on)`, `ask()`, `stop()`), data from `/api/net/*` |
+| `/static/net_view.js` | `arena/static/net_view.js` | `window.NetView` – "Neuronales Netz" (Neural Net) card in the chat tab (`show(on)`, `ask()`, `stop()`), data from `/api/net/*` |
 
 Script order in `app.html` (classic scripts sharing the global scope): `static/migrate_storage.js`, `i18n.js`, KaTeX,
 `static/core.js`, `benchmark.js`, `models.js`, `chat.js`, `net_view.js`, `gpu.js`, `data.js`, `markdown.js`, `main.js` (starts the app), `model_view.js`.
@@ -36,9 +36,9 @@ database kind family `datei`. `/api/gpu` still answers with German keys (`jetzt`
 setup sections `#connection`, `#hardware`, `#models`, `#test`, `#grader`, `#kaggle`, `#security`, `#reset`, wizard `#wizard`.
 The old German hashes of the app page still work.
 
-## Net view ("Röntgen" / X-Ray)
+## Net view ("Neuronales Netz" / Neural Net)
 
-`#chat-net` above the chat columns, switched by the chat option "Röntgen" (`localStorage` `mv-net-view`). While it is on and a
+`#chat-net` above the chat columns, switched by the chat option "Neuronales Netz" (`localStorage` `mv-net-view`). While it is on and a
 single model is chosen, `chat.js` `sendToNet()` lets the Blick engine write the answer (no Ollama call). Hidden or scrolled away:
 no polling and no drawing; switching off calls `/api/net/unload`. Model content (tokens, node names, values) carries `translate="no"`;
 UI text is split into fixed text nodes so `i18n.js` can translate them (dictionary block "net view" + patterns).

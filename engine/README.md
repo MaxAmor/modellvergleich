@@ -5,7 +5,7 @@ GGUF-Datei**, die Ollama schon heruntergeladen hat, und schreibt dabei **jeden K
 jedes Neurons, die Attention-Gewichte jedes Kopfes, den Gedächtnis-Zustand rekurrenter Schichten, die Experten-Wahl von
 Mixture-of-Experts-Modellen und am Ende die Wahrscheinlichkeiten des nächsten Tokens. Nichts wird geschätzt oder simuliert.
 
-Im Modellvergleich: Chat → Schalter **„Röntgen“**. Aus = keine Anfrage, keine Rechnung, das Modell wird freigegeben.
+Im Modellvergleich: Chat → Schalter **„Neuronales Netz“**. Aus = keine Anfrage, keine Rechnung, das Modell wird freigegeben.
 
 ## So funktioniert es
 

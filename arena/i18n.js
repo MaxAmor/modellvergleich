@@ -386,8 +386,8 @@
     "Antworten dieses Modells aus diesem Lauf löschen": "Delete this model’s answers from this run",
     "Keine Antwort (leer)": "No answer (empty)",
     " – älteres Modell, neuere sind meist besser": " – older model, newer ones are usually better", "Modell hat keinen Reasoning-Modus": "Model has no reasoning mode", "Modell kann keine Bilder lesen": "Model can’t read images",
-    // ---- net view ("Röntgen" / X-Ray, net_view.js)
-    "Röntgen": "X-Ray", "· jede Zahl, die das Modell berechnet – echt, nichts simuliert": "· every number the model computes – real, nothing simulated",
+    // ---- net view ("Neuronales Netz" / Neural Net, net_view.js)
+    "Neuronales Netz": "Neural Net", "· jede Zahl, die das Modell berechnet – echt, nichts simuliert": "· every number the model computes – real, nothing simulated",
     "Zeigt jede Zahl, die das Modell beim Antworten berechnet (Blick-Engine). Aus: nichts wird übertragen oder gerechnet.": "Shows every number the model computes while answering (Blick engine). Off: nothing is transferred or computed.",
     "Wie lese ich das? – mit den echten Zahlen erklärt": "How do I read this? – explained with the real numbers", "Ein Token zurück (←)": "One token back (←)",
     "Abspielen / Pause (Leertaste)": "Play / pause (space)", "Ein Token weiter (→)": "One token forward (→)", "Geschwindigkeit": "Speed",
@@ -430,7 +430,7 @@
     "Dieses Modell hat in diesem Schritt keine Softmax-Attention (z. B. nur Zustands-Schichten).": "This model has no softmax attention in this step (e.g. only state layers).",
     "Sobald die Aufnahme fertig ist, erscheinen hier die echten Attention-Gewichte.": "The real attention weights appear here once the recording is finished.",
     "Stell zuerst eine Frage. Alle Erklärungen hier zeigen dann die echten Zahlen des gerade gewählten Tokens.": "Ask a question first. All explanations here then show the real numbers of the chosen token.",
-    "Ein Benchmark läuft und braucht die Grafikkarte – Röntgen geht, sobald er fertig oder angehalten ist.": "A benchmark is running and needs the graphics card – X-Ray works once it is finished or stopped.",
+    "Ein Benchmark läuft und braucht die Grafikkarte – die Ansicht „Neuronales Netz“ geht, sobald er fertig oder angehalten ist.": "A benchmark is running and needs the graphics card – the neural net view works once it is finished or stopped.",
     "Bitte eine Frage eingeben": "Please enter a question",
     // operations (ggml) and node names (llama.cpp)
     "Nachschlagen": "Look-up", "liest Zeilen aus einer Tabelle: beim Eingang den gelernten Vektor jedes Tokens, sonst gespeicherte Zustände": "reads rows from a table: at the input the learned vector of every token, otherwise stored states",

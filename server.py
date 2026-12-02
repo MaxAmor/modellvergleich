@@ -712,7 +712,7 @@ def get_net_status(request: Request) -> dict:
 def post_net_session(request: Request) -> dict:
     # the engine and Ollama share the graphics card: a running benchmark keeps it; otherwise Ollama's models make room
     if benchmark.JOB.get("running"):
-        raise HttpError(409, "Ein Benchmark läuft und braucht die Grafikkarte – Röntgen geht, sobald er fertig oder angehalten ist.")
+        raise HttpError(409, "Ein Benchmark läuft und braucht die Grafikkarte – die Ansicht „Neuronales Netz“ geht, sobald er fertig oder angehalten ist.")
     ollama.unload_all()
     return net_view.start(request.model, request.body.get("messages"), request.body.get("max_tokens"), bool(request.body.get("think")),
                           request.text("system", limit=net_view.MAX_PROMPT_CHARS))
