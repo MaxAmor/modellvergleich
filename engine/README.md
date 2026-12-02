@@ -26,8 +26,9 @@ Im Modellvergleich: Chat → Schalter **„Blick ins Netz“**. Aus = keine Anfr
   den mitgeschriebenen Eingang. `/contrib` zerlegt ein Neuron y[j] in seine Beiträge W[j][i]·x[i] – die Gewichte liest sie dafür
   direkt aus der GGUF-Datei (im Original-Format, auch wenn llama.cpp sie im Speicher umgepackt oder auf die Grafikkarte gelegt hat)
   und rundet x genau so, wie llama.cpp es vor dem Skalarprodukt tut (Prozessor: q8_0/q8_K je nach Gewichtsformat, Grafikkarte: q8_1).
-  Die Summe aller Beiträge trifft den Wert des Modells bis auf die Reihenfolge der float32-Additionen (gemessen: ≤ 1e-5 des Betrags,
-  meist ~1e-8; 15 Modelle, alle Gewichtsprodukte, CPU und CUDA).
+  Die Summe aller Beiträge trifft den Wert des Modells bis auf die Reihenfolge der float32-Additionen (gemessen am 2. 12. 2026 an allen
+  Gewichtsprodukten von 15 Modellen, CPU und CUDA: meist ~1e-8 des Betrags, höchstens 1,5e-5). Ausnahme: Wählt die Grafikkarte für ein
+  Produkt einen anderen Rechenweg (gesehen bei einem Q4_0-Modell, eine Matrix: 2e-3), zeigt die Ansicht die Abweichung als Zahl an.
 - **Wenig Last:** Der Browser bekommt pro Token eine Übersicht (jeder Knoten als 8-Bit-Kästchen, große Knoten auf den Betrag-größten
   Wert einer Gruppe verdichtet, ~0,2–0,4 MB) höchstens etwa 6-mal pro Sekunde. Exakte Werte holt er nur für den Knoten, den man
   anklickt. Ist die Ansicht aus oder nicht sichtbar, fragt er nichts an. Ohne Anfrage gibt die Engine das Modell nach 2 Minuten frei.
