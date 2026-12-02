@@ -123,10 +123,8 @@ def build(backend: str, ref: str, portable: bool) -> Path:
             f.write("\nadd_subdirectory(blick-engine)\n")
     out = SRC / f"build-{backend}{'-portable' if portable else ''}"
     run(["cmake", "-S", str(SRC), "-B", str(out), *cmake_flags(backend, portable)])
+    # only the engine: with dynamically loaded backends, ggml depends on every backend module, so they are built too
     run(["cmake", "--build", str(out), "--config", "Release", "--target", "llama-blick-engine", "-j", str(os.cpu_count() or 4)])
-    if portable or "-DGGML_BACKEND_DL=ON" in cmake_flags(backend, portable):
-        # dynamically loaded backends are separate targets
-        run(["cmake", "--build", str(out), "--config", "Release", "-j", str(os.cpu_count() or 4)])
     built = next((p for p in (out / "bin" / EXE, out / "bin" / "Release" / EXE) if p.exists()), None)
     if not built:
         raise SystemExit(f"Gebaut, aber {EXE} nicht gefunden unter {out / 'bin'}")
