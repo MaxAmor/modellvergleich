@@ -23,6 +23,10 @@
 #include "chat.h"
 #include "common.h"
 #include "ggml-backend.h"
+#include "ggml-cpu.h"
+#include "gguf.h"
+#include <fcntl.h>
+#include <unistd.h>
 #include "ggml.h"
 #include "llama.h"
 #include "log.h"
@@ -40,6 +44,7 @@
 #include <deque>
 #include <map>
 #include <mutex>
+#include <shared_mutex>
 #include <set>
 #include <string>
 #include <thread>
@@ -143,6 +148,10 @@ struct node_info {
     int64_t ne[4] = { 1, 1, 1, 1 };
     size_t count = 0;
     int token_dim = -1;   // dimension that runs over the tokens of the batch (-1: not per token)
+    const ggml_tensor * weight = nullptr;   // MUL_MAT with a model weight: the weight matrix (rows = outputs)
+    std::string weight_name;
+    int input = -1;       // MUL_MAT: index of the captured node that is multiplied with the weight (-1: not captured)
+    std::vector<int> src; // captured nodes this node is computed from (same order as ggml's src; -1: a weight or not captured)
 };
 
 struct candidate {
@@ -191,6 +200,7 @@ struct capture_ctx {
     std::vector<uint64_t> hashes;
     std::vector<float> times;          // seconds after the step started at which the node's values were ready (measured)
     std::vector<uint8_t> buf;
+    std::map<const ggml_tensor *, int> index;   // tensor → captured node of this step
     int n_batch_tokens = 1;
     double started = 0;
 };
@@ -200,6 +210,40 @@ static std::mutex g_model_mutex;      // one computation at a time (generation o
 static session_state g_session;
 static capture_ctx g_capture;
 static llama_model * g_model = nullptr;
+static std::shared_mutex g_weights_mutex;
+// the model file itself: weights are read from it in their original format (on the CPU llama.cpp may repack them in memory,
+// on the GPU they are in VRAM – the file is the same everywhere)
+static gguf_context * g_gguf = nullptr;
+static int g_gguf_fd = -1;
+static void close_model_file() {
+    if (g_gguf) gguf_free(g_gguf);
+    if (g_gguf_fd >= 0) close(g_gguf_fd);
+    g_gguf = nullptr;
+    g_gguf_fd = -1;
+}
+static void open_model_file(const std::string & path) {
+    close_model_file();
+    gguf_init_params params = { /*no_alloc =*/ true, /*ctx =*/ nullptr };
+    g_gguf = gguf_init_from_file(path.c_str(), params);
+    g_gguf_fd = open(path.c_str(), O_RDONLY);
+}
+// one row of a weight matrix as float32, read from the model file
+static bool read_weight_row(const std::string & name, int64_t row, int64_t K, std::vector<float> & out, std::string & err) {
+    if (!g_gguf || g_gguf_fd < 0) { err = "Modelldatei nicht geöffnet"; return false; }
+    const int64_t id = gguf_find_tensor(g_gguf, name.c_str());
+    if (id < 0) { err = "Gewicht nicht in der Modelldatei: " + name; return false; }
+    const ggml_type type = gguf_get_tensor_type(g_gguf, id);
+    const auto * traits = ggml_get_type_traits(type);
+    if (type != GGML_TYPE_F32 && (!traits || !traits->to_float)) { err = std::string("Gewichtsformat nicht lesbar: ") + ggml_type_name(type); return false; }
+    const size_t row_bytes = ggml_row_size(type, K);
+    std::vector<uint8_t> raw(row_bytes);
+    const off_t at = (off_t) (gguf_get_data_offset(g_gguf) + gguf_get_tensor_offset(g_gguf, id) + (size_t) row * row_bytes);
+    if (pread(g_gguf_fd, raw.data(), row_bytes, at) != (ssize_t) row_bytes) { err = "Lesefehler in der Modelldatei"; return false; }
+    out.resize(K);
+    if (type == GGML_TYPE_F32) memcpy(out.data(), raw.data(), K * sizeof(float));
+    else traits->to_float(raw.data(), out.data(), K);
+    return true;
+}   // exclusive while the model is loaded or freed; shared while weights are read
 static llama_context * g_ctx = nullptr;
 static common_chat_templates_ptr g_templates;
 static std::string g_loaded_path;
@@ -233,6 +277,29 @@ static bool eval_cb(struct ggml_tensor * t, bool ask, void * /*user*/) {
         info.ne[i] = t->ne[i];
     }
     info.count = (size_t) ggml_nelements(t);
+    // the captured node behind a source: views, reshapes and copies of the same values in the same order are followed
+    auto resolve = [&](const ggml_tensor * x) -> int {
+        for (int hop = 0; x && hop < 8; ++hop) {
+            auto it = c.index.find(x);
+            if (it != c.index.end()) return it->second;
+            const ggml_tensor * next = x->view_src ? x->view_src
+                : (x->op == GGML_OP_RESHAPE || x->op == GGML_OP_CPY || x->op == GGML_OP_CONT || x->op == GGML_OP_VIEW) ? x->src[0] : nullptr;
+            if (!next || ggml_nelements(next) != ggml_nelements(x) || !ggml_is_contiguous(x) || !ggml_is_contiguous(next) || x->view_offs) return -1;
+            x = next;
+        }
+        return -1;
+    };
+    for (int k = 0; k < GGML_MAX_SRC && t->src[k]; ++k) {
+        info.src.push_back(resolve(t->src[k]));
+    }
+    // a product with a model weight: remember the weight and which captured node is its input (views resolved)
+    if (t->op == GGML_OP_MUL_MAT && t->src[0] && t->src[1] && t->src[0]->op == GGML_OP_NONE && t->src[0]->buffer &&
+        ggml_backend_buffer_get_usage(t->src[0]->buffer) == GGML_BACKEND_BUFFER_USAGE_WEIGHTS && t->src[0]->ne[2] == 1 && t->src[0]->ne[3] == 1) {
+        info.weight = t->src[0];
+        info.weight_name = t->src[0]->name;
+        info.input = info.src.size() > 1 ? info.src[1] : -1;
+    }
+    c.index[t] = (int) c.nodes.size();
     if (c.n_batch_tokens > 1) {
         for (int d = 1; d < 4; ++d) {
             if (t->ne[d] == c.n_batch_tokens) {
@@ -317,6 +384,8 @@ static std::string resolve_model_path(const std::string & model) {
 }
 
 static void unload_model() {
+    std::unique_lock<std::shared_mutex> weights_lock(g_weights_mutex);
+    close_model_file();
     if (g_ctx) {
         llama_free(g_ctx);
         g_ctx = nullptr;
@@ -347,7 +416,10 @@ static void load_model(const std::string & path) {
     for (int layers : tries) {
         llama_model_params mp = llama_model_default_params();
         mp.n_gpu_layers = layers;
-        g_model = llama_model_load_from_file(path.c_str(), mp);
+        {
+            std::unique_lock<std::shared_mutex> weights_lock(g_weights_mutex);
+            g_model = llama_model_load_from_file(path.c_str(), mp);
+        }
         if (!g_model) {
             continue;
         }
@@ -355,12 +427,17 @@ static void load_model(const std::string & path) {
             new_context();
         } catch (const std::exception & e) {
             last_error = e.what();
+            std::unique_lock<std::shared_mutex> weights_lock(g_weights_mutex);
             llama_model_free(g_model);
             g_model = nullptr;
             continue;
         }
         g_gpu_layers_used = layers;
         g_loaded_path = path;
+        {
+            std::unique_lock<std::shared_mutex> weights_lock(g_weights_mutex);
+            open_model_file(path);
+        }
         g_templates = common_chat_templates_init(g_model, "");
         if (layers != CFG.n_gpu_layers) {
             fprintf(stderr, "loaded with %d GPU layers (not enough graphics memory for more)\n", layers);
@@ -637,10 +714,47 @@ static std::vector<float> slice(const node_info & n, const std::vector<float> & 
     return r;
 }
 
+// Rounds x the way llama.cpp rounds the input of a product with a quantized weight before the dot product:
+// blocks of `block` values, scale d = max|x| / 127, q = round(x / d), value = q · d (d stored as fp16 for 32-blocks).
+// CPU: the format follows the weight type (q8_0 / q8_1: blocks of 32, q8_K: 256); CUDA: always q8_1 (32).
+static void round_blocks(std::vector<float> & x, int block, bool half_scale) {
+    for (size_t b = 0; b + block <= x.size(); b += block) {
+        float amax = 0;
+        for (int i = 0; i < block; ++i) amax = std::max(amax, std::fabs(x[b + i]));
+        const float d = amax / 127.0f, id = d ? 1.0f / d : 0.0f;
+        const float ds = half_scale ? ggml_fp16_to_fp32(ggml_fp32_to_fp16(d)) : d;
+        for (int i = 0; i < block; ++i) x[b + i] = (float) std::lround(x[b + i] * id) * ds;
+    }
+}
+static std::string round_like_product(const ggml_tensor * W, std::vector<float> & x) {
+    if (!ggml_is_quantized(W->type)) return "keine";
+    // on the CPU (also repacked weights): the format of the CPU kernels; on a GPU: q8_1
+    bool host = W->buffer && ggml_backend_buffer_is_host(W->buffer);
+    if (!host && W->buffer) {
+        ggml_backend_dev_t dev = ggml_backend_buft_get_device(ggml_backend_buffer_get_type(W->buffer));
+        host = dev && ggml_backend_dev_type(dev) == GGML_BACKEND_DEVICE_TYPE_CPU;
+    }
+    ggml_type fmt = GGML_TYPE_Q8_1;
+    if (host) {
+        const auto * cpu = ggml_get_type_traits_cpu(W->type);
+        fmt = cpu ? cpu->vec_dot_type : GGML_TYPE_COUNT;
+    }
+    if (fmt == GGML_TYPE_Q8_0 || fmt == GGML_TYPE_Q8_1) {
+        if (x.size() % 32) return "keine";
+        round_blocks(x, 32, true);
+    } else if (fmt == GGML_TYPE_Q8_K) {
+        if (x.size() % 256) return "keine";
+        round_blocks(x, 256, false);
+    } else {
+        return "keine";
+    }
+    return ggml_type_name(fmt);
+}
+
 // ------------------------------------------------------------------ HTTP
 static json node_json(const node_info & n, int i) {
     return { { "i", i }, { "name", n.name }, { "base", n.base }, { "layer", n.layer }, { "op", n.op }, { "type", n.type },
-             { "ne", { n.ne[0], n.ne[1], n.ne[2], n.ne[3] } }, { "count", n.count }, { "token_dim", n.token_dim } };
+             { "ne", { n.ne[0], n.ne[1], n.ne[2], n.ne[3] } }, { "count", n.count }, { "token_dim", n.token_dim }, { "w", n.weight_name }, { "in", n.input }, { "src", n.src } };
 }
 
 static void cors(httplib::Response & res) {
@@ -810,6 +924,163 @@ int main(int argc, char ** argv) {
         send_json(res, { { "session", g_session.id }, { "status", g_session.status }, { "error", g_session.error },
                          { "model", g_session.model }, { "steps", steps }, { "n_steps", g_session.steps.size() },
                          { "schemas", schemas }, { "n_schemas", g_session.schemas.size() }, { "ram_used", g_session.ram_used } });
+    });
+
+    // exact values of chosen elements of one node (e.g. the neurons a picture shows): /pick?step&node&pos&ids=1,5,9
+    srv.Get("/pick", [](const httplib::Request & req, httplib::Response & res) {
+        g_last_request = now_s();
+        const int step = std::stoi(req.get_param_value("step"));
+        const int node = std::stoi(req.get_param_value("node"));
+        const int pos = req.has_param("pos") ? std::stoi(req.get_param_value("pos")) : -1;
+        std::vector<std::vector<float>> values;
+        std::vector<node_info> schema;
+        std::vector<uint64_t> hashes;
+        bool verified = false, recomputed = false;
+        try {
+            if (!step_values(step, values, schema, hashes, verified, recomputed) || node < 0 || node >= (int) values.size()) {
+                return send_json(res, { { "error", "unbekannt" } }, 404);
+            }
+        } catch (const std::exception & e) {
+            return send_json(res, { { "error", e.what() } }, 500);
+        }
+        std::vector<float> v = slice(schema[node], values[node], pos);
+        int last = -1;
+        if (pos < 0 && schema[node].token_dim >= 1 && schema[node].ne[schema[node].token_dim] > 1) {
+            last = (int) schema[node].ne[schema[node].token_dim] - 1;
+            v = slice(schema[node], values[node], last);
+        }
+        json out = json::array();
+        const std::string ids = req.get_param_value("ids");
+        for (size_t a = 0; a < ids.size() && out.size() < 1024;) {
+            size_t b = ids.find(',', a);
+            const long long i = std::atoll(ids.substr(a, b == std::string::npos ? std::string::npos : b - a).c_str());
+            out.push_back(i >= 0 && i < (long long) v.size() ? json(v[i]) : json(nullptr));
+            if (b == std::string::npos) break;
+            a = b + 1;
+        }
+        // the largest |values| too, for a node the picture starts from
+        json top = json::array();
+        if (req.has_param("top")) {
+            const int k = std::clamp(std::stoi(req.get_param_value("top")), 1, 256);
+            std::vector<int> order(v.size());
+            for (size_t i = 0; i < v.size(); ++i) order[i] = (int) i;
+            const int kk = std::min<int>(k, (int) v.size());
+            std::partial_sort(order.begin(), order.begin() + kk, order.end(), [&](int a, int b) { return std::fabs(v[a]) > std::fabs(v[b]); });
+            for (int i = 0; i < kk; ++i) top.push_back(order[i]);
+        }
+        send_json(res, { { "values", out }, { "top", top }, { "n", v.size() }, { "pos", pos < 0 ? last : pos }, { "hash", hex64(hashes[node]) }, { "verified", verified }, { "recomputed", recomputed } });
+    });
+
+    // Exact decomposition of one weight product y = W·x for this token: contribution c[j][i] = W[j][i]·x[i].
+    // rows: the `rows` outputs with the largest |y| (or the given list); columns: the `cols` inputs with the largest total
+    // |contribution| to those rows. llama.cpp rounds x to its dot-product format before multiplying (e.g. 8 bit) – the same
+    // rounding is applied here, and every row reports the sum of all its contributions next to the value the model computed.
+    srv.Get("/contrib", [](const httplib::Request & req, httplib::Response & res) {
+        g_last_request = now_s();
+        const int step = std::stoi(req.get_param_value("step"));
+        const int node = std::stoi(req.get_param_value("node"));
+        int pos = req.has_param("pos") ? std::stoi(req.get_param_value("pos")) : -1;
+        const int n_rows = std::clamp(req.has_param("rows") ? std::stoi(req.get_param_value("rows")) : 32, 1, 256);
+        const int n_cols = std::clamp(req.has_param("cols") ? std::stoi(req.get_param_value("cols")) : 32, 1, 256);
+        std::vector<std::vector<float>> values;
+        std::vector<node_info> schema;
+        std::vector<uint64_t> hashes;
+        bool verified = false, recomputed = false;
+        try {
+            if (!step_values(step, values, schema, hashes, verified, recomputed) || node < 0 || node >= (int) values.size()) {
+                return send_json(res, { { "error", "unbekannt" } }, 404);
+            }
+        } catch (const std::exception & e) {
+            return send_json(res, { { "error", e.what() } }, 500);
+        }
+        const node_info & n = schema[node];
+        if (!n.weight || n.input < 0) {
+            return send_json(res, { { "error", "kein Produkt mit Gewichten" } }, 400);
+        }
+        std::shared_lock<std::shared_mutex> weights_lock(g_weights_mutex);   // reading weights may run next to a computation
+        if (!g_model) {
+            return send_json(res, { { "error", "Modell nicht geladen" } }, 409);
+        }
+        const ggml_tensor * W = n.weight;
+        const int64_t K = W->ne[0], M = W->ne[1];
+        if (pos < 0 && (int64_t) values[node].size() > M && values[node].size() % M == 0) {
+            pos = (int) (values[node].size() / M) - 1;   // prompt step: the last token (the one that predicts the answer)
+        }
+        const std::vector<float> y = slice(n, values[node], pos);
+        std::vector<float> x = slice(schema[n.input], values[n.input], pos);
+        const std::vector<float> x_exact = x;
+        if ((int64_t) x.size() != K || (int64_t) y.size() != M) {
+            return send_json(res, { { "error", "Form passt nicht" } }, 400);
+        }
+        const std::string rounding = round_like_product(W, x);   // the rounding llama.cpp applies to x before the dot product
+        std::vector<int> rows;
+        if (req.has_param("ids")) {
+            std::string ids = req.get_param_value("ids");
+            for (size_t a = 0; a < ids.size();) {
+                size_t b = ids.find(',', a);
+                const int r = std::atoi(ids.substr(a, b == std::string::npos ? std::string::npos : b - a).c_str());
+                if (r >= 0 && r < M && (int) rows.size() < 256) rows.push_back(r);
+                if (b == std::string::npos) break;
+                a = b + 1;
+            }
+        } else {
+            std::vector<int> order(M);
+            for (int64_t r = 0; r < M; ++r) order[r] = (int) r;
+            const int k = (int) std::min<int64_t>(n_rows, M);
+            std::partial_sort(order.begin(), order.begin() + k, order.end(), [&](int a, int b) { return std::fabs(y[a]) > std::fabs(y[b]); });
+            rows.assign(order.begin(), order.begin() + k);
+        }
+        // weight rows (dequantized), contributions
+        std::vector<std::vector<float>> wrow(rows.size(), std::vector<float>(K));
+        std::vector<double> col_total(K, 0.0);
+        json out_rows = json::array();
+        for (size_t r = 0; r < rows.size(); ++r) {
+            std::string err;
+            if (!read_weight_row(n.weight_name, rows[r], K, wrow[r], err)) {
+                return send_json(res, { { "error", err } }, 400);
+            }
+            double sum = 0, abs_total = 0;
+            for (int64_t i = 0; i < K; ++i) {
+                const double ci = (double) wrow[r][i] * x[i];
+                sum += ci;
+                abs_total += std::fabs(ci);
+                col_total[i] += std::fabs(ci);
+            }
+            out_rows.push_back({ { "j", rows[r] }, { "y", y[rows[r]] }, { "sum", sum }, { "abs_total", abs_total } });
+        }
+        std::vector<int> cols(K);
+        for (int64_t i = 0; i < K; ++i) cols[i] = (int) i;
+        const int kc = (int) std::min<int64_t>(n_cols, K);
+        std::partial_sort(cols.begin(), cols.begin() + kc, cols.end(), [&](int a, int b) { return col_total[a] > col_total[b]; });
+        cols.resize(kc);
+        json c = json::array();
+        for (size_t r = 0; r < rows.size(); ++r) {
+            json line = json::array();
+            double shown = 0;
+            for (int i : cols) {
+                const double ci = (double) wrow[r][i] * x[i];
+                shown += std::fabs(ci);
+                line.push_back((float) ci);
+            }
+            out_rows[r]["shown_abs"] = shown;
+            double shown_sum = 0;
+            for (int i : cols) shown_sum += (double) wrow[r][i] * x[i];
+            out_rows[r]["rest"] = out_rows[r]["sum"].get<double>() - shown_sum;   // all other inputs together: lines + rest = sum
+            c.push_back(line);
+        }
+        json xs = json::array(), xq = json::array();
+        for (int i : cols) {
+            xs.push_back(x_exact[i]);
+            xq.push_back(x[i]);
+        }
+        for (size_t r = 0; r < rows.size(); ++r) {
+            json wl = json::array();
+            for (int i : cols) wl.push_back(wrow[r][i]);
+            out_rows[r]["w"] = wl;   // the weights of the shown inputs (dequantized from the model file)
+        }
+        send_json(res, { { "step", step }, { "node", node }, { "pos", pos }, { "input", n.input }, { "weight", n.weight_name }, { "weight_type", ggml_type_name(W->type) },
+                         { "in_features", K }, { "out_features", M }, { "rounding", rounding }, { "rows", out_rows }, { "cols", cols }, { "x", xs }, { "x_rounded", xq },
+                         { "c", c }, { "verified", verified }, { "recomputed", recomputed } });
     });
 
     // overview: header JSON + int8 buckets for every node. Each bucket holds the value with the largest magnitude in

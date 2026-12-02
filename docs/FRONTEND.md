@@ -42,3 +42,6 @@ The old German hashes of the app page still work.
 single model is chosen, `chat.js` `sendToNet()` lets the Blick engine write the answer (no Ollama call). Hidden or scrolled away:
 no polling and no drawing; switching off calls `/api/net/unload`. Model content (tokens, node names, values) carries `translate="no"`;
 UI text is split into fixed text nodes so `i18n.js` can translate them (dictionary block "net view" + patterns).
+Three views (`localStorage` `mv-net-mode`): `neurons` (trace backwards through `src`/`in` of the nodes, lines from `/api/net/contrib`,
+per-neuron columns from `/api/net/pick`; in slow motion it follows the layer being computed), `grid` (overview squares), `depth`
+(the overview squares as planes, drag to rotate). The info overlay has two games with the real numbers (add up a neuron, guess the token).

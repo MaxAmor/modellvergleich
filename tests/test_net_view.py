@@ -8,7 +8,7 @@ import urllib.request
 from unittest import mock
 
 from tests import environment
-from tests.fake_engine import FakeEngine, VALUES
+from tests.fake_engine import FakeEngine, VALUES, WEIGHT
 
 from arena import net_view, settings
 
@@ -70,6 +70,17 @@ class Proxy(unittest.TestCase):
         self.assertEqual(list(struct.unpack("<4f", body)), VALUES[1][0])
         self.assertEqual(headers, {"X-Hash": "00000000000000ab", "X-Verified": "1", "X-Recomputed": "1", "X-Total": "4"})
 
+    def test_contributions_add_up_and_ids_are_cleaned(self):
+        j = net_view.contrib(1, 1, -1, 3, 4, "2, 0,x,-1")
+        self.assertEqual([r["j"] for r in j["rows"]], [2, 0])
+        for row, line in zip(j["rows"], j["c"]):
+            self.assertAlmostEqual(sum(line) + row["rest"], row["y"])
+        self.assertEqual(self.engine.requests[-1][2]["ids"], "2,0")
+        picked = net_view.pick(0, 0, -1, "3,1", 2)
+        self.assertEqual(picked["values"], [VALUES[0][0][3], VALUES[0][0][1]])
+        self.assertEqual(picked["top"], [2, 1])
+        self.assertEqual(net_view._ids(",".join(str(i) for i in range(400))).count(","), 255)   # at most 256 numbers
+
     def test_unreachable_engine(self):
         with mock.patch.object(net_view, "engine_url", return_value="http://127.0.0.1:9"):
             self.assertFalse(net_view.status()["available"])
@@ -103,6 +114,10 @@ class Routes(unittest.TestCase):
         with urllib.request.urlopen(self.app.url + "/api/net/values?step=0&node=1&from=1&count=2") as response:
             self.assertEqual(list(struct.unpack("<2f", response.read())), VALUES[0][1][1:3])
             self.assertEqual(response.headers["X-Verified"], "1")
+        contrib = self.app.get("/api/net/contrib?step=1&node=1&rows=3&cols=4")
+        self.assertEqual(contrib["weight"], "output.weight")
+        self.assertAlmostEqual(contrib["rows"][0]["y"], sum(w * x for w, x in zip(WEIGHT[0], VALUES[1][0])))
+        self.assertEqual(self.app.get("/api/net/pick?step=1&node=0&ids=0,3")["values"], [VALUES[1][0][0], VALUES[1][0][3]])
         with urllib.request.urlopen(self.app.url + "/api/net/overview?step=0&bins=64") as response:
             self.assertEqual(response.headers["Content-Type"], "application/octet-stream")
         self.assertEqual(self.app.post("/api/net/stop", {})[0], 200)

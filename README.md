@@ -101,12 +101,16 @@ Im Chat schaltet **„Blick ins Netz“** eine Ansicht ein, die zeigt, was im Mo
 sondern **jede Zahl**: die Aktivierungen jedes Neurons in jeder Schicht, die Attention-Gewichte jedes Kopfes, den Gedächtnis-Zustand,
 die Experten-Wahl, die Wahrscheinlichkeiten des nächsten Tokens. Alles echt, mit derselben Modelldatei wie Ollama.
 
+- **Drei Ansichten:** *Neuronen* – der echte Rechenweg vom nächsten Token rückwärts, Spalten aus Neuronen, jede Linie ein exakter
+  Beitrag Gewicht × Eingang (Klick auf ein Neuron folgt ihm weiter zurück); *Alle Zahlen* – jede Zahl jedes Rechenschritts, Zeile pro
+  Schicht; *3D* – die Schichten als Ebenen im Raum.
 - **Wie ein Video:** live in voller Geschwindigkeit, langsamer bis 1/500 (dann wandert die Rechnung sichtbar Block für Block durch
   die Schichten), Pause, Token für Token, zurückspulen. Klick auf ein Token springt dorthin.
 - **Exakt:** Ein Klick auf einen Block zeigt alle seine Zahlen, die Maus zeigt jede einzelne exakt. Ältere Schritte rechnet die Engine
   neu und beweist per Prüfsumme, dass es bitgleich dieselben Zahlen sind.
-- **Erklärt:** Das **i** erklärt die Ansicht mit den echten Zahlen des gewählten Tokens (Neuronen, Hauptstrom durch alle Schichten,
-  Attention, Entscheidung, Bausteine des Modells).
+- **Erklärt und zum Ausprobieren:** Das **i** erklärt die Ansicht mit den echten Zahlen des gewählten Tokens – mit zwei Spielen:
+  ein Neuron selbst aus seinen echten Beiträgen zusammenrechnen (ergibt genau den Wert des Modells) und raten, welches Token das
+  Modell als Nächstes schreibt.
 - **Für jedes Modell:** keine Anpassung pro Modell; was llama.cpp laden kann, funktioniert – auch neue Modelle von Hugging Face.
 - **Nur wenn sichtbar:** Aus bzw. nicht im Bild = keine Übertragung, keine Rechnung; die Engine gibt das Modell wieder frei.
 

@@ -1,7 +1,7 @@
 """Fake Blick engine for the tests: the HTTP API of engine/blick-engine.cpp with two fixed steps.
 
 Step 0 reads a three-token prompt, step 1 one token; every step has two nodes ("ffn_up-0" with 4 values per token,
-"result_output" with 3 values). Values are fixed, so the proxy can be checked byte for byte.
+"result_output" = W·ffn_up-0 with 3 values). Values are fixed, so the proxy can be checked byte for byte.
 """
 from __future__ import annotations
 
@@ -12,8 +12,11 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-SCHEMA = [{"i": 0, "name": "ffn_up-0", "base": "ffn_up", "layer": 0, "op": "MUL_MAT", "type": "f32", "ne": [4, 1, 1, 1], "count": 4, "token_dim": -1},
-          {"i": 1, "name": "result_output", "base": "result_output", "layer": -1, "op": "MUL_MAT", "type": "f32", "ne": [3, 1, 1, 1], "count": 3, "token_dim": -1}]
+SCHEMA = [{"i": 0, "name": "ffn_up-0", "base": "ffn_up", "layer": 0, "op": "MUL_MAT", "type": "f32", "ne": [4, 1, 1, 1], "count": 4, "token_dim": -1,
+           "w": "", "in": -1, "src": [-1, -1]},
+          {"i": 1, "name": "result_output", "base": "result_output", "layer": -1, "op": "MUL_MAT", "type": "f32", "ne": [3, 1, 1, 1], "count": 3, "token_dim": -1,
+           "w": "output.weight", "in": 0, "src": [-1, 0]}]
+WEIGHT = [[1.0, 0.0, 0.5, -0.25], [0.5, 1.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]]   # result_output = WEIGHT · ffn_up-0
 VALUES = {0: [[0.5, -1.0, 2.0, 0.0], [1.0, 2.0, 3.0]], 1: [[-0.25, 0.75, 1.5, -2.0], [3.0, 2.0, 1.0]]}
 STEPS = [{"i": 0, "input": ["Hal", "lo", "?"], "schema": 0, "bytes": 28, "in_ram": True, "seconds": 0.02, "t": 0.0, "chosen": "Hi", "chosen_hex": "4869", "p": 0.9,
           "candidates": [{"id": 1, "text": "Hi", "p": 0.9}, {"id": 2, "text": "Hey", "p": 0.05}]},
@@ -65,6 +68,23 @@ class FakeEngine:
                         data += bytes((round(v / scale * 127) & 0xFF) for v in values)
                     raw = json.dumps(header).encode()
                     return self._send(200, struct.pack("<I", len(raw)) + raw + data, "application/octet-stream")
+                if url.path == "/contrib":
+                    x = VALUES[step][0]
+                    rows = [int(i) for i in query["ids"].split(",")] if query.get("ids") else list(range(min(int(query.get("rows", 16)), 3)))
+                    cols = list(range(min(int(query.get("cols", 16)), 4)))
+                    out = []
+                    for j in rows:
+                        c = [WEIGHT[j][i] * x[i] for i in range(4)]
+                        out.append({"j": j, "y": sum(c), "sum": sum(c), "abs_total": sum(abs(v) for v in c), "shown_abs": sum(abs(c[i]) for i in cols),
+                                    "rest": sum(c) - sum(c[i] for i in cols), "w": [WEIGHT[j][i] for i in cols]})
+                    return self._json({"step": step, "node": 1, "pos": -1, "input": 0, "weight": "output.weight", "weight_type": "f32", "in_features": 4,
+                                       "out_features": 3, "rounding": "keine", "rows": out, "cols": cols, "x": [x[i] for i in cols], "x_rounded": [x[i] for i in cols],
+                                       "c": [[WEIGHT[j][i] * x[i] for i in cols] for j in rows], "verified": True, "recomputed": step == 1})
+                if url.path == "/pick":
+                    values = VALUES[step][int(query.get("node", 0))]
+                    ids = [int(i) for i in query.get("ids", "").split(",") if i]
+                    return self._json({"values": [values[i] for i in ids], "top": sorted(range(len(values)), key=lambda i: -abs(values[i]))[:int(query.get("top", 0))],
+                                       "n": len(values), "pos": -1, "hash": "00000000000000ab", "verified": True, "recomputed": False})
                 if url.path == "/values":
                     values = VALUES[step][int(query.get("node", 0))]
                     start = int(query.get("from", 0))

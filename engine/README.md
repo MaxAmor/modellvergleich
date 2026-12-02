@@ -22,6 +22,12 @@ Im Modellvergleich: Chat → Schalter **„Blick ins Netz“**. Aus = keine Anfr
   mehr in den Arbeitsspeicher passen (`--ram-mb`), rechnet sie auf Anfrage aus denselben Token neu – ab dem nächsten gespeicherten
   Zwischenstand (alle 16 Token) – und vergleicht eine FNV-1a-Prüfsumme über jedes Byte jedes Knotens mit der Aufnahme. Die Ansicht
   zeigt, ob die Prüfsumme bitgleich ist. Gemessen: bitgleich auf CPU (auch mit anderer Thread-Zahl) und auf CUDA (RTX 3060).
+- **Jede Linie ist ein echter Beitrag:** Für jedes Produkt mit einer Gewichtsmatrix (y = W·x) kennt die Engine die Matrix und
+  den mitgeschriebenen Eingang. `/contrib` zerlegt ein Neuron y[j] in seine Beiträge W[j][i]·x[i] – die Gewichte liest sie dafür
+  direkt aus der GGUF-Datei (im Original-Format, auch wenn llama.cpp sie im Speicher umgepackt oder auf die Grafikkarte gelegt hat)
+  und rundet x genau so, wie llama.cpp es vor dem Skalarprodukt tut (Prozessor: q8_0/q8_K je nach Gewichtsformat, Grafikkarte: q8_1).
+  Die Summe aller Beiträge trifft den Wert des Modells bis auf die Reihenfolge der float32-Additionen (gemessen: ≤ 1e-5 des Betrags,
+  meist ~1e-8; 15 Modelle, alle Gewichtsprodukte, CPU und CUDA).
 - **Wenig Last:** Der Browser bekommt pro Token eine Übersicht (jeder Knoten als 8-Bit-Kästchen, große Knoten auf den Betrag-größten
   Wert einer Gruppe verdichtet, ~0,2–0,4 MB) höchstens etwa 6-mal pro Sekunde. Exakte Werte holt er nur für den Knoten, den man
   anklickt. Ist die Ansicht aus oder nicht sichtbar, fragt er nichts an. Ohne Anfrage gibt die Engine das Modell nach 2 Minuten frei.
@@ -75,6 +81,12 @@ Modelle frei. Während ein Benchmark läuft, startet keine Aufnahme.
 | `POST /session/stop`, `POST /unload` | anhalten; Modell freigeben |
 | `GET /overview?step=&pos=&bins=` | binär: `uint32` Länge, JSON-Kopf (Knoten, Skala, Prüfsumme, gemessene Fertig-Zeitpunkte), dann `int8` je Kästchen |
 | `GET /values?step=&node=&pos=&from=&count=` | binär `float32` (Little Endian), exakt; Kopfzeilen `X-Hash`, `X-Verified`, `X-Recomputed`, `X-Total` |
+| `GET /contrib?step=&node=&pos=&rows=&cols=&ids=` | ein Gewichtsprodukt zerlegt: für die Neuronen `ids` (oder die `rows` größten) die `cols` stärksten Beiträge W[j][i]·x[i], die Gewichte, x exakt und gerundet, je Neuron Summe, Rest und Wert des Modells |
+| `GET /pick?step=&node=&pos=&ids=&top=` | exakte Werte einzelner Elemente eines Knotens (und die Nummern der `top` größten) |
+
+Jeder Knoten in der Knotenliste nennt außerdem seine Quellen (`src`, Index des mitgeschriebenen Knotens oder −1), bei Produkten
+mit Gewichten den Namen der Matrix (`w`) und den Eingang (`in`). Damit verfolgt die Ansicht den Rechenweg rückwärts – ohne Wissen
+über die Architektur.
 
 `pos` wählt bei einem Prompt-Schritt (viele Token auf einmal) eine Position; Knoten ohne Token-Dimension (z. B. der Zustand)
 kommen ganz.

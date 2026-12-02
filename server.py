@@ -69,7 +69,8 @@ DEFAULT_SYSTEM_PROMPT = ("Du bist ein hilfreicher, genauer Assistent für Schula
                          "Antworte knapp und auf Deutsch, außer du wirst anders angesprochen.")
 SCORING_LABELS = {"choice": "Multiple Choice", "number": "Zahl", "contains": "kurze Antwort", "exact": "exakt", "free": "freie Antwort"}
 QUIET_PATHS = {"/api/downloads", "/api/status", "/api/gpu", "/api/settings", "/api/benchmark", "/api/default-system-prompt", "/api/model-view/live",
-               "/api/net/session", "/api/net/overview", "/api/net/values", "/api/net/status"}
+               "/api/net/session", "/api/net/overview", "/api/net/values", "/api/net/status",
+               "/api/net/contrib", "/api/net/pick"}
 
 
 class HttpError(Exception):
@@ -726,6 +727,15 @@ def get_net_overview(request: Request) -> None:
                                "application/octet-stream", "no-store")
 
 
+def get_net_contrib(request: Request) -> dict:
+    return net_view.contrib(request.arg("step", "0"), request.arg("node", "0"), request.arg("pos", "-1"), request.arg("rows", "16"),
+                            request.arg("cols", "16"), request.arg("ids", ""))
+
+
+def get_net_pick(request: Request) -> dict:
+    return net_view.pick(request.arg("step", "0"), request.arg("node", "0"), request.arg("pos", "-1"), request.arg("ids", ""), request.arg("top", "0"))
+
+
 def get_net_values(request: Request) -> None:
     body, headers = net_view.values(request.arg("step", "0"), request.arg("node", "0"), request.arg("pos", "-1"),
                                     request.arg("from", "0"), request.arg("count", "65536"))
@@ -1149,6 +1159,7 @@ GET_ROUTES: dict[str, Route] = {
     "/api/model-view/live": Route(get_model_view_live), "/api/model-view/architecture": Route(get_model_view_architecture),
     "/api/net/status": Route(get_net_status), "/api/net/session": Route(get_net_session, errors=_status_from_engine),
     "/api/net/overview": Route(get_net_overview, errors=_status_from_engine), "/api/net/values": Route(get_net_values, errors=_status_from_engine),
+    "/api/net/contrib": Route(get_net_contrib, errors=_status_from_engine), "/api/net/pick": Route(get_net_pick, errors=_status_from_engine),
     "/api/import/kaggle/templates": Route(lambda request: {"templates": imports.KAGGLE_TEMPLATES}),
     "/api/import/hf/templates": Route(lambda request: {"templates": imports.HF_TEMPLATES}),
     "/api/import/db/kinds": Route(lambda request: {"kinds": databases.public()}),

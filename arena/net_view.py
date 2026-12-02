@@ -117,3 +117,30 @@ def values(step, node, pos, start_at, count) -> tuple[bytes, dict]:
     raw, headers = _call(f"/values?step={_int(step, 0, 0, 1 << 30)}&node={_int(node, 0, 0, 1 << 20)}&pos={_int(pos, -1, -1, 1 << 20)}"
                          f"&from={_int(start_at, 0, 0, 1 << 34)}&count={_int(count, 65536, 1, 1 << 22)}", timeout=120)
     return raw, {name: headers.get(name) for name in BINARY_HEADERS if headers.get(name) is not None}
+
+
+def _ids(text) -> str:
+    """A comma list of element numbers (at most 256), anything else dropped."""
+    out = []
+    for part in str(text or "").split(","):
+        part = part.strip()
+        if part.isdigit() and len(out) < 256:
+            out.append(str(int(part)))
+    return ",".join(out)
+
+
+def contrib(step, node, pos, rows, cols, ids="") -> dict:
+    """One weight product y = W·x split into its exact contributions W[j][i]·x[i] (the lines of the neuron picture)."""
+    query = f"/contrib?step={_int(step, 0, 0, 1 << 30)}&node={_int(node, 0, 0, 1 << 20)}&pos={_int(pos, -1, -1, 1 << 20)}" \
+            f"&rows={_int(rows, 16, 1, 256)}&cols={_int(cols, 16, 1, 256)}"
+    if _ids(ids):
+        query += "&ids=" + _ids(ids)
+    return _json(query, timeout=120)
+
+
+def pick(step, node, pos, ids="", top=0) -> dict:
+    """Exact values of chosen elements of one node (and optionally the numbers of its largest elements)."""
+    query = f"/pick?step={_int(step, 0, 0, 1 << 30)}&node={_int(node, 0, 0, 1 << 20)}&pos={_int(pos, -1, -1, 1 << 20)}&ids={_ids(ids)}"
+    if _int(top, 0, 0, 256):
+        query += f"&top={_int(top, 0, 0, 256)}"
+    return _json(query, timeout=120)

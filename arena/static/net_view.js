@@ -68,7 +68,9 @@
 
   const N = { box: null, on: false, inView: true, model: null, session: 0, status: "idle", error: "", steps: [], schemas: [], layouts: {}, arch: null,
     cache: new Map(), inflight: new Map(), lastLiveFetch: 0, pos: null, selected: null, detail: null, hover: null, verified: 0, recomputed: 0, failed: 0,
-    play: { step: 0, t: 0, playing: true, live: true, speed: 1 }, raf: 0, lastFrame: 0, pollTimer: 0, keepTimer: 0, onText: null, text: "", B: 128, dpr: 1 };
+    play: { step: 0, t: 0, playing: true, live: true, speed: 1 }, raf: 0, lastFrame: 0, pollTimer: 0, keepTimer: 0, onText: null, text: "", B: 128, dpr: 1,
+    view: (() => { try { return localStorage.getItem("mv-net-mode") || "neurons"; } catch { return "neurons"; } })(), traces: new Map(), traceBusy: false, lastTrace: null, target: null, focus: null,
+    ndraw: null, nhover: null, depth: null, yaw: 0.55, pitch: 0.3, lastDepthFrame: 0 };
 
   /* ---------------------------------------------------------------- layout (generic, from the graph) */
   function rowOf(nodes) {
@@ -147,7 +149,7 @@
   const cached = (step) => { const lay = currentLayout(step); return lay ? N.cache.get(cacheKey(step, stepPos(step), lay.B)) : null; };
   function currentLayout(step) {
     const s = N.steps[step]; if (!s || !N.canvas) return null;
-    return layoutFor(s.schema, stepPos(step), N.canvas.clientWidth || 800);
+    return layoutFor(s.schema, stepPos(step), N.frame?.clientWidth || N.canvas.clientWidth || 800);
   }
 
   async function poll() {
@@ -157,6 +159,7 @@
       const j = await api(`api/net/session?since=${N.steps.length}&schemas=${N.schemas.length}`);
       if (j.session !== N.session) { if (j.session > N.session) resetSession(j.session); else return schedule(); }
       for (const sc of j.schemas) N.schemas[sc.id] = sc.nodes;
+      if (j.schemas.length && N.view === "neurons") renderNeuronBar();
       for (const s of j.steps) N.steps[s.i] = s;
       // RAM state of older steps changes (evicted → recomputed on request)
       N.status = j.status; N.error = j.error || (j.status === "error" ? "Fehler" : "");
@@ -172,7 +175,8 @@
   const isEnd = (s) => /^<\|.*\|>$|^<\/?s>$|^<end_of_turn>$|^<eos>$/.test(s.chosen);
   function schedule() { if (active()) N.pollTimer = setTimeout(poll, N.status === "running" || N.status === "starting" ? POLL_MS : 2500); }
   function resetSession(id) {
-    Object.assign(N, { session: id, steps: [], schemas: [], layouts: {}, cache: new Map(), inflight: new Map(), pos: null, selected: null, detail: null, verified: 0, recomputed: 0, failed: 0, text: "" });
+    Object.assign(N, { session: id, steps: [], schemas: [], layouts: {}, cache: new Map(), inflight: new Map(), pos: null, selected: null, detail: null, verified: 0, recomputed: 0, failed: 0, text: "",
+      traces: new Map(), traceBusy: false, lastTrace: null, focus: null, depth: null });
     Object.assign(N.play, { step: 0, t: 0, playing: true, live: true });
     if (N.detailBox) N.detailBox.hidden = true;
   }
@@ -203,7 +207,11 @@
         for (let k = 1; k <= 3; k++) if (p.step + k <= last && !cached(p.step + k)) { overview(p.step + k); break; }   // read ahead
       } else if (!cached(p.step)) overview(p.step);
     }
-    if (N.dirty) { N.dirty = false; draw(); renderTimeline(); renderSide(); }
+    if (N.view === "neurons" && N.steps[p.step]) ensureTrace(p.step, false);
+    if (N.view === "depth" && !N.dragging && now - N.lastDepthFrame > 33) { N.yaw += dt * 0.22; N.depthDirty = true; }
+    if (N.dirty) { N.dirty = false; drawView(now); renderTimeline(); renderSide(); }
+    else if (N.depthDirty && N.view === "depth") { N.lastDepthFrame = now; drawDepth(now); }
+    N.depthDirty = false;
     N.raf = requestAnimationFrame(tick);
   }
   function wake() { if (active() && !N.raf) { N.lastFrame = 0; N.raf = requestAnimationFrame(tick); } }
@@ -221,6 +229,16 @@
     return [BG[0] + (c[0] - BG[0]) * a, BG[1] + (c[1] - BG[1]) * a, BG[2] + (c[2] - BG[2]) * a];
   }
   const PALETTE = (() => { const p = new Uint8ClampedArray(256 * 3); for (let q = -128; q < 128; q++) { const c = colorOf(Math.max(-127, q)); p.set(c.map(Math.round), (q + 128) * 3); } return p; })();
+  function drawView(now) {
+    if (N.view === "neurons") drawNeurons(); else if (N.view === "depth") { N.lastDepthFrame = now || performance.now(); drawDepth(); } else draw();
+  }
+  function setView(v) {
+    N.view = v; try { localStorage.setItem("mv-net-mode", v); } catch {}
+    N.canvas.hidden = v !== "grid"; N.ncv.hidden = v !== "neurons"; N.dcv.hidden = v !== "depth"; N.nbar.hidden = v !== "neurons"; N.tip.hidden = true;
+    N.viewBtns.forEach((b) => b.classList.toggle("on", b.dataset.v === v));
+    if (v === "neurons") renderNeuronBar();
+    N.dirty = true; wake();
+  }
   function draw() {
     const c = N.canvas; if (!c) return;
     const step = N.play.step, lay = currentLayout(step), ov = cached(step);
@@ -412,6 +430,347 @@
     s.className = "nv-status" + (N.error ? " err" : "");
   }
 
+  /* ---------------------------------------------------------------- view "Neuronen": the real path of the computation, neuron by neuron
+     Columns are real nodes, every circle one real neuron with its exact value. Between two columns either
+     · a product with a weight matrix: every line is one exact contribution W[j][i]·x[i]; all contributions of a neuron add up to its value, or
+     · per-neuron steps (normalisation, activation, + main stream): neuron i stays neuron i – straight lines.
+     The path is traced backwards from the chosen output through the sources of each node – generic, no model-specific code. */
+  const PER_NEURON = /^(ADD|ADD1|MUL|SUB|DIV|RMS_NORM|NORM|L2_NORM|SCALE|UNARY|GLU|SWIGLU|GEGLU|REGLU|SILU|GELU|SIGMOID|TANH|SOFTPLUS|CLAMP|GET_ROWS|EXP|NEG|ABS|SQR|SQRT|RELU)$/;
+  const FAN_IN = 18, MAX_COLS = 7, TRACE_CACHE = 40, LIVE_TRACE_GAP_MS = 350;
+  const isProduct = (n) => !!n?.w && n.in >= 0;
+  const opBase = (n) => n.op.replace(/\(.*$/, "");
+  // slow motion on "decision": follow the layer that is being computed right now (measured node times)
+  function effectiveTarget(step) {
+    if (N.target != null || N.focus) return N.target;
+    const p = N.play, ov = cached(step), times = ov?.header.times;
+    if (p.live || !times?.length || !(p.playing || p.t > 0) || p.t >= stepPeriod(step) || p.speed > 0.06) return null;
+    const nodes = N.schemas[N.steps[step].schema], rows = rowOf(nodes), end = Math.max(...times);
+    if (p.t >= end) return null;
+    let i = times.findIndex((t) => t > p.t); if (i < 0) return null;
+    return typeof rows[i] === "number" && nodes.some((n, k) => rows[k] === rows[i] && isProduct(n)) ? rows[i] : null;
+  }
+  function resolveTarget(nodes, target) {
+    if (N.focus) { const i = nodes.findIndex((n) => n.name === N.focus.name); if (i >= 0) return i; }
+    if (target != null) { const rows = rowOf(nodes); for (let i = nodes.length - 1; i >= 0; i--) if (isProduct(nodes[i]) && rows[i] === target) return i; }
+    for (let i = nodes.length - 1; i >= 0; i--) if (isProduct(nodes[i])) return i;
+    return -1;
+  }
+  const traceKey = (step) => `${N.session}:${step}:${effectiveTarget(step) ?? "out"}:${N.focus ? N.focus.name + "/" + N.focus.ids.join(",") : ""}`;
+  async function buildTrace(step, target) {
+    const s = N.steps[step], nodes = N.schemas[s.schema], pos = stepPos(step), q = `step=${step}&pos=${pos}`;
+    let cur = resolveTarget(nodes, target);
+    if (cur < 0) return { step, error: "In diesem Schritt gibt es kein Produkt mit Gewichten." };
+    const fromFocus = N.focus && nodes[cur].name === N.focus.name, isOut = !fromFocus && target == null;
+    let ids = fromFocus ? N.focus.ids : isOut ? s.candidates.map((c) => c.id) : null;
+    const cols = [], links = [];
+    if (!isProduct(nodes[cur])) {   // started at a neuron of a per-neuron column
+      const p = await api(`api/net/pick?${q}&node=${cur}&ids=${ids.join(",")}`);
+      cols.push({ node: cur, ids, values: p.values });
+    }
+    while (cols.length < MAX_COLS) {
+      const n = nodes[cur];
+      if (isProduct(n)) {
+        const j = await api(`api/net/contrib?${q}&node=${cur}&rows=${ids ? ids.length : 12}&cols=${FAN_IN}` + (ids ? `&ids=${ids.join(",")}` : ""));
+        if (!cols.length) cols.push({ node: cur, ids: j.rows.map((r) => r.j), values: j.rows.map((r) => r.y) });
+        cols[cols.length - 1].sums = j.rows;
+        links.push({ kind: "w", c: j.c, weight: j.weight, type: j.weight_type, K: j.in_features, M: j.out_features, rounding: j.rounding, xq: j.x_rounded,
+          max: Math.max(1e-30, ...j.c.flat().map(Math.abs)) });
+        cols.push({ node: n.in, ids: j.cols, values: j.x });
+        cur = n.in; ids = j.cols;
+        continue;
+      }
+      // per-neuron steps until the next node that mixes neurons (a weight product, attention, a state …)
+      const ops = []; let m = cur, end = false;
+      for (let hop = 0; hop < 10; hop++) {
+        const x = nodes[m];
+        if (m !== cur && (isProduct(x) || !PER_NEURON.test(opBase(x)))) break;
+        if (!PER_NEURON.test(opBase(x))) { end = true; break; }
+        const same = x.src.filter((i) => i >= 0 && sliceCount(nodes[i], pos) === sliceCount(x, pos));
+        if (!same.length) { end = true; break; }
+        ops.push({ node: m, others: same.length - 1 });
+        m = same.find((i) => isProduct(nodes[i])) ?? same[0];
+      }
+      if (end || m === cur) break;
+      const p = await api(`api/net/pick?${q}&node=${m}&ids=${ids.join(",")}`);
+      links.push({ kind: "same", ops });
+      cols.push({ node: m, ids, values: p.values });
+      cur = m;
+      if (!isProduct(nodes[m]) && !PER_NEURON.test(opBase(nodes[m]))) break;   // attention / state: the path through single neurons ends here
+    }
+    cols.reverse(); links.reverse();
+    for (const c of cols) c.max = Math.max(1e-30, ...c.values.map((v) => Math.abs(v ?? 0)));
+    return { step, cols, links, isOut, schema: s.schema, focusNode: fromFocus ? cur : null, target };
+  }
+  function ensureTrace(step, priority) {
+    const key = traceKey(step), have = N.traces.get(key);
+    if (have && !(have.error && have.retryAt && performance.now() > have.retryAt)) return have.pending ? null : have;
+    if (N.traceBusy && !priority) return null;
+    const session = N.session;
+    N.traceBusy = true; N.traces.set(key, { pending: true });
+    buildTrace(step, effectiveTarget(step)).then((t) => t, (e) => ({ step, error: e.message, retryAt: performance.now() + (e.message.startsWith("busy") ? 1500 : 4000) }))
+      .then((t) => {
+        N.traceBusy = false; if (session !== N.session) return;
+        N.traces.set(key, t); while (N.traces.size > TRACE_CACHE) N.traces.delete(N.traces.keys().next().value);
+        if (!t.error) N.lastTrace = t;
+        N.dirty = true;
+      });
+    return null;
+  }
+  const ncolor = (v, max, alpha = 1) => { const q = Math.round(Math.max(-1, Math.min(1, v / max)) * 127), o = (q + 128) * 3; return `rgba(${PALETTE[o]},${PALETTE[o + 1]},${PALETTE[o + 2]},${alpha})`; };
+  function neuronGeometry(t, W, H) {
+    const right = t.isOut ? 150 : 46, left = 40, top = 58, bottom = 44, n = t.cols.length;
+    return t.cols.map((c, k) => {
+      const x = n === 1 ? W / 2 : left + k * (W - left - right) / (n - 1), avail = H - top - bottom, dy = Math.min(24, avail / Math.max(1, c.ids.length));
+      const y0 = top + (avail - dy * (c.ids.length - 1)) / 2;
+      return { x, ys: c.ids.map((_, r) => y0 + r * dy), r: Math.max(3, Math.min(7, dy * 0.33)) };
+    });
+  }
+  function drawNeurons() {
+    const c = N.ncv, W = N.frame.clientWidth || 800, H = Math.max(380, Math.min(620, Math.round(W * 0.6))), dpr = N.dpr;
+    if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); c.style.height = H + "px"; }
+    const g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    const bgr = g.createRadialGradient(W * 0.55, H * 0.5, 10, W * 0.55, H * 0.5, W * 0.7); bgr.addColorStop(0, "#131c38"); bgr.addColorStop(1, "#0a0f1e");
+    g.fillStyle = bgr; g.fillRect(0, 0, W, H);
+    const step = N.play.step, t = N.steps[step] ? (ensureTrace(step, false), N.traces.get(traceKey(step))) : null;
+    const shown = t && !t.pending && !t.error ? t : N.lastTrace && N.lastTrace.schema === N.steps[step]?.schema && !(t?.error) ? N.lastTrace : null;
+    N.ndraw = null;
+    g.font = "13px system-ui"; g.textBaseline = "middle"; g.fillStyle = "#c9d3ea";
+    if (!N.steps.length) { g.fillText(T("Stelle unten eine Frage – dann erscheint hier der echte Rechenweg, Neuron für Neuron."), 16, 30); return; }
+    if (!shown) { g.fillText(T(t?.error ? (t.error.startsWith("busy") ? "Dieser Schritt ist nicht mehr im Speicher – er wird exakt nachgerechnet, sobald die Aufnahme fertig ist." : t.error) : "lädt den Rechenweg dieses Schritts …"), 16, 30); return; }
+    const nodes = N.schemas[shown.schema], ov = cached(shown.step), times = ov?.header.times || [], p = N.play;
+    const revealT = shown.step !== step || p.live || !p.playing && p.t >= stepPeriod(step) ? Infinity : p.t;
+    const ready = (i) => !times.length || (times[i] ?? 0) <= revealT;
+    const geo = neuronGeometry(shown, W, H), hv = N.nhover, rows = rowOf(nodes);
+    // links
+    g.save(); g.globalCompositeOperation = "lighter";
+    shown.links.forEach((l, k) => {
+      const A = geo[k], B = geo[k + 1], left = shown.cols[k], rightCol = shown.cols[k + 1];
+      if (!ready(left.node)) return;
+      const t0 = times[left.node] ?? 0, t1 = times[rightCol.node] ?? 0;
+      const frac = revealT === Infinity || !times.length ? 1 : Math.max(0, Math.min(1, (revealT - t0) / Math.max(1e-9, t1 - t0)));
+      if (frac <= 0) return;
+      const dx = B.x - A.x;
+      if (frac < 1) g.setLineDash([dx * 1.25 * frac, 1e5]); else g.setLineDash([]);
+      if (l.kind === "w") {
+        rightCol.ids.forEach((_, r) => left.ids.forEach((__, i) => {
+          const v = l.c[r]?.[i]; if (v == null) return;
+          const a = Math.pow(Math.abs(v) / l.max, 0.7), dim = hv && !((hv.k === k + 1 && hv.r === r) || (hv.k === k && hv.r === i)) ? 0.12 : 1;
+          if (a < 0.02) return;
+          g.strokeStyle = v >= 0 ? `rgba(255,170,64,${0.85 * a * dim})` : `rgba(90,150,255,${0.85 * a * dim})`; g.lineWidth = 0.5 + 2.2 * a;
+          g.beginPath(); g.moveTo(A.x, A.ys[i]); g.bezierCurveTo(A.x + dx * 0.5, A.ys[i], B.x - dx * 0.5, B.ys[r], B.x, B.ys[r]); g.stroke();
+        }));
+      } else {
+        rightCol.ids.forEach((_, r) => {
+          const v = left.values[r] ?? 0, a = Math.pow(Math.abs(v) / left.max, 0.6), dim = hv && hv.r !== r ? 0.15 : 1;
+          g.strokeStyle = ncolor(v, left.max, (0.25 + 0.6 * a) * dim); g.lineWidth = 1 + 1.5 * a;
+          g.beginPath(); g.moveTo(A.x, A.ys[r]); g.bezierCurveTo(A.x + dx * 0.5, A.ys[r], B.x - dx * 0.5, B.ys[r], B.x, B.ys[r]); g.stroke();
+        });
+      }
+    });
+    g.restore(); g.setLineDash([]);
+    // link captions (under the columns)
+    g.font = "11px system-ui"; g.textAlign = "center"; g.fillStyle = "#8a97b8";
+    shown.links.forEach((l, k) => {
+      const x = (geo[k].x + geo[k + 1].x) / 2;
+      const text = l.kind === "w" ? T("× Gewichte") + " " + l.K + "→" + l.M : l.ops.map((o) => OPS[opBase(nodes[o.node])]?.[0] || opBase(nodes[o.node])).reverse().join(" → ");
+      g.fillText(clip(g, text, geo[k + 1].x - geo[k].x - 6), x, H - 14);
+    });
+    // columns
+    const pending = !shown || shown.step !== step;
+    shown.cols.forEach((col, k) => {
+      const G = geo[k], n = nodes[col.node], on = ready(col.node), tt = nodeTitle(n), row = rows[col.node];
+      g.textAlign = "center"; g.fillStyle = on ? "#e8edf8" : "#59627a"; g.font = "600 11px system-ui";
+      const colW = geo.length > 1 ? geo[1].x - geo[0].x : W, tw = Math.max(40, Math.min(120, colW - 8)), hx = Math.max(tw / 2 + 4, Math.min(W - tw / 2 - 4, G.x));
+      g.fillText(clip(g, T(tt.title), tw), hx, 18);
+      g.font = "10px system-ui"; g.fillStyle = "#8a97b8"; g.fillText(clip(g, T(rowLabel(row)) + " · " + fmt(sliceCount(n, stepPos(shown.step))), tw), hx, 32);
+      col.ids.forEach((id, r) => {
+        const y = G.ys[r], v = col.values[r] ?? 0, hot = hv && hv.k === k && hv.r === r;
+        if (on) { g.save(); g.shadowColor = ncolor(v, col.max, 0.9); g.shadowBlur = 10 * Math.pow(Math.abs(v) / col.max, 0.6); g.fillStyle = ncolor(v, col.max); g.beginPath(); g.arc(G.x, y, G.r + (hot ? 2 : 0), 0, 7); g.fill(); g.restore(); }
+        g.strokeStyle = hot ? "#fff" : on ? "rgba(255,255,255,.55)" : "rgba(255,255,255,.15)"; g.lineWidth = hot ? 2 : 1; g.beginPath(); g.arc(G.x, y, G.r + (hot ? 2 : 0), 0, 7); g.stroke();
+      });
+      if (k === shown.cols.length - 1 && shown.isOut) {   // the decision: candidate tokens with their real probability
+        const s = N.steps[shown.step]; g.textAlign = "left"; g.font = "12px ui-monospace, monospace";
+        col.ids.forEach((id, r) => {
+          const cand = s.candidates.find((c) => c.id === id); if (!cand) return;
+          const best = cand === s.candidates[0];
+          g.fillStyle = on ? (best ? "#2fcf8a" : "#c9d3ea") : "#59627a";
+          g.fillText(clip(g, visibleText(cand.text), 84), G.x + 12, G.ys[r]);
+          g.fillStyle = "#8a97b8"; g.font = "10px system-ui"; g.fillText(fmt(cand.p * 100, cand.p < 0.001 ? 2 : 1) + " %", G.x + 100, G.ys[r]); g.font = "12px ui-monospace, monospace";
+        });
+      }
+    });
+    // the rest: all other contributions of each neuron together (a neuron is the sum of ALL its inputs, the lines are only the strongest)
+    shown.links.forEach((l, k) => {
+      if (l.kind !== "w" || !ready(shown.cols[k + 1].node)) return;
+      const B = geo[k + 1], col = shown.cols[k + 1];
+      col.ids.forEach((_, r) => { const sm = col.sums?.[r]; if (!sm) return;
+        const a = Math.min(1, Math.abs(sm.rest) / Math.max(1e-9, sm.abs_total) * 2.5);
+        const grad = g.createLinearGradient(B.x - 34, B.ys[r] + 9, B.x - 4, B.ys[r]); grad.addColorStop(0, "rgba(255,255,255,0)"); grad.addColorStop(1, sm.rest >= 0 ? `rgba(255,170,64,${0.25 + 0.6 * a})` : `rgba(90,150,255,${0.25 + 0.6 * a})`);
+        g.strokeStyle = grad; g.lineWidth = 1.5; g.setLineDash([2, 2]); g.beginPath(); g.moveTo(B.x - 34, B.ys[r] + 9); g.lineTo(B.x - B.r - 1, B.ys[r]); g.stroke(); g.setLineDash([]); });
+      const kk = l.K - shown.cols[k].ids.length;
+      g.font = "10px system-ui"; g.textAlign = "center"; g.fillStyle = "#6f7b99"; g.fillText(`+ ${fmt(kk)} ${T("weitere je Neuron (gestrichelt)")}`, (geo[k].x + B.x) / 2, H - 28);
+    });
+    clockLine(g, step, revealT, times, W, 50, "center");
+    if (pending) { g.textAlign = "left"; g.fillStyle = "#8a97b8"; g.font = "11px system-ui"; g.fillText(T("zeigt noch Schritt") + " " + shown.step + " …", 10, 50); }
+    g.textAlign = "left";
+    N.ndraw = { t: shown, geo };
+  }
+  // slow motion: where the computation of this step is right now (measured times of the nodes)
+  function clockLine(g, step, revealT, times, W, y = 18, align = "right") {
+    if (revealT === Infinity || !times.length) return;
+    const nodes = N.schemas[N.steps[step].schema], rows = rowOf(nodes), end = Math.max(...times);
+    let i = times.findIndex((t) => t > revealT); if (i < 0) i = times.length - 1;
+    const text = `${T("Rechenzeit")} ${fmt(Math.min(revealT, end) * 1000, 2)} / ${fmt(end * 1000, 2)} ms · ${T("gerade")}: ${T(rowLabel(rows[i]))} · ${T(nodeTitle(nodes[i]).title)}`;
+    g.save(); g.font = "600 12px system-ui"; g.textAlign = align; g.fillStyle = "#ffd27a"; g.fillText(text, align === "center" ? W / 2 : W - 12, y); g.restore();
+  }
+  function clip(g, text, w) { if (g.measureText(text).width <= w) return text; let s = text; while (s.length > 1 && g.measureText(s + "…").width > w) s = s.slice(0, -1); return s + "…"; }
+  function neuronAt(ev) {
+    const d = N.ndraw; if (!d) return null;
+    const r = N.ncv.getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top;
+    for (let k = 0; k < d.geo.length; k++) { const G = d.geo[k]; if (Math.abs(x - G.x) > Math.max(10, G.r + 4) && !(d.t.isOut && k === d.geo.length - 1 && x > G.x && x < G.x + 140)) continue;
+      for (let i = 0; i < G.ys.length; i++) if (Math.abs(y - G.ys[i]) <= Math.max(6, (G.ys[1] - G.ys[0] || 20) / 2)) return { k, r: i }; }
+    return null;
+  }
+  function neuronTip(ev) {
+    const h = neuronAt(ev), d = N.ndraw; N.nhover = h; N.dirty = true;
+    if (!h) { N.tip.hidden = true; return; }
+    const t = d.t, col = t.cols[h.k], nodes = N.schemas[t.schema], n = nodes[col.node], id = col.ids[h.r], v = col.values[h.r], tt = nodeTitle(n);
+    const parts = [el("b", { translate: tt.unnamed ? null : "no" }, tt.title), " · ", el("span", {}, rowLabel(rowOf(nodes)[col.node])), el("div", {}, tt.sub)];
+    if (t.isOut && h.k === t.cols.length - 1) {
+      const cand = N.steps[t.step].candidates.find((c) => c.id === id);
+      parts.push(el("div", {}, el("span", {}, "Token"), " ", tok(cand?.text), " · ", el("span", {}, "Logit"), " ", el("b", { translate: "no" }, exact(v)), " · ", el("span", {}, "Wahrscheinlichkeit"), " ", el("b", { translate: "no" }, fmt((cand?.p || 0) * 100, 2) + " %")));
+    } else parts.push(el("div", {}, el("span", {}, "Neuron"), " ", el("b", { translate: "no" }, "#" + id), " · ", el("span", {}, "Wert"), " ", el("b", { translate: "no" }, exact(v))));
+    const sum = col.sums?.[h.r], inLink = t.links[h.k - 1];
+    if (sum && inLink?.kind === "w") parts.push(el("small", {}, el("span", {}, `= Summe aus ${fmt(inLink.K)} Beiträgen (Gewicht × Eingang).`), " ",
+      el("span", {}, `Die ${t.cols[h.k - 1].ids.length} Linien links sind die stärksten (${fmt(100 * sum.shown_abs / sum.abs_total, 0)} % des Betrags), alle übrigen zusammen:`), " ", el("span", { translate: "no" }, exact(sum.rest)), ". ",
+      el("span", {}, "Nachgerechnet:"), " ", el("span", { translate: "no" }, exact(sum.sum)), " ", Math.abs(sum.sum - sum.y) > 1e-6 * Math.max(1, sum.abs_total) ? el("span", {}, `(Grafikkarte rundet anders: Abweichung ${exact(sum.sum - sum.y)})`) : el("span", {}, "✓ genau der Wert des Modells")));
+    const outLink = t.links[h.k];
+    if (outLink?.kind === "w" && outLink.rounding !== "keine") parts.push(el("small", {}, el("span", {}, `Für das Produkt rundet llama.cpp diesen Wert auf ${outLink.rounding}:`), " ", el("span", { translate: "no" }, exact(outLink.xq[h.r]))));
+    if (outLink?.kind === "same") parts.push(el("small", {}, el("span", {}, "Danach bleibt es dasselbe Neuron:"), " ", el("span", {}, outLink.ops.map((o) => OPS[opBase(nodes[o.node])]?.[0] || opBase(nodes[o.node])).reverse().join(" → "))));
+    parts.push(el("small", {}, el("span", {}, "klicken: diesem Neuron rückwärts folgen")));
+    N.tip.replaceChildren(...parts); N.tip.hidden = false;
+    const r = N.ncv.getBoundingClientRect();
+    N.tip.style.left = Math.min(r.width - 300, Math.max(0, ev.clientX - r.left + 14)) + "px"; N.tip.style.top = (ev.clientY - r.top + 16) + "px";
+  }
+  function neuronClick(ev) {
+    const h = neuronAt(ev); if (!h) return;
+    const t = N.ndraw.t, col = t.cols[h.k], n = N.schemas[t.schema][col.node];
+    N.focus = { name: n.name, ids: [col.ids[h.r]], label: (t.isOut && h.k === t.cols.length - 1 ? visibleText(N.steps[t.step].candidates.find((c) => c.id === col.ids[h.r])?.text) : "#" + col.ids[h.r]) + " · " + nodeTitle(n).title };
+    N.lastTrace = null; N.nhover = null; N.tip.hidden = true; renderNeuronBar(); N.dirty = true;
+  }
+  function renderNeuronBar() {
+    const bar = N.nbar; if (!bar) return;
+    const s = N.steps[N.play.step], nodes = s ? N.schemas[s.schema] : null;
+    const layers = nodes ? [...new Set(rowOf(nodes).filter((r) => typeof r === "number"))].sort((a, b) => a - b) : [];
+    const sel = el("select", { class: "nv-speed", title: "Von wo aus der Rechenweg zurückverfolgt wird", onchange: (ev) => { N.target = ev.target.value === "" ? null : +ev.target.value; N.focus = null; N.lastTrace = null; renderNeuronBar(); N.dirty = true; } },
+      el("option", { value: "" }, "Entscheidung: nächstes Token (Zeitlupe: folgt der rechnenden Schicht)"), layers.map((l) => el("option", { value: l }, `Schicht ${l}`)));
+    sel.value = N.target == null ? "" : String(N.target);
+    bar.replaceChildren(...[el("span", { class: "nv-muted" }, "Rückwärts ab:"), sel,
+      N.focus ? el("span", { class: "nv-focus" }, el("span", {}, "Fokus:"), " ", el("b", { translate: "no" }, N.focus.label), el("button", { class: "nv-x", title: "Fokus aufheben", onclick: () => { N.focus = null; N.lastTrace = null; renderNeuronBar(); N.dirty = true; } }, "×")) : null,
+      el("span", { class: "nv-muted nv-legend-line" }, el("i", { class: "nv-sw pos" }), el("span", {}, "Beitrag positiv"), el("i", { class: "nv-sw neg" }), el("span", {}, "negativ · Linie = Gewicht × Eingang, exakt"))].filter(Boolean));
+  }
+
+  /* ---------------------------------------------------------------- view "Tiefe": the layers as a stack of planes in 3D, every point one square of the overview */
+  function depthPoints(step) {
+    const lay = currentLayout(step), ov = cached(step); if (!lay || !ov) return null;
+    const key = `${N.session}:${step}:${lay.B}`; if (N.depth?.key === key) return N.depth;
+    const R = lay.rows.length, pts = [];
+    lay.rows.forEach((row, ri) => {
+      const blocks = lay.blocks.filter((b) => b.row === row), total = blocks.reduce((a, b) => a + (ov.header.nodes[b.i]?.bins || 0), 0), side = Math.ceil(Math.sqrt(total));
+      let k = 0;
+      for (const b of blocks) { const h = ov.header.nodes[b.i]; if (!h) continue;
+        for (let j = 0; j < h.bins; j++, k++) { const q = ov.data[h.offset + j]; if (Math.abs(q) < 10) continue;
+          pts.push(((k % side) / side) * 2 - 1, (Math.floor(k / side) / side) * 2 - 1, ri / Math.max(1, R - 1) * 2 - 1, q, b.i); } }
+    });
+    return (N.depth = { key, pts: Float32Array.from(pts), rows: lay.rows, step });
+  }
+  function drawDepth(now) {
+    const c = N.dcv, W = N.frame.clientWidth || 800, H = Math.max(360, Math.min(600, Math.round(W * 0.58))), dpr = 1;
+    if (c.width !== W || c.height !== H) { c.width = W; c.height = H; c.style.height = H + "px"; }
+    const g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const step = N.play.step, d = depthPoints(step);
+    if (!d) { g.fillStyle = "#0a0f1e"; g.fillRect(0, 0, W, H); g.fillStyle = "#c9d3ea"; g.font = "13px system-ui"; g.fillText(T(N.steps.length ? "lädt die Zahlen dieses Schritts …" : "Stelle unten eine Frage – dann erscheint hier jede Zahl, die das Modell berechnet."), 16, 30); return; }
+    const ov = cached(step), times = ov.header.times || [], p = N.play;
+    const revealT = p.live || !p.playing && p.t >= stepPeriod(step) ? Infinity : p.t;
+    const img = N.dimg && N.dimg.width === W && N.dimg.height === H ? N.dimg : (N.dimg = new ImageData(W, H)), px = img.data;
+    for (let i = 0; i < px.length; i += 4) { px[i] = 10; px[i + 1] = 15; px[i + 2] = 30; px[i + 3] = 255; }
+    const yaw = N.yaw, pitch = N.pitch, cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+    const S = Math.min(W, H) * 0.36, DZ = 1.15, F = 3.4, P = d.pts;
+    for (let i = 0; i < P.length; i += 5) {
+      const later = revealT !== Infinity && (times[P[i + 4]] ?? 0) > revealT;
+      const u = P[i] * 0.9, v = P[i + 1] * 0.9, z = P[i + 2] * DZ;
+      const x1 = u * cy + z * sy, z1 = -u * sy + z * cy, y2 = v * cp - z1 * sp, z2 = v * sp + z1 * cp;
+      const sc = F / (F + z2), X = Math.round(W / 2 + x1 * S * sc), Y = Math.round(H / 2 + y2 * S * sc);
+      if (X < 0 || Y < 0 || X >= W || Y >= H) continue;
+      const q = P[i + 3], o = (q + 128) * 3, a = 0.35 + 0.65 * Math.abs(q) / 127, idx = (Y * W + X) * 4;
+      if (later) { px[idx] = Math.min(255, px[idx] + 9); px[idx + 1] = Math.min(255, px[idx + 1] + 11); px[idx + 2] = Math.min(255, px[idx + 2] + 16); continue; }
+      px[idx] = Math.min(255, px[idx] + PALETTE[o] * a); px[idx + 1] = Math.min(255, px[idx + 1] + PALETTE[o + 1] * a); px[idx + 2] = Math.min(255, px[idx + 2] + PALETTE[o + 2] * a);
+      if (Math.abs(q) > 90 && X + 1 < W && Y + 1 < H) for (const j of [idx + 4, idx + W * 4]) { px[j] = Math.min(255, px[j] + PALETTE[o] * 0.6); px[j + 1] = Math.min(255, px[j + 1] + PALETTE[o + 1] * 0.6); px[j + 2] = Math.min(255, px[j + 2] + PALETTE[o + 2] * 0.6); }
+    }
+    g.putImageData(img, 0, 0);
+    // plane labels
+    g.font = "10px system-ui"; g.fillStyle = "rgba(201,211,234,.75)"; g.textBaseline = "middle";
+    const R = d.rows.length, every = Math.max(1, Math.ceil(R / 8));
+    d.rows.forEach((row, ri) => { if (ri % every && ri !== R - 1) return;
+      const u = -0.95, v = -0.95, z = (ri / Math.max(1, R - 1) * 2 - 1) * DZ, x1 = u * cy + z * sy, z1 = -u * sy + z * cy, y2 = v * cp - z1 * sp, z2 = v * sp + z1 * cp, sc = F / (F + z2);
+      g.fillText(T(rowLabel(row)), W / 2 + x1 * S * sc - 4 - g.measureText(T(rowLabel(row))).width, H / 2 + y2 * S * sc); });
+    g.fillStyle = "#8a97b8"; g.fillText(T("ziehen zum Drehen · jede Ebene eine Schicht, jeder Punkt ein Kästchen aus „Alle Zahlen“"), 10, H - 12);
+    clockLine(g, step, revealT, times, W);
+  }
+
+  /* ---------------------------------------------------------------- try it yourself (info): games with the real numbers of this step */
+  async function gameSum(box) {
+    const step = N.play.step, s = N.steps[step], nodes = N.schemas[s.schema], target = (() => { for (let i = nodes.length - 1; i >= 0; i--) if (isProduct(nodes[i])) return i; return -1; })();
+    if (target < 0) { box.replaceChildren(el("p", {}, "In diesem Schritt gibt es kein Produkt mit Gewichten.")); return; }
+    let j;
+    try { j = await api(`api/net/contrib?step=${step}&pos=${stepPos(step)}&node=${target}&rows=1&cols=10&ids=${s.candidates[0].id}`); }
+    catch (e) { box.replaceChildren(el("p", { class: "nv-warn" }, e.message.startsWith("busy") ? "Sobald die Aufnahme fertig ist, kannst du hier selbst rechnen." : e.message)); return; }
+    const row = j.rows[0], parts = j.c[0].map((c, k) => ({ c, w: row.w[k], x: j.x_rounded[k], i: j.cols[k] })), tiles = el("div", { class: "nv-tiles" });
+    const bar = el("canvas", { class: "nv-sumbar" }), status = el("p", { class: "nv-sumtext" });
+    const used = new Set(); let restUsed = false;
+    const total = () => parts.reduce((a, p, k) => a + (used.has(k) ? p.c : 0), 0) + (restUsed ? row.rest : 0);
+    const drawBar = () => {
+      const W = bar.clientWidth || 600, H = 46; bar.width = W; bar.height = H; const g = bar.getContext("2d");
+      const vals = [0, row.y, total(), ...parts.map((p) => p.c)], lo = Math.min(...vals, 0), hi = Math.max(...vals), X = (v) => 10 + (v - lo) / Math.max(1e-9, hi - lo) * (W - 20);
+      g.fillStyle = "#1a2340"; g.fillRect(0, 18, W, 12); g.fillStyle = "#59627a"; g.fillRect(X(0) - 1, 12, 2, 24);
+      const cur = total(); g.fillStyle = cur >= 0 ? "#ffb048" : "#4da3ff"; g.fillRect(Math.min(X(0), X(cur)), 20, Math.abs(X(cur) - X(0)), 8);
+      g.fillStyle = "#2fcf8a"; g.fillRect(X(row.y) - 1.5, 8, 3, 32); g.font = "11px system-ui"; g.fillText(T("Ziel") + " " + exact(row.y), Math.min(W - 110, X(row.y) + 4), 9);
+    };
+    const update = () => {
+      const done = used.size === parts.length && restUsed, cur = total();
+      status.replaceChildren(...[el("span", {}, `${fmt(used.size + (restUsed ? j.in_features - parts.length : 0))} von ${fmt(j.in_features)} Beiträgen addiert:`), " ", el("b", { translate: "no" }, exact(cur)), " ",
+        done ? el("span", { class: "nv-ok" }, Math.abs(cur - row.y) <= 1e-6 * Math.max(1, row.abs_total) ? "✓ genau der Wert, den das Modell berechnet hat" : `✓ bis auf die Rundung der Grafikkarte (${exact(cur - row.y)})`) : null].filter(Boolean));
+      drawBar();
+      if (done) { const top = parts.reduce((a, p) => a + Math.abs(p.c), 0);
+        status.append(el("br"), el("small", { class: "nv-muted" }, el("span", {}, `Die ${parts.length} größten Beiträge machen nur ${fmt(100 * top / row.abs_total, 1)} % aller Beträge aus – ein Neuron entsteht aus Tausenden kleiner Beiträge, nicht aus wenigen großen.`))); }
+    };
+    parts.forEach((p, k) => tiles.append(el("button", { class: "nv-tile " + (p.c >= 0 ? "pos" : "neg"), onclick: (ev) => { if (used.has(k)) used.delete(k); else used.add(k); ev.currentTarget.classList.toggle("on"); update(); } },
+      el("small", { translate: "no" }, "#" + p.i), el("span", { translate: "no" }, `${exact(p.w).slice(0, 7)} × ${exact(p.x).slice(0, 7)}`), el("b", { translate: "no" }, (p.c >= 0 ? "+" : "") + exact(p.c).slice(0, 8)))));
+    tiles.append(el("button", { class: "nv-tile rest", onclick: (ev) => { restUsed = !restUsed; ev.currentTarget.classList.toggle("on"); update(); } },
+      el("small", {}, `alle übrigen ${fmt(j.in_features - parts.length)}`), el("span", {}, "zusammen"), el("b", { translate: "no" }, (row.rest >= 0 ? "+" : "") + exact(row.rest).slice(0, 8))));
+    box.replaceChildren(el("p", {}, el("span", {}, "Das Modell gibt dem Token"), " ", tok(s.candidates[0].text), " ", el("span", {}, "den Wert (Logit)"), " ", el("b", { translate: "no" }, exact(row.y)), ". ",
+      el("span", {}, `Der entsteht aus ${fmt(j.in_features)} Multiplikationen: jedes Neuron des Endzustands mal sein Gewicht für dieses Token. Tippe die Beiträge an und addiere selbst – das sind die echten Zahlen.`)), tiles, bar, status);
+    requestAnimationFrame(update);
+  }
+  function gameGuess(box) {
+    const pool = N.steps.map((s, i) => i).filter((i) => i > 0 && N.steps[i].candidates.length >= 3 && !isEnd(N.steps[i]));
+    if (!pool.length) { box.replaceChildren(el("p", {}, "Sobald das Modell ein paar Token geschrieben hat, kannst du hier raten.")); return; }
+    const hard = pool.filter((i) => N.steps[i].p < 0.9), from = hard.length ? hard : pool, i = from[Math.floor(Math.random() * from.length)], s = N.steps[i];
+    const before = joinBytes(N.steps.slice(0, i)), shownText = before.length > 140 ? "…" + before.slice(-140) : before;
+    const options = s.candidates.slice(0, 4).map((c, k) => ({ ...c, k })).sort(() => Math.random() - 0.5);
+    const result = el("div", { class: "nv-guess-result" }), score = N.game || (N.game = { right: 0, total: 0 });
+    const buttons = options.map((o) => el("button", { class: "nv-guess-btn", translate: "no", onclick: () => reveal(o) }, visibleText(o.text)));
+    function reveal(choice) {
+      buttons.forEach((b) => { b.disabled = true; }); score.total++; if (choice.k === 0) score.right++;
+      result.replaceChildren(el("p", {}, choice.k === 0 ? el("b", { class: "nv-ok" }, "Richtig!") : el("b", { class: "nv-warn" }, "Das Modell hat anders gewählt."), " ", el("span", {}, `Punkte: ${score.right} von ${score.total}`)),
+        ...options.slice().sort((a, b) => b.p - a.p).map((o) => el("div", { class: "nv-cand" + (o.k === 0 ? " best" : "") }, el("span", { translate: "no" }, visibleText(o.text)),
+          el("i", { style: `width:${Math.max(1, o.p * 100)}%` }), el("span", { translate: "no" }, fmt(o.p * 100, 1) + " %"))),
+        el("button", { class: "nv-btn", onclick: () => gameGuess(box) }, "Nächste Stelle"), " ", el("button", { class: "nv-btn", onclick: () => { N.infoBox.hidden = true; seek(i, 0, false); } }, "Im Netz ansehen"));
+    }
+    box.replaceChildren(el("p", {}, el("span", {}, `Stelle ${i + 1}: Welches Token schreibt das Modell als Nächstes?`)), el("div", { class: "nv-guess-text", translate: "no" }, shownText || "∅", el("span", { class: "nv-caret" }, "▍")),
+      el("div", { class: "nv-guess-opts" }, buttons), result);
+  }
+
   /* ---------------------------------------------------------------- info: explained with the real data of this step */
   async function openInfo() {
     const s = N.steps[N.play.step], ov = cached(N.play.step), nodes = s ? N.schemas[s.schema] : null;
@@ -429,7 +788,15 @@
     const att = el("div", {}, el("small", { class: "nv-muted" }, "lädt die Attention-Gewichte …"));
     // 4: operations of this model
     const ops = {}; nodes.forEach((n) => { const k = n.op.replace(/\(.*$/, ""); ops[k] = (ops[k] || 0) + 1; });
+    const sumGame = el("div", { class: "nv-game" }, el("small", { class: "nv-muted" }, "lädt die echten Beiträge …")), guessGame = el("div", { class: "nv-game" });
+    const products = nodes.filter(isProduct).length;
     box.append(close,
+      section("Selbst ausprobieren: rechne ein Neuron nach", sumGame),
+      section("Rate wie das Modell", guessGame),
+      section("Drei Ansichten derselben Zahlen", el("div", { class: "nv-ops" },
+        el("div", {}, el("b", {}, "Neuronen"), el("span", {}, "Der Rechenweg vom Ergebnis rückwärts: Spalten sind echte Rechenschritte, Kreise echte Neuronen. Zwischen zwei Spalten mit Gewichten ist jede Linie genau ein Beitrag Gewicht × Eingang – orange erhöht, blau verringert den Wert rechts. Gerade Linien: das Neuron bleibt dasselbe (Normierung, Aktivierung, + Hauptstrom)."), " ", el("span", {}, `Dieses Modell hat in diesem Schritt ${products} solcher Gewichts-Produkte. Gezeigt werden je Neuron die ${FAN_IN} stärksten Beiträge; der Rest steht im Tooltip, die Summe ist genau der Wert des Modells.`)),
+        el("div", {}, el("b", {}, "Alle Zahlen"), el("span", {}, "Jede Zahl jedes Rechenschritts auf einmal, eine Zeile pro Schicht. Klick auf einen Block zeigt alle Werte exakt.")),
+        el("div", {}, el("b", {}, "3D"), el("span", {}, "Dieselben Kästchen wie in „Alle Zahlen“, jede Schicht als Ebene im Raum – so sieht man, wie das Token Schicht für Schicht durch das Netz wandert. Ziehen dreht.")))),
       section("Was du siehst", el("p", {}, el("span", {}, "Für das Token"), " ", tok(s.chosen), " ", el("span", {}, "hat das Modell"), " ", el("b", {}, big(total) + " Zahlen"), " ", el("span", {}, "in"), " ", el("b", {}, nodes.length + " Rechenschritten"), " ",
         el("span", {}, "berechnet. Jeder Block ist ein Rechenschritt, jedes Kästchen eine dieser Zahlen: orange = positiv, blau = negativ, dunkel = nahe 0. Hier vergrößert:"), " ",
         el("b", { translate: "no" }, nodeTitle(nodes[sample]).title), " · ", el("span", {}, rowLabel(lay.blocks.find((b) => b.i === sample)?.row))), zoom),
@@ -442,6 +809,7 @@
       section("Warum das echt und vollständig ist", el("p", {}, el("span", {}, "Die Engine rechnet mit derselben Modelldatei wie Ollama und hängt sich an jeden Knoten des Rechengraphen. Werte, die nicht mehr im Speicher sind, rechnet sie aus den gleichen Token neu – und vergleicht eine Prüfsumme über jedes Bit mit der Aufnahme."), " ",
         el("span", {}, `In dieser Sitzung: ${N.verified} von ${N.recomputed} nachgerechneten Schritten bitgleich.`), " ", el("span", {}, "Große Blöcke zeigen in der Übersicht den größten Betrag einer Gruppe; ein Klick zeigt jede einzelne Zahl exakt."))),
       section("Bausteine dieses Modells", el("div", { class: "nv-ops" }, Object.entries(ops).sort((a, b) => b[1] - a[1]).map(([k, c]) => el("div", {}, el("b", {}, el("span", {}, OPS[k]?.[0] || k), el("span", { translate: "no" }, ` ×${c}`)), el("span", {}, OPS[k]?.[1] || "Rechenoperation " + k))))));
+    gameSum(sumGame); gameGuess(guessGame);
     // attention: real weights of the first attention softmax
     const ai = nodes.findIndex((n) => n.op === "SOFT_MAX" && N.schemas[s.schema][nodes.indexOf(n)]);
     if (ai < 0) { att.replaceChildren(el("p", {}, "Dieses Modell hat in diesem Schritt keine Softmax-Attention (z. B. nur Zustands-Schichten).")); return; }
@@ -479,6 +847,15 @@
     N.box = box; N.dpr = window.devicePixelRatio || 1;
     N.canvas = el("canvas", { class: "nv-net", tabindex: 0, "aria-label": "Alle Zahlen, die das Modell für das gewählte Token berechnet – klicken für die exakten Werte" });
     N.tip = el("div", { class: "nv-tip", hidden: true });
+    N.ncv = el("canvas", { class: "nv-neurons", "aria-label": "Der echte Rechenweg Neuron für Neuron – Linien sind exakte Beiträge, klicken zum Rückwärts-Folgen" });
+    N.dcv = el("canvas", { class: "nv-depth", "aria-label": "Alle Schichten als Ebenen im Raum – ziehen zum Drehen" });
+    N.nbar = el("div", { class: "nv-nbar" });
+    N.ncv.onmousemove = neuronTip; N.ncv.onmouseleave = () => { N.tip.hidden = true; N.nhover = null; N.dirty = true; }; N.ncv.onclick = neuronClick;
+    N.dcv.onpointerdown = (ev) => { N.dragging = { x: ev.clientX, y: ev.clientY, yaw: N.yaw, pitch: N.pitch }; N.dcv.setPointerCapture(ev.pointerId); };
+    N.dcv.onpointermove = (ev) => { const d = N.dragging; if (!d) return; N.yaw = d.yaw + (ev.clientX - d.x) * 0.01; N.pitch = Math.max(-1.2, Math.min(1.2, d.pitch + (ev.clientY - d.y) * 0.01)); N.depthDirty = true; };
+    N.dcv.onpointerup = N.dcv.onpointercancel = () => { N.dragging = null; };
+    N.viewBtns = [["neurons", "Neuronen", "Der echte Rechenweg: Spalten aus Neuronen, jede Linie ein exakter Beitrag"], ["grid", "Alle Zahlen", "Alle Zahlen aller Rechenschritte, Schicht für Schicht"], ["depth", "3D", "Die Schichten als Ebenen im Raum"]]
+      .map(([v, t, title]) => el("button", { class: "nv-view", "data-v": v, title, onclick: () => setView(v) }, t));
     N.detailBox = el("div", { class: "nv-detail", hidden: true });
     N.infoBox = el("div", { class: "nv-info-wrap", hidden: true });
     N.tokens = el("div", { class: "nv-tokens" }); N.side = el("div", { class: "nv-side" });
@@ -500,12 +877,13 @@
     N.canvas.onclick = (ev) => { const b = blockAt(ev); if (!b) return; N.selected = b.i; N.detail = null; loadDetail(); N.dirty = true; };
     N.canvas.onkeydown = (ev) => { if (ev.key === " ") { ev.preventDefault(); N.playBtn.click(); } else if (ev.key === "ArrowLeft") seek(N.play.step - 1, 0, false); else if (ev.key === "ArrowRight") seek(N.play.step + 1, 0, false); };
     box.replaceChildren(el("div", { class: "nv-card" },
-      el("div", { class: "nv-head" }, el("b", {}, "Blick ins Netz"), el("span", { class: "nv-muted" }, " · jede Zahl, die das Modell berechnet – echt, nichts simuliert"), N.statusEl,
+      el("div", { class: "nv-head" }, el("b", {}, "Blick ins Netz"), el("span", { class: "nv-views" }, N.viewBtns), el("span", { class: "nv-muted" }, " · jede Zahl, die das Modell berechnet – echt, nichts simuliert"), N.statusEl,
         el("button", { class: "nv-info-btn", title: "Wie lese ich das? – mit den echten Zahlen erklärt", onclick: openInfo }, "i")),
       N.infoBox, controls,
-      el("div", { class: "nv-stage" }, el("div", { class: "nv-net-frame" }, N.canvas, N.tip), N.side),
+      el("div", { class: "nv-stage" }, N.frame = el("div", { class: "nv-net-frame" }, N.nbar, N.ncv, N.canvas, N.dcv, N.tip), N.side),
       N.detailBox, N.tokens));
-    new ResizeObserver(() => { N.layouts = {}; N.dirty = true; }).observe(N.canvas);
+    new ResizeObserver(() => { N.layouts = {}; N.dirty = true; }).observe(N.frame);
+    setView(["neurons", "grid", "depth"].includes(N.view) ? N.view : "neurons");
     new IntersectionObserver(([e]) => { N.inView = e.isIntersecting; if (N.inView) { poll(); wake(); } }).observe(box);
     document.addEventListener("visibilitychange", () => { if (!document.hidden) { poll(); wake(); } });
   }

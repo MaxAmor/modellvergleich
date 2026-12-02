@@ -330,7 +330,7 @@ async function send() {
 async function sendToNet(text, m) {
   const historyList = (chat.history[m] ||= []);
   historyList.push({ role: "user", content: text });
-  const content = el("div", { class: "md" }), info = el("span", { class: "right" }, loadingHint("lädt …", false));
+  const content = el("div", { class: "md", translate: "no" }), info = el("span", { class: "right" }, loadingHint("lädt …", false));
   into(el("div", { class: "bubble ai" }, el("div", { class: "ai-header" }, el("span", { class: "swatch", style: `--farbe:${color(m)}` }), modelName(m), el("span", { class: "small", translate: "no" }, " · Blick-Engine"), info), content));
   const t0 = performance.now(); let raw = "";
   await new Promise((resolve) => {
