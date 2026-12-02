@@ -414,31 +414,63 @@
       el("div", { class: "nv-legend" }, el("i", { class: "neg" }), "negativ", el("i", { class: "zero" }), "0", el("i", { class: "pos" }), "positiv", ...Object.values(KIND).filter(([c]) => N.arch?.layers?.some((l) => KIND[l.kind]?.[0] === c)).map(([c, t]) => el("span", { class: "nv-kind" }, el("i", { style: `background:${c}` }), t)),
         el("small", {}, " · Farbe je Block bis zum 99-%-Betrag, darüber volle Farbe")));
   }
+  // the timeline: one segment per token (width = real compute time, colour = how sure the model was), played part bright
+  const TL = { H: 52, pad: 8, track: 22, trackH: 12 };
+  const tlEnd = () => { const n = N.steps.length; return n ? N.steps[n - 1].t + N.steps[n - 1].seconds : 0; };
+  const tlX = (t, W) => TL.pad + (W - 2 * TL.pad) * t / Math.max(tlEnd(), 1e-6);
+  const tlStepAt = (x, W) => { const n = N.steps.length; if (!n) return -1; const t = (x - TL.pad) / (W - 2 * TL.pad) * tlEnd();
+    const i = N.steps.findIndex((st, k) => k === n - 1 || N.steps[k + 1].t > t); return Math.max(0, i); };
+  const sureColor = (p) => { const h = Math.max(0, Math.min(1, (p - 0.3) / 0.7)) * 135; return `hsl(${h},78%,60%)`; };
+  const pill = (g, x, y, w, h, r) => { g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, Math.min(r, w / 2, h / 2)); else g.rect(x, y, w, h); };
   function renderTimeline() {
     const c = N.tl; if (!c) return;
-    const W = c.clientWidth || 600, H = 34, dpr = N.dpr; if (c.width !== Math.round(W * dpr)) { c.width = Math.round(W * dpr); c.height = H * dpr; }
+    const W = c.clientWidth || 600, H = TL.H, dpr = N.dpr; if (c.width !== Math.round(W * dpr)) { c.width = Math.round(W * dpr); c.height = H * dpr; }
     const g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
-    const n = N.steps.length;
-    g.font = "10px system-ui"; g.textBaseline = "top";
-    if (!n) {   // empty track: the timeline is there before the first answer, and says what it is for
-      g.fillStyle = "rgba(255,255,255,.08)"; g.fillRect(4, 13, W - 8, 8);
-      g.fillStyle = "#8a97b8"; g.fillText(clip(g, T("Zeitstrahl – füllt sich mit der Antwort; dann antippen oder ziehen, um zu jedem Token zurückzuspringen"), W - 8), 4, 0);
+    const n = N.steps.length, y = TL.track, th = TL.trackH;
+    g.font = "11px system-ui"; g.textBaseline = "alphabetic";
+    // track
+    g.fillStyle = "rgba(255,255,255,.06)"; pill(g, TL.pad, y, W - 2 * TL.pad, th, th / 2); g.fill();
+    if (!n) {   // empty: the timeline is there before the first answer and says what it is for
+      g.setLineDash([3, 4]); g.strokeStyle = "rgba(255,255,255,.18)"; pill(g, TL.pad + .5, y + .5, W - 2 * TL.pad - 1, th - 1, th / 2); g.stroke(); g.setLineDash([]);
+      g.fillStyle = "#8a97b8"; g.fillText(clip(g, T("Zeitstrahl – füllt sich mit der Antwort; dann antippen oder ziehen, um zu jedem Token zurückzuspringen"), W - 2 * TL.pad), TL.pad, 14);
+      N.liveBtn.classList.toggle("on", N.play.live); setPlayIcon(N.play.playing || N.play.live);
       return;
     }
-    const end = N.steps[n - 1].t + N.steps[n - 1].seconds, X = (t) => 4 + (W - 8) * t / Math.max(end, 1e-6);
-    g.fillStyle = "rgba(255,255,255,.08)"; g.fillRect(4, 13, W - 8, 8);
-    const lay = currentLayout(Math.max(0, N.play.step));
-    N.steps.forEach((s, i) => {
-      const x0 = X(s.t), x1 = Math.max(x0 + 1, X(s.t + stepPeriod(i)) - 0.5);
+    const p = N.play, end = tlEnd(), X = (t) => tlX(t, W), headT = (N.steps[p.step]?.t || 0) + Math.min(p.t, stepPeriod(p.step)), hx = X(headT);
+    const lay = currentLayout(Math.max(0, p.step));
+    // token segments: played part bright, the rest dimmed; a thin line below says where the numbers are (browser / RAM / recompute)
+    g.save(); pill(g, TL.pad, y, W - 2 * TL.pad, th, th / 2); g.clip();
+    N.steps.forEach((st, i) => {
+      const x0 = X(st.t), x1 = X(st.t + stepPeriod(i)), gap = x1 - x0 > 4 ? 1 : 0;
+      g.globalAlpha = i <= p.step ? 1 : 0.32; g.fillStyle = sureColor(st.p); g.fillRect(x0, y, Math.max(1, x1 - x0 - gap), th);
       const inBrowser = lay && N.cache.has(cacheKey(i, stepPos(i), lay.B));
-      g.fillStyle = inBrowser ? "rgba(47,207,138,.55)" : s.in_ram ? "rgba(77,163,255,.45)" : "rgba(255,255,255,.14)"; g.fillRect(x0, 13, x1 - x0, 8);
-      const p = s.p, h = Math.max(0, Math.min(1, (p - 0.3) / 0.7)) * 130; g.fillStyle = `hsl(${h},75%,55%)`; g.fillRect(x0, 24, x1 - x0, 3);
+      g.globalAlpha = 1; g.fillStyle = inBrowser ? "rgba(255,255,255,.0)" : st.in_ram ? "rgba(10,15,30,.25)" : "rgba(10,15,30,.55)"; g.fillRect(x0, y + th - 3, Math.max(1, x1 - x0 - gap), 3);
     });
-    const p = N.play, x = X((N.steps[p.step]?.t || 0) + Math.min(p.t, stepPeriod(p.step)));
-    g.fillStyle = "#fff"; g.fillRect(x - 1, 8, 2, 18); g.beginPath(); g.arc(x, 17, 5, 0, 7); g.fill();
-    g.fillStyle = "#8a97b8"; g.font = "10px system-ui"; g.textBaseline = "top"; g.fillText(clip(g, `${fmt(end, 2)} s ` + T("Rechenzeit (mit Mitschreiben)") + " · " + T("antippen oder ziehen zum Zurückspulen"), W - 8), 4, 0);
-    N.liveBtn.classList.toggle("on", p.live); N.playBtn.textContent = p.playing || p.live ? "❚❚" : "▶";
+    g.restore(); g.globalAlpha = 1;
+    // hovered token
+    const hv = N.tlHover != null && N.tlHover >= 0 ? N.tlHover : -1;
+    if (hv >= 0 && hv !== p.step) { const s = N.steps[hv], x0 = X(s.t), x1 = X(s.t + stepPeriod(hv)); g.strokeStyle = "rgba(255,255,255,.7)"; g.lineWidth = 1.5; pill(g, x0 - 1, y - 2, Math.max(3, x1 - x0 + 2), th + 4, 4); g.stroke(); }
+    // playhead with glow
+    g.save(); g.shadowColor = "rgba(255,210,122,.9)"; g.shadowBlur = 10; g.fillStyle = "#ffd27a"; g.fillRect(hx - 1, y - 6, 2, th + 12);
+    g.beginPath(); g.arc(hx, y + th / 2, 7, 0, 7); g.fill(); g.restore();
+    g.fillStyle = "#0a0f1e"; g.beginPath(); g.arc(hx, y + th / 2, 3, 0, 7); g.fill();
+    // caption: the shown (or hovered) token on the left, times on the right
+    const k = hv >= 0 ? hv : p.step, s = N.steps[k];
+    const right = `${fmt(headT, 2)} / ${fmt(end, 2)} s`;
+    g.font = "11px system-ui"; const rw = g.measureText(right).width;
+    g.fillStyle = "#8a97b8"; g.textAlign = "right"; g.fillText(right, W - TL.pad, 14); g.textAlign = "left";
+    const label = `Token ${k + 1} / ${n}`;
+    g.fillStyle = "#c9d3ea"; g.font = "600 11px system-ui"; g.fillText(label, TL.pad, 14); const lw = g.measureText(label).width + 8;
+    if (s) { g.font = "11px ui-monospace, monospace"; g.fillStyle = sureColor(s.p);
+      g.fillText(clip(g, `„${visibleText(s.chosen)}“ ${fmt(s.p * 100, s.p < 0.995 ? 0 : 1)} %`, Math.max(20, W - 2 * TL.pad - lw - rw - 12)), TL.pad + lw, 14); }
+    g.font = "10px system-ui"; g.fillStyle = "#6f7b99"; g.fillText(clip(g, T("antippen oder ziehen zum Zurückspulen · Farbe = wie sicher das Modell war"), W - 2 * TL.pad), TL.pad, H - 4);
+    N.liveBtn.classList.toggle("on", p.live); setPlayIcon(p.playing || p.live);
   }
+
+  const ICONS = { prev: "M7 6h2v12H7zM20 6v12l-9-6z", next: "M15 6h2v12h-2zM4 6v12l9-6z", play: "M8 5v14l11-7z", pause: "M7 5h4v14H7zM13 5h4v14h-4z" };
+  const icon = (name) => { const sv = document.createElementNS("http://www.w3.org/2000/svg", "svg"); sv.setAttribute("viewBox", "0 0 24 24"); sv.setAttribute("aria-hidden", "true");
+    const pa = document.createElementNS("http://www.w3.org/2000/svg", "path"); pa.setAttribute("d", ICONS[name]); sv.append(pa); return sv; };
+  function setPlayIcon(playing) { const want = playing ? "pause" : "play"; if (N.playBtn && N.playBtn.dataset.icon !== want) { N.playBtn.dataset.icon = want; N.playBtn.replaceChildren(icon(want)); } }
   function renderStatus() {
     const s = N.statusEl; if (!s) return;
     const proof = N.recomputed ? `${N.verified} von ${N.recomputed} nachgerechneten Schritten bitgleich` + (N.failed ? ` · ${N.failed} abweichend!` : "") : "";
@@ -894,16 +926,19 @@
     N.tokens = el("div", { class: "nv-tokens" }); N.side = el("div", { class: "nv-side" });
     N.statusEl = el("span", { class: "nv-status" });
     N.tl = el("canvas", { class: "nv-tl", "aria-label": "Zeitleiste – klicken oder ziehen zum Spulen" });
-    N.playBtn = el("button", { class: "nv-btn", title: "Abspielen / Pause (Leertaste)", onclick: () => { const p = N.play; if (p.live) { p.live = false; p.playing = false; } else p.playing = !p.playing; N.dirty = true; } }, "❚❚");
-    N.liveBtn = el("button", { class: "nv-btn nv-live", title: "Zum neuesten Token springen", onclick: () => { N.play.live = true; N.play.playing = true; N.dirty = true; } }, "● LIVE");
+    N.tl.onmousemove = (ev) => { const r = N.tl.getBoundingClientRect(), k = tlStepAt(ev.clientX - r.left, r.width); if (k !== N.tlHover) { N.tlHover = k; renderTimeline(); } };
+    N.tl.onmouseleave = () => { N.tlHover = null; renderTimeline(); };
+    N.playBtn = el("button", { class: "nv-btn nv-play", title: "Abspielen / Pause (Leertaste)", onclick: () => { const p = N.play; if (p.live) { p.live = false; p.playing = false; } else p.playing = !p.playing; N.dirty = true; } }, icon("pause")); N.playBtn.dataset.icon = "pause"; N.playBtn.setAttribute("aria-label", "Abspielen / Pause (Leertaste)");
+    N.liveBtn = el("button", { class: "nv-btn nv-live", title: "Zum neuesten Token springen", onclick: () => { N.play.live = true; N.play.playing = true; N.dirty = true; } }, el("i", { class: "nv-dot" }), "LIVE");
     const speed = el("select", { class: "nv-speed", title: "Geschwindigkeit", onchange: (ev) => { N.play.speed = +ev.target.value; if (N.play.live) { N.play.live = false; N.play.playing = true; N.play.t = 0; } } },
       SPEEDS.map(([v, t]) => el("option", { value: v }, t)));
     N.speedSel = speed;
     const controls = el("div", { class: "nv-controls" },
-      el("button", { class: "nv-btn", title: "Ein Token zurück (←)", onclick: () => seek(N.play.step - 1, 0, false) }, "◀"), N.playBtn,
-      el("button", { class: "nv-btn", title: "Ein Token weiter (→)", onclick: () => seek(N.play.step + 1, 0, false) }, "▶|"), speed, N.tl, N.liveBtn);
-    const scrub = (ev) => { const r = N.tl.getBoundingClientRect(), n = N.steps.length; if (!n) return; const end = N.steps[n - 1].t + N.steps[n - 1].seconds;
-      const t = (ev.clientX - r.left - 4) / (r.width - 8) * end; let i = N.steps.findIndex((s, k) => k === n - 1 || N.steps[k + 1].t > t); seek(Math.max(0, i), 0, ev.type === "pointerdown" ? N.play.playing : N.play.playing); };
+      el("div", { class: "nv-transport" },
+        el("button", { class: "nv-btn nv-icon", title: "Ein Token zurück (←)", "aria-label": "Ein Token zurück (←)", onclick: () => seek(N.play.step - 1, 0, false) }, icon("prev")), N.playBtn,
+        el("button", { class: "nv-btn nv-icon", title: "Ein Token weiter (→)", "aria-label": "Ein Token weiter (→)", onclick: () => seek(N.play.step + 1, 0, false) }, icon("next"))),
+      speed, N.tl, N.liveBtn);
+    const scrub = (ev) => { const r = N.tl.getBoundingClientRect(), i = tlStepAt(ev.clientX - r.left, r.width); if (i >= 0) seek(i, 0, N.play.playing); };
     N.tl.onpointerdown = (ev) => { N.tl.setPointerCapture(ev.pointerId); scrub(ev); N.tl.onpointermove = scrub; };
     N.tl.onpointerup = () => { N.tl.onpointermove = null; };
     N.canvas.onmousemove = showTip; N.canvas.onmouseleave = () => { N.tip.hidden = true; N.hover = null; N.dirty = true; };

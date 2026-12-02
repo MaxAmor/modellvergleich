@@ -830,12 +830,25 @@ tr.row-dimmed td{opacity:.75}
 .nv-status.err{color:#ff8a8a}
 .nv-info-btn{width:26px;height:26px;border-radius:50%;border:1px solid rgba(255,255,255,.35);background:rgba(255,255,255,.06);color:#fff;font:italic 700 14px Georgia,serif;cursor:pointer}
 .nv-info-btn:hover{background:rgba(255,255,255,.16)}
-.nv-controls{display:flex;align-items:center;gap:6px;margin:4px 0 10px}
+.nv-controls{display:flex;align-items:center;gap:10px;margin:6px 0 12px;padding:8px 10px;border-radius:16px;background:linear-gradient(180deg,rgba(255,255,255,.06),rgba(255,255,255,.025));border:1px solid rgba(255,255,255,.08)}
 .nv-btn{min-width:34px;height:30px;border-radius:8px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.06);color:#e8edf8;cursor:pointer;font-size:12px;padding:0 8px}
 .nv-btn:hover{background:rgba(255,255,255,.14)}
-.nv-live{color:#c9d3ea}.nv-live.on{color:#fff;background:#d63c3c;border-color:#d63c3c}
+.nv-btn:focus-visible{outline:2px solid #ffd27a;outline-offset:2px}
+.nv-transport{display:flex;align-items:center;gap:4px}
+.nv-transport .nv-btn{display:grid;place-items:center;min-width:34px;width:34px;height:34px;padding:0;border-radius:50%;border-color:transparent;background:transparent}
+.nv-transport .nv-btn:hover{background:rgba(255,255,255,.1)}
+.nv-transport svg{width:18px;height:18px;fill:#e8edf8}
+.nv-transport .nv-play{width:42px;height:42px;min-width:42px;background:linear-gradient(180deg,#ffd27a,#ffb048);box-shadow:0 0 0 4px rgba(255,176,72,.15),0 4px 14px rgba(255,176,72,.35)}
+.nv-transport .nv-play:hover{background:linear-gradient(180deg,#ffe0a0,#ffbf66)}
+.nv-transport .nv-play svg{width:20px;height:20px;fill:#1a1206}
+.nv-live{display:inline-flex;align-items:center;gap:6px;height:28px;border-radius:999px;padding:0 12px;font-weight:600;letter-spacing:.04em;color:#c9d3ea}
+.nv-live .nv-dot{width:7px;height:7px;border-radius:50%;background:#8a97b8}
+.nv-live.on{color:#fff;background:rgba(214,60,60,.9);border-color:transparent}
+.nv-live.on .nv-dot{background:#fff;animation:nv-pulse 1.4s ease-in-out infinite}
+@keyframes nv-pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.7)}}
+@media (prefers-reduced-motion: reduce){.nv-live.on .nv-dot{animation:none}}
 .nv-speed{height:30px;border-radius:8px;background:#141c33;color:#e8edf8;border:1px solid rgba(255,255,255,.18);padding:0 6px}
-.nv-tl{flex:1;min-width:120px;height:34px;cursor:pointer;touch-action:none}
+.nv-tl{flex:1;min-width:120px;height:52px;cursor:pointer;touch-action:none}
 .nv-stage{display:grid;grid-template-columns:minmax(0,1fr) 250px;gap:12px;align-items:start}
 .nv-net-frame{position:relative;min-width:0}
 .nv-net{display:block;width:100%;cursor:crosshair;image-rendering:pixelated}
