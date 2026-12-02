@@ -418,7 +418,13 @@
     const c = N.tl; if (!c) return;
     const W = c.clientWidth || 600, H = 34, dpr = N.dpr; if (c.width !== Math.round(W * dpr)) { c.width = Math.round(W * dpr); c.height = H * dpr; }
     const g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
-    const n = N.steps.length; if (!n) return;
+    const n = N.steps.length;
+    g.font = "10px system-ui"; g.textBaseline = "top";
+    if (!n) {   // empty track: the timeline is there before the first answer, and says what it is for
+      g.fillStyle = "rgba(255,255,255,.08)"; g.fillRect(4, 13, W - 8, 8);
+      g.fillStyle = "#8a97b8"; g.fillText(clip(g, T("Zeitstrahl – füllt sich mit der Antwort; dann antippen oder ziehen, um zu jedem Token zurückzuspringen"), W - 8), 4, 0);
+      return;
+    }
     const end = N.steps[n - 1].t + N.steps[n - 1].seconds, X = (t) => 4 + (W - 8) * t / Math.max(end, 1e-6);
     g.fillStyle = "rgba(255,255,255,.08)"; g.fillRect(4, 13, W - 8, 8);
     const lay = currentLayout(Math.max(0, N.play.step));
@@ -430,7 +436,7 @@
     });
     const p = N.play, x = X((N.steps[p.step]?.t || 0) + Math.min(p.t, stepPeriod(p.step)));
     g.fillStyle = "#fff"; g.fillRect(x - 1, 8, 2, 18); g.beginPath(); g.arc(x, 17, 5, 0, 7); g.fill();
-    g.fillStyle = "#8a97b8"; g.font = "10px system-ui"; g.textBaseline = "top"; g.fillText(`${fmt(end, 2)} s ` + T("Rechenzeit (mit Mitschreiben)"), 4, 0);
+    g.fillStyle = "#8a97b8"; g.font = "10px system-ui"; g.textBaseline = "top"; g.fillText(clip(g, `${fmt(end, 2)} s ` + T("Rechenzeit (mit Mitschreiben)") + " · " + T("antippen oder ziehen zum Zurückspulen"), W - 8), 4, 0);
     N.liveBtn.classList.toggle("on", p.live); N.playBtn.textContent = p.playing || p.live ? "❚❚" : "▶";
   }
   function renderStatus() {
