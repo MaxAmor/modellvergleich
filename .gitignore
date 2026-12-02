@@ -22,5 +22,9 @@ Thumbs.db
 # lokale Liste eigener Begriffe für werkzeuge/pruefe_leaks.sh
 .leak-denylist
 
-# Blick-Engine: llama.cpp-Quellen und Build (engine/build.sh)
+# Blick-Engine: llama.cpp-Quellen, Build und installierte Engine (engine/install.py)
 engine/llama.cpp/
+engine/bin/
+engine/download/
+engine/*.zip
+engine/selftest-engine.log

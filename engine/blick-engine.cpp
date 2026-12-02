@@ -23,10 +23,8 @@
 #include "chat.h"
 #include "common.h"
 #include "ggml-backend.h"
-#include "ggml-cpu.h"
+#include "build-info.h"
 #include "gguf.h"
-#include <fcntl.h>
-#include <unistd.h>
 #include "ggml.h"
 #include "llama.h"
 #include "log.h"
@@ -42,6 +40,8 @@
 #include <condition_variable>
 #include <cstring>
 #include <deque>
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <mutex>
 #include <shared_mutex>
@@ -214,22 +214,30 @@ static std::shared_mutex g_weights_mutex;
 // the model file itself: weights are read from it in their original format (on the CPU llama.cpp may repack them in memory,
 // on the GPU they are in VRAM – the file is the same everywhere)
 static gguf_context * g_gguf = nullptr;
-static int g_gguf_fd = -1;
+static std::string g_gguf_path;
 static void close_model_file() {
     if (g_gguf) gguf_free(g_gguf);
-    if (g_gguf_fd >= 0) close(g_gguf_fd);
     g_gguf = nullptr;
-    g_gguf_fd = -1;
+    g_gguf_path.clear();
 }
 static void open_model_file(const std::string & path) {
     close_model_file();
     gguf_init_params params = { /*no_alloc =*/ true, /*ctx =*/ nullptr };
     g_gguf = gguf_init_from_file(path.c_str(), params);
-    g_gguf_fd = open(path.c_str(), O_RDONLY);
+    g_gguf_path = path;
+}
+// The model file opened for reading (UTF-8 path, also on Windows). One per request: several requests may read at once.
+static bool open_for_reading(std::ifstream & file) {
+#if defined(_WIN32)
+    file.open(std::filesystem::u8path(g_gguf_path), std::ios::binary);
+#else
+    file.open(g_gguf_path, std::ios::binary);
+#endif
+    return file.is_open();
 }
 // one row of a weight matrix as float32, read from the model file
-static bool read_weight_row(const std::string & name, int64_t row, int64_t K, std::vector<float> & out, std::string & err) {
-    if (!g_gguf || g_gguf_fd < 0) { err = "Modelldatei nicht geöffnet"; return false; }
+static bool read_weight_row(std::ifstream & file, const std::string & name, int64_t row, int64_t K, std::vector<float> & out, std::string & err) {
+    if (!g_gguf || !file.is_open()) { err = "Modelldatei nicht geöffnet"; return false; }
     const int64_t id = gguf_find_tensor(g_gguf, name.c_str());
     if (id < 0) { err = "Gewicht nicht in der Modelldatei: " + name; return false; }
     const ggml_type type = gguf_get_tensor_type(g_gguf, id);
@@ -237,8 +245,10 @@ static bool read_weight_row(const std::string & name, int64_t row, int64_t K, st
     if (type != GGML_TYPE_F32 && (!traits || !traits->to_float)) { err = std::string("Gewichtsformat nicht lesbar: ") + ggml_type_name(type); return false; }
     const size_t row_bytes = ggml_row_size(type, K);
     std::vector<uint8_t> raw(row_bytes);
-    const off_t at = (off_t) (gguf_get_data_offset(g_gguf) + gguf_get_tensor_offset(g_gguf, id) + (size_t) row * row_bytes);
-    if (pread(g_gguf_fd, raw.data(), row_bytes, at) != (ssize_t) row_bytes) { err = "Lesefehler in der Modelldatei"; return false; }
+    const uint64_t at = gguf_get_data_offset(g_gguf) + gguf_get_tensor_offset(g_gguf, id) + (uint64_t) row * row_bytes;
+    file.clear();
+    file.seekg((std::streamoff) at);
+    if (!file.read((char *) raw.data(), (std::streamsize) row_bytes)) { err = "Lesefehler in der Modelldatei"; return false; }
     out.resize(K);
     if (type == GGML_TYPE_F32) memcpy(out.data(), raw.data(), K * sizeof(float));
     else traits->to_float(raw.data(), out.data(), K);
@@ -371,7 +381,7 @@ static std::string resolve_model_path(const std::string & model) {
                 path.pop_back();
             }
             if (!CFG.blobs.empty()) {
-                path = CFG.blobs + "/" + path.substr(path.find_last_of('/') + 1);
+                path = CFG.blobs + "/" + path.substr(path.find_last_of("/\\") + 1);   // Ollama may report a Windows path
             }
             return path;
         }
@@ -412,7 +422,18 @@ static void load_model(const std::string & path) {
     for (int n : { 24, 16, 8, 0 }) {
         if (n < tries.back()) tries.push_back(n);
     }
-    std::string last_error = "Modell konnte nicht geladen werden (Architektur in dieser llama.cpp-Version unbekannt?)";
+    std::string arch;
+    {
+        gguf_init_params params = { /*no_alloc =*/ true, /*ctx =*/ nullptr };
+        if (gguf_context * meta = gguf_init_from_file(path.c_str(), params)) {
+            const int64_t key = gguf_find_key(meta, "general.architecture");
+            if (key >= 0 && gguf_get_kv_type(meta, key) == GGUF_TYPE_STRING) arch = gguf_get_val_str(meta, key);
+            gguf_free(meta);
+        }
+    }
+    // The usual reason a model that runs in Ollama does not load here: an architecture newer than this engine's llama.cpp.
+    std::string last_error = "Modell konnte nicht geladen werden: Architektur „" + (arch.empty() ? std::string("?") : arch) +
+        "“ kennt diese Engine (llama.cpp " + llama_build_info() + ") vermutlich noch nicht. Neuere Engine: python engine/setup.py --update";
     for (int layers : tries) {
         llama_model_params mp = llama_model_default_params();
         mp.n_gpu_layers = layers;
@@ -714,9 +735,11 @@ static std::vector<float> slice(const node_info & n, const std::vector<float> & 
     return r;
 }
 
-// Rounds x the way llama.cpp rounds the input of a product with a quantized weight before the dot product:
-// blocks of `block` values, scale d = max|x| / 127, q = round(x / d), value = q · d (d stored as fp16 for 32-blocks).
-// CPU: the format follows the weight type (q8_0 / q8_1: blocks of 32, q8_K: 256); CUDA: always q8_1 (32).
+// How x was rounded before the dot product. llama.cpp rounds the input of a product with a quantized weight to 8 bits
+// (blocks of 32 with an fp16 scale: q8_0/q8_1; or blocks of 256 with a float scale: q8_K), to fp16 or not at all. Which one
+// depends on the backend (CPU per weight format, CUDA, Vulkan, Metal …), its version and the kernel it picks. Instead of
+// hard-coding that, every candidate is tried and the one whose sums reproduce the recorded y is used: the rounding is
+// determined by the model's own numbers, so new backends and new llama.cpp versions are covered without changes.
 static void round_blocks(std::vector<float> & x, int block, bool half_scale) {
     for (size_t b = 0; b + block <= x.size(); b += block) {
         float amax = 0;
@@ -726,29 +749,28 @@ static void round_blocks(std::vector<float> & x, int block, bool half_scale) {
         for (int i = 0; i < block; ++i) x[b + i] = (float) std::lround(x[b + i] * id) * ds;
     }
 }
-static std::string round_like_product(const ggml_tensor * W, std::vector<float> & x) {
-    if (!ggml_is_quantized(W->type)) return "keine";
-    // on the CPU (also repacked weights): the format of the CPU kernels; on a GPU: q8_1
-    bool host = W->buffer && ggml_backend_buffer_is_host(W->buffer);
-    if (!host && W->buffer) {
-        ggml_backend_dev_t dev = ggml_backend_buft_get_device(ggml_backend_buffer_get_type(W->buffer));
-        host = dev && ggml_backend_dev_type(dev) == GGML_BACKEND_DEVICE_TYPE_CPU;
+struct rounding_candidate {
+    std::string name;
+    std::vector<float> x;
+    bool weights_f16 = false;   // the weights too were converted to fp16 (dequantize + fp16 matrix product, e.g. cuBLAS)
+};
+static std::vector<rounding_candidate> rounding_candidates(const std::vector<float> & x) {
+    std::vector<rounding_candidate> out;
+    out.push_back({ "keine", x });
+    if (x.size() % 32 == 0) {
+        out.push_back({ "q8_1", x });
+        round_blocks(out.back().x, 32, true);
     }
-    ggml_type fmt = GGML_TYPE_Q8_1;
-    if (host) {
-        const auto * cpu = ggml_get_type_traits_cpu(W->type);
-        fmt = cpu ? cpu->vec_dot_type : GGML_TYPE_COUNT;
+    if (x.size() % 256 == 0) {
+        out.push_back({ "q8_K", x });
+        round_blocks(out.back().x, 256, false);
     }
-    if (fmt == GGML_TYPE_Q8_0 || fmt == GGML_TYPE_Q8_1) {
-        if (x.size() % 32) return "keine";
-        round_blocks(x, 32, true);
-    } else if (fmt == GGML_TYPE_Q8_K) {
-        if (x.size() % 256) return "keine";
-        round_blocks(x, 256, false);
-    } else {
-        return "keine";
-    }
-    return ggml_type_name(fmt);
+    out.push_back({ "f16", x });
+    for (float & v : out.back().x) v = ggml_fp16_to_fp32(ggml_fp32_to_fp16(v));
+    out.push_back({ "bf16", x });
+    for (float & v : out.back().x) v = ggml_bf16_to_fp32(ggml_fp32_to_bf16(v));
+    out.push_back({ "f16+W16", out[out.size() - 2].x, true });
+    return out;
 }
 
 // ------------------------------------------------------------------ HTTP
@@ -782,11 +804,13 @@ int main(int argc, char ** argv) {
         else if (a == "-b" || a == "--batch") CFG.n_batch = std::stoi(next());
         else if (a == "-t" || a == "--threads") CFG.n_threads = std::stoi(next());
         else if (a == "--ram-mb") CFG.ram_budget = (size_t) std::stoll(next()) << 20;
+        else if (a == "--version") { printf("blick-engine 2, llama.cpp %s\n", llama_build_info()); return 0; }
         else {
             fprintf(stderr, "usage: %s [--host H] [--port P] [--ollama URL] [--blobs DIR] [-ngl N] [-c CTX] [-t THREADS] [--ram-mb MB]\n", argv[0]);
             return 1;
         }
     }
+    ggml_backend_load_all();   // GPU and CPU backends shipped as separate libraries (portable builds); no-op otherwise
     llama_backend_init();
     llama_log_set([](ggml_log_level level, const char * text, void *) {
         if (level >= GGML_LOG_LEVEL_WARN) fputs(text, stderr);
@@ -801,7 +825,12 @@ int main(int argc, char ** argv) {
 
     srv.Get("/status", [](const httplib::Request &, httplib::Response & res) {
         std::lock_guard<std::mutex> lock(g_mutex);
-        send_json(res, { { "engine", "blick-engine" }, { "version", 1 }, { "loaded", g_loaded_path },
+        json devices = json::array();
+        for (size_t d = 0; d < ggml_backend_dev_count(); ++d) {
+            ggml_backend_dev_t dev = ggml_backend_dev_get(d);
+            devices.push_back({ { "name", ggml_backend_dev_name(dev) }, { "description", ggml_backend_dev_description(dev) } });
+        }
+        send_json(res, { { "engine", "blick-engine" }, { "version", 2 }, { "llama_cpp", llama_build_info() }, { "devices", devices }, { "loaded", g_loaded_path },
                          { "busy", g_busy.load() }, { "session", g_session.id }, { "status", g_session.status },
                          { "steps", g_session.steps.size() }, { "ram_used", g_session.ram_used }, { "ram_budget", CFG.ram_budget },
                          { "gpu_layers", CFG.n_gpu_layers }, { "gpu_layers_used", g_gpu_layers_used }, { "ctx", CFG.n_ctx } });
@@ -1012,7 +1041,6 @@ int main(int argc, char ** argv) {
         if ((int64_t) x.size() != K || (int64_t) y.size() != M) {
             return send_json(res, { { "error", "Form passt nicht" } }, 400);
         }
-        const std::string rounding = round_like_product(W, x);   // the rounding llama.cpp applies to x before the dot product
         std::vector<int> rows;
         if (req.has_param("ids")) {
             std::string ids = req.get_param_value("ids");
@@ -1030,15 +1058,51 @@ int main(int argc, char ** argv) {
             std::partial_sort(order.begin(), order.begin() + k, order.end(), [&](int a, int b) { return std::fabs(y[a]) > std::fabs(y[b]); });
             rows.assign(order.begin(), order.begin() + k);
         }
-        // weight rows (dequantized), contributions
+        // weight rows (dequantized from the model file)
         std::vector<std::vector<float>> wrow(rows.size(), std::vector<float>(K));
+        std::ifstream file;
+        if (!open_for_reading(file)) {
+            return send_json(res, { { "error", "Modelldatei nicht lesbar: " + g_gguf_path } }, 500);
+        }
+        for (size_t r = 0; r < rows.size(); ++r) {
+            std::string err;
+            if (!read_weight_row(file, n.weight_name, rows[r], K, wrow[r], err)) {
+                return send_json(res, { { "error", err } }, 400);
+            }
+        }
+        // the rounding of x: the candidate whose sums reproduce the recorded values best
+        std::string rounding = "keine";
+        bool weights_f16 = false;
+        json fit = json::array();
+        {
+            double best = INFINITY;
+            const bool can_f16 = W->type != GGML_TYPE_F32;
+            for (auto & cand : rounding_candidates(x_exact)) {
+                if (cand.weights_f16 && !can_f16) continue;
+                double err_sum = 0;
+                for (size_t r = 0; r < rows.size(); ++r) {
+                    double sum = 0;
+                    for (int64_t i = 0; i < K; ++i) {
+                        const float w = cand.weights_f16 ? ggml_fp16_to_fp32(ggml_fp32_to_fp16(wrow[r][i])) : wrow[r][i];
+                        sum += (double) w * cand.x[i];
+                    }
+                    err_sum += std::fabs(sum - y[rows[r]]);
+                }
+                fit.push_back({ { "rounding", cand.name }, { "deviation", err_sum } });
+                if (err_sum < best * 0.999) {   // a later (more special) candidate only if clearly better
+                    best = err_sum;
+                    rounding = cand.name;
+                    x = cand.x;
+                    weights_f16 = cand.weights_f16;
+                }
+            }
+        }
+        if (weights_f16) {   // the product used the weights in fp16: the contributions are those values
+            for (auto & row : wrow) for (float & w : row) w = ggml_fp16_to_fp32(ggml_fp32_to_fp16(w));
+        }
         std::vector<double> col_total(K, 0.0);
         json out_rows = json::array();
         for (size_t r = 0; r < rows.size(); ++r) {
-            std::string err;
-            if (!read_weight_row(n.weight_name, rows[r], K, wrow[r], err)) {
-                return send_json(res, { { "error", err } }, 400);
-            }
             double sum = 0, abs_total = 0;
             for (int64_t i = 0; i < K; ++i) {
                 const double ci = (double) wrow[r][i] * x[i];
@@ -1079,7 +1143,7 @@ int main(int argc, char ** argv) {
             out_rows[r]["w"] = wl;   // the weights of the shown inputs (dequantized from the model file)
         }
         send_json(res, { { "step", step }, { "node", node }, { "pos", pos }, { "input", n.input }, { "weight", n.weight_name }, { "weight_type", ggml_type_name(W->type) },
-                         { "in_features", K }, { "out_features", M }, { "rounding", rounding }, { "rows", out_rows }, { "cols", cols }, { "x", xs }, { "x_rounded", xq },
+                         { "in_features", K }, { "out_features", M }, { "rounding", rounding }, { "rounding_fit", fit }, { "rows", out_rows }, { "cols", cols }, { "x", xs }, { "x_rounded", xq },
                          { "c", c }, { "verified", verified }, { "recomputed", recomputed } });
     });
 

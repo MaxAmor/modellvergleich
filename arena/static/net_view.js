@@ -12,6 +12,8 @@
   const big = (x) => x >= 1e9 ? fmt(x / 1e9, 1) + " Mrd." : x >= 1e6 ? fmt(x / 1e6, 1) + " Mio." : x >= 1e4 ? fmt(x / 1e3, 0) + " Tsd." : fmt(x);
   const exact = (v) => !isFinite(v) ? (v > 0 ? "+∞" : v < 0 ? "−∞" : "NaN") : Math.abs(v) >= 1e-4 && Math.abs(v) < 1e6 ? v.toPrecision(8).replace(/\.?0+$/, "") : v.toExponential(6);
   const visibleText = (t) => (t ?? "").replace(/\n/g, "⏎").replace(/\t/g, "⇥").replace(/^ /, "·") || "∅";
+  // how x was rounded before the product: the engine tries each rounding and keeps the one that reproduces the model's values
+  const ROUNDING = { q8_1: "8 Bit in Blöcken à 32", q8_K: "8 Bit in Blöcken à 256", f16: "16 Bit (fp16)", bf16: "16 Bit (bf16)" };
   const tok = (t) => el("span", { translate: "no", class: "nv-q" }, "„" + visibleText(t) + "“");
   const SPEEDS = [[1, "1×"], [0.25, "¼×"], [0.05, "1/20×"], [0.01, "1/100×"], [0.002, "1/500×"]];
   const CELL_ROWS = 10;            // squares per node block, vertically
@@ -425,7 +427,7 @@
     const s = N.statusEl; if (!s) return;
     const proof = N.recomputed ? `${N.verified} von ${N.recomputed} nachgerechneten Schritten bitgleich` + (N.failed ? ` · ${N.failed} abweichend!` : "") : "";
     const where = N.gpuLayers == null ? "" : N.gpuLayers === 0 ? "rechnet auf dem Prozessor (Grafikspeicher belegt)" : N.gpuLayers < 99 ? `${N.gpuLayers} Schichten auf der Grafikkarte, Rest Prozessor` : "";
-    const parts = N.error ? [N.error] : [{ idle: "bereit", starting: "lädt das Modell …", running: "rechnet und schreibt mit …", finished: "fertig", stopped: "angehalten", error: "Fehler" }[N.status] || N.status, where.replace(/^ · /, ""), proof].filter(Boolean);
+    const parts = N.error ? [N.error] : [N.status === "idle" || !N.status ? N.engineInfo : "", { idle: "bereit", starting: "lädt das Modell …", running: "rechnet und schreibt mit …", finished: "fertig", stopped: "angehalten", error: "Fehler" }[N.status] || N.status, where.replace(/^ · /, ""), proof].filter(Boolean);
     s.replaceChildren(...parts.flatMap((x, k) => [k ? " · " : "", el("span", {}, x)]));
     s.className = "nv-status" + (N.error ? " err" : "");
   }
@@ -645,7 +647,7 @@
       el("span", {}, `Die ${t.cols[h.k - 1].ids.length} Linien links sind die stärksten (${fmt(100 * sum.shown_abs / sum.abs_total, 0)} % des Betrags), alle übrigen zusammen:`), " ", el("span", { translate: "no" }, exact(sum.rest)), ". ",
       el("span", {}, "Nachgerechnet:"), " ", el("span", { translate: "no" }, exact(sum.sum)), " ", Math.abs(sum.sum - sum.y) > 1e-6 * Math.max(1, sum.abs_total) ? el("span", {}, `(Grafikkarte rundet anders: Abweichung ${exact(sum.sum - sum.y)})`) : el("span", {}, "✓ genau der Wert des Modells")));
     const outLink = t.links[h.k];
-    if (outLink?.kind === "w" && outLink.rounding !== "keine") parts.push(el("small", {}, el("span", {}, `Für das Produkt rundet llama.cpp diesen Wert auf ${outLink.rounding}:`), " ", el("span", { translate: "no" }, exact(outLink.xq[h.r]))));
+    if (outLink?.kind === "w" && outLink.rounding !== "keine") parts.push(el("small", {}, el("span", {}, `Für das Produkt rundet llama.cpp diesen Wert auf ${ROUNDING[outLink.rounding] || outLink.rounding} (aus den Zahlen des Modells ermittelt):`), " ", el("span", { translate: "no" }, exact(outLink.xq[h.r]))));
     if (outLink?.kind === "same") parts.push(el("small", {}, el("span", {}, "Danach bleibt es dasselbe Neuron:"), " ", el("span", {}, outLink.ops.map((o) => OPS[opBase(nodes[o.node])]?.[0] || opBase(nodes[o.node])).reverse().join(" → "))));
     parts.push(el("small", {}, el("span", {}, "klicken: diesem Neuron rückwärts folgen")));
     N.tip.replaceChildren(...parts); N.tip.hidden = false;
@@ -739,7 +741,7 @@
     const update = () => {
       const done = used.size === parts.length && restUsed, cur = total();
       status.replaceChildren(...[el("span", {}, `${fmt(used.size + (restUsed ? j.in_features - parts.length : 0))} von ${fmt(j.in_features)} Beiträgen addiert:`), " ", el("b", { translate: "no" }, exact(cur)), " ",
-        done ? el("span", { class: "nv-ok" }, Math.abs(cur - row.y) <= 1e-6 * Math.max(1, row.abs_total) ? "✓ genau der Wert, den das Modell berechnet hat" : `✓ bis auf die Rundung der Grafikkarte (${exact(cur - row.y)})`) : null].filter(Boolean));
+        done ? el("span", { class: "nv-ok" }, Math.abs(cur - row.y) <= 1e-6 * Math.max(1, row.abs_total) ? "✓ genau der Wert, den das Modell berechnet hat" : `✓ bis auf die Reihenfolge der Additionen (${exact(cur - row.y)})`) : null].filter(Boolean));
       drawBar();
       if (done) { const top = parts.reduce((a, p) => a + Math.abs(p.c), 0);
         status.append(el("br"), el("small", { class: "nv-muted" }, el("span", {}, `Die ${parts.length} größten Beiträge machen nur ${fmt(100 * top / row.abs_total, 1)} % aller Beträge aus – ein Neuron entsteht aus Tausenden kleiner Beiträge, nicht aus wenigen großen.`))); }
@@ -897,7 +899,13 @@
       if (on === N.on) return;
       N.on = on;
       if (on) {
-        api("api/net/status").then((s) => { if (!s.available) { N.error = "Blick-Engine nicht erreichbar – siehe engine/README.md"; renderStatus(); } }).catch(() => {});
+        api("api/net/status").then((s) => {
+          if (!s.available) { N.error = "Blick-Engine nicht erreichbar – einrichten mit: python engine/install.py --run (engine/README.md)"; renderStatus(); return; }
+          // where it computes: the first graphics device the engine found (else the CPU), and its llama.cpp version
+          const gpu = (s.devices || []).find((d) => !/^cpu/i.test(d.name));
+          N.engineInfo = [gpu ? gpu.description || gpu.name : "Prozessor", s.llama_cpp ? "llama.cpp " + String(s.llama_cpp).split("-")[0] : ""].filter(Boolean).join(" · ");
+          renderStatus();
+        }).catch(() => {});
         poll(); wake();
         clearInterval(N.keepTimer); N.keepTimer = setInterval(() => { if (active()) api(`api/net/session?since=${N.steps.length}&schemas=${N.schemas.length}`).catch(() => {}); }, KEEPALIVE_MS);
       } else {

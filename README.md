@@ -114,7 +114,10 @@ die Experten-Wahl, die Wahrscheinlichkeiten des nächsten Tokens. Alles echt, mi
 - **Für jedes Modell:** keine Anpassung pro Modell; was llama.cpp laden kann, funktioniert – auch neue Modelle von Hugging Face.
 - **Nur wenn sichtbar:** Aus bzw. nicht im Bild = keine Übertragung, keine Rechnung; die Engine gibt das Modell wieder frei.
 
-Dafür läuft neben Ollama die **Blick-Engine** (auf llama.cpp gebaut): Bauen und Starten siehe [`engine/README.md`](engine/README.md).
+Dafür läuft neben Ollama die **Blick-Engine** (auf llama.cpp gebaut), nativ auf Windows, Mac und Linux mit der Grafik, die da
+ist (Metal, CUDA, Vulkan, ROCm oder Prozessor). Einrichten: `python engine/install.py --run` – oder mit Docker in `.env`
+`COMPOSE_PROFILES=blick` aktivieren. Neue Modelle laufen ohne Anpassung; ein wöchentlicher Test hält die Engine auf dem
+neuesten llama.cpp. Details: [`engine/README.md`](engine/README.md).
 
 ## Eigene Daten
 

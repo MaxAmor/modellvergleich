@@ -37,6 +37,20 @@ services:
       - ollama:/root/.ollama                         # heruntergeladene Modelle
     restart: unless-stopped
 
+  engine:                                            # Blick ins Netz (optional): docker compose --profile blick up -d
+    profiles: [blick]
+    build:
+      context: engine
+      args:
+        BACKEND: ${BLICK_BACKEND:-cpu}
+    image: modellvergleich-engine:${BLICK_BACKEND:-cpu}
+    pull_policy: build
+    network_mode: "service:ollama"                   # app findet sie unter ollama:11436, Ollama ist 127.0.0.1:11434
+    volumes:
+      - ollama:/root/.ollama:ro                      # dieselben Modelldateien, nur lesen
+    depends_on: [ollama]
+    restart: unless-stopped
+
 volumes:
   appdaten: {}
   ollama: {}

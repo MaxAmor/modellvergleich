@@ -1,0 +1,171 @@
+# Blick engine: builds and tests it natively on Windows, macOS and Linux, publishes ready-made engines and keeps up with
+# llama.cpp on its own.
+#   - push/PR touching engine/: build + self-test on every system against the pinned llama.cpp (engine/LLAMA_VERSION)
+#   - every Monday: the same against the newest llama.cpp release; when everything passes, a PR moves the pin forward
+#     (if Actions may not open PRs in this repo, an issue says so instead)
+#   - push to main that changes engine/: the engines are published as release "engine-<date>-<llama.cpp>";
+#     `python engine/install.py` downloads the newest one for the user's system
+name: Blick-Engine
+
+on:
+  push:
+    branches: [main]
+    paths: ["engine/**", ".github/workflows/engine.yml"]
+  pull_request:
+    paths: ["engine/**", ".github/workflows/engine.yml"]
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+    inputs:
+      llama_ref:
+        description: "llama.cpp version (tag/commit; empty: pinned, 'latest': newest release)"
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      ref: ${{ steps.ref.outputs.ref }}
+      pinned: ${{ steps.ref.outputs.pinned }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: ref
+        shell: bash
+        run: |
+          pinned=$(head -1 engine/LLAMA_VERSION | cut -d' ' -f1)
+          want="${{ github.event.inputs.llama_ref }}"
+          if [ "${{ github.event_name }}" = schedule ] || [ "$want" = latest ]; then
+            want=$(cd engine && python3 -c "import install; print(install.latest_llama_release())")
+          fi
+          echo "ref=${want:-$pinned}" >> "$GITHUB_OUTPUT"
+          echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
+          echo "llama.cpp: ${want:-$pinned} (pinned $pinned)"
+
+  build:
+    needs: version
+    name: ${{ matrix.os }} · ${{ matrix.backend }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-22.04, os: linux-x64, backend: cpu }
+          - { runner: ubuntu-22.04, os: linux-x64, backend: vulkan }
+          - { runner: ubuntu-22.04-arm, os: linux-arm64, backend: cpu }
+          - { runner: windows-2022, os: windows-x64, backend: cpu }
+          - { runner: windows-2022, os: windows-x64, backend: vulkan }
+          - { runner: macos-15, os: macos-arm64, backend: metal }
+          - { runner: macos-15-intel, os: macos-x64, backend: cpu }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+
+      - name: Vulkan SDK (Linux)
+        if: matrix.backend == 'vulkan' && runner.os == 'Linux'
+        run: |
+          version=$(curl -sf https://vulkan.lunarg.com/sdk/latest/linux.txt)
+          curl -sfL "https://sdk.lunarg.com/sdk/download/$version/linux/vulkansdk-linux-x86_64-$version.tar.xz" -o sdk.tar.xz \
+            || curl -sfL "https://sdk.lunarg.com/sdk/download/$version/linux/vulkansdk-linux-x86_64-$version.tar.gz" -o sdk.tar.xz
+          mkdir sdk && tar -xf sdk.tar.xz -C sdk --strip-components=1
+          echo "VULKAN_SDK=$PWD/sdk/x86_64" >> "$GITHUB_ENV"
+          echo "$PWD/sdk/x86_64/bin" >> "$GITHUB_PATH"
+          echo "LD_LIBRARY_PATH=$PWD/sdk/x86_64/lib" >> "$GITHUB_ENV"
+          sudo apt-get update -q && sudo apt-get install -y -q libvulkan1 mesa-vulkan-drivers
+
+      - name: Vulkan SDK (Windows)
+        if: matrix.backend == 'vulkan' && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = (Invoke-WebRequest -UseBasicParsing https://vulkan.lunarg.com/sdk/latest/windows.txt).Content.Trim()
+          try { Invoke-WebRequest -UseBasicParsing -Uri "https://sdk.lunarg.com/sdk/download/$version/windows/vulkansdk-windows-X64-$version.exe" -OutFile sdk.exe }
+          catch { Invoke-WebRequest -UseBasicParsing -Uri "https://sdk.lunarg.com/sdk/download/$version/windows/VulkanSDK-$version-Installer.exe" -OutFile sdk.exe }
+          Start-Process -Wait -FilePath .\sdk.exe -ArgumentList "--accept-licenses","--default-answer","--confirm-command","install"
+          "VULKAN_SDK=C:\VulkanSDK\$version" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "C:\VulkanSDK\$version\Bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+
+      - name: Build (portable)
+        run: python engine/install.py --build --portable --backend ${{ matrix.backend }} --ref ${{ needs.version.outputs.ref }} --zip blick-engine-${{ matrix.os }}-${{ matrix.backend }}.zip
+
+      - name: Test models
+        shell: bash
+        run: |
+          mkdir -p models
+          for f in stories15M-q4_0.gguf stories260K.gguf; do
+            curl -sfL -o "models/$f" "https://huggingface.co/ggml-org/models/resolve/main/tinyllamas/$f"
+          done
+
+      - name: Self-test (every weight product, bit-identical recompute)
+        run: python engine/selftest.py --gguf models/stories15M-q4_0.gguf --gguf models/stories260K.gguf
+
+      - name: Engine log
+        if: failure()
+        shell: bash
+        run: cat engine/selftest-engine.log || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: blick-engine-${{ matrix.os }}-${{ matrix.backend }}
+          path: blick-engine-${{ matrix.os }}-${{ matrix.backend }}.zip
+          retention-days: 14
+
+  # newest llama.cpp passed everywhere: move the pin forward (PR), so the next release is built against it
+  update-pin:
+    needs: [version, build]
+    if: github.event_name == 'schedule' && needs.version.outputs.ref != needs.version.outputs.pinned
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ needs.version.outputs.ref }}
+        run: |
+          echo "$REF" > engine/LLAMA_VERSION
+          branch="engine/llama-$REF"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git commit -am "engine: llama.cpp $REF (built and self-tested on Windows, macOS, Linux)"
+          git push -f origin "$branch"
+          body="The weekly run built the Blick engine against llama.cpp $REF on every system and the self-test passed (every weight product reproduced, recompute bit-identical). Merging publishes new engines."
+          gh pr create --title "Blick-Engine: llama.cpp $REF" --body "$body" --head "$branch" \
+            || gh issue create --title "Blick-Engine: llama.cpp $REF bereit" --body "$body Branch: $branch (Actions may not open PRs in this repo: Settings → Actions → General → Allow GitHub Actions to create pull requests)"
+
+  # the newest llama.cpp broke something: say so (the pinned engine keeps working)
+  report-break:
+    needs: [version, build]
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue create -R "${{ github.repository }}" --title "Blick-Engine: llama.cpp ${{ needs.version.outputs.ref }} bricht den Build oder Selbsttest" \
+            --body "Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }} – die Engine bleibt auf ${{ needs.version.outputs.pinned }}."
+
+  release:
+    needs: [version, build]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="engine-$(date -u +%Y%m%d-%H%M)-${{ needs.version.outputs.ref }}"
+          tag="${tag:0:60}"
+          gh release create "$tag" dist/*.zip -R "${{ github.repository }}" --target "${{ github.sha }}" \
+            --title "Blick-Engine (llama.cpp ${{ needs.version.outputs.ref }})" \
+            --notes "Fertige Blick-Engines für Windows, macOS und Linux. Installieren: python engine/install.py – siehe engine/README.md."
