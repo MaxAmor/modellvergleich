@@ -19,7 +19,7 @@ services:
             - driver: nvidia
               count: all
               capabilities: [utility]
-  engine:                                          # nur mit --profile blick
+  engine:                                          # only with --profile netview
     build:
       args:
         BACKEND: cuda

@@ -350,7 +350,7 @@ def post_settings(request: Request) -> dict:
     if "net_engine_url" in body:
         url = str(body["net_engine_url"] or "").strip()
         if url and not OLLAMA_URL_PATTERN.match(url):
-            raise HttpError(400, "Ungültige Adresse der Blick-Engine (Beispiel: http://gpu-server:11436)")
+            raise HttpError(400, "Ungültige Adresse der NetView-Engine (Beispiel: http://gpu-server:11436)")
         changes["net_engine_url"] = url.rstrip("/")
     if "gpu_name" in body:
         changes["gpu_name"] = str(body["gpu_name"] or "").strip()[:60]
@@ -698,7 +698,7 @@ def get_model_view_architecture(request: Request) -> dict:
         raise HttpError(502, f"Aufbau nicht lesbar: {error}") from None
 
 
-# ---------------------------------------------------------------- net view (Blick engine)
+# ---------------------------------------------------------------- net view (NetView engine)
 def _status_from_engine(error: Exception) -> HttpError | None:
     if isinstance(error, net_view.EngineError):
         return HttpError(error.status if error.status in (400, 404, 409, 503) else 502, str(error))

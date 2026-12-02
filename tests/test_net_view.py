@@ -1,4 +1,4 @@
-"""Net view ("Neuronales Netz" / Neural Net): the proxy to the Blick engine – unit tests of arena/net_view.py and the HTTP routes of server.py."""
+"""Net view ("Neuronales Netz" / Neural Net): the proxy to the NetView engine – unit tests of arena/net_view.py and the HTTP routes of server.py."""
 from __future__ import annotations
 
 import json
@@ -58,7 +58,7 @@ class Proxy(unittest.TestCase):
         with self.assertRaises(net_view.EngineError) as caught:
             net_view.start("fake:broken", [{"role": "user", "content": "x"}], 5, False)
         self.assertEqual(caught.exception.status, 400)
-        self.assertIn("nicht geladen", str(caught.exception))
+        self.assertIn("could not load the model", str(caught.exception))
 
     def test_overview_and_values_pass_through_unchanged(self):
         raw = net_view.overview(1, -1, 128)

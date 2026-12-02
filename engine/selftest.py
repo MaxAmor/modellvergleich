@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Checks a Blick engine end to end on this computer – any OS, any backend, any model.
+"""Checks a NetView engine end to end on this computer – any OS, any backend, any model.
 
-    python engine/selftest.py --gguf model.gguf                 starts engine/bin/llama-blick-engine itself
+    python engine/selftest.py --gguf model.gguf                 starts engine/bin/llama-netview-engine itself
     python engine/selftest.py --model qwen3.5:2b --engine http://127.0.0.1:11436   an engine that already runs (Ollama model)
 
 Per model:
@@ -27,7 +27,7 @@ import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-EXE = HERE / "bin" / ("llama-blick-engine" + (".exe" if os.name == "nt" else ""))
+EXE = HERE / "bin" / ("llama-netview-engine" + (".exe" if os.name == "nt" else ""))
 
 
 class Engine:
@@ -63,14 +63,14 @@ def start_engine(exe: Path, extra: list[str]) -> tuple[subprocess.Popen, Engine]
     engine = Engine(f"http://127.0.0.1:{port}")
     for _ in range(240):
         if process.poll() is not None:
-            raise SystemExit(f"Engine beendet sich sofort (Code {process.returncode}), siehe {HERE / 'selftest-engine.log'}")
+            raise SystemExit(f"the engine exits right away (code {process.returncode}), see {HERE / 'selftest-engine.log'}")
         try:
             engine.call("/status", timeout=2)
             return process, engine
         except OSError:
             time.sleep(0.5)
     process.kill()
-    raise SystemExit("Engine antwortet nicht")
+    raise SystemExit("the engine does not answer")
 
 
 def record(engine: Engine, target: dict, prompt: str, tokens: int) -> dict:
@@ -81,10 +81,10 @@ def record(engine: Engine, target: dict, prompt: str, tokens: int) -> dict:
         state = engine.call("/session?since=0&schemas=0")
         if state["status"] in ("finished", "error", "stopped"):
             if state["status"] == "error":
-                raise RuntimeError(state.get("error") or "Aufnahme fehlgeschlagen")
+                raise RuntimeError(state.get("error") or "recording failed")
             return state
         time.sleep(0.25)
-    raise RuntimeError("Aufnahme dauert zu lange")
+    raise RuntimeError("recording takes too long")
 
 
 def check(engine: Engine, label: str, target: dict, prompt: str, tokens: int, tolerance: float) -> list[str]:
@@ -96,7 +96,7 @@ def check(engine: Engine, label: str, target: dict, prompt: str, tokens: int, to
     text = "".join(s.get("chosen", "") for s in steps[1:])
     products = [n for n in nodes if n.get("w") and n.get("in", -1) >= 0]
     if not products:
-        problems.append("keine Gewichtsprodukte erkannt")
+        problems.append("no weight products found")
     worst, worst_at, roundings = 0.0, "", {}
     # the prompt step (several tokens at once, other kernels) and the last step (one token)
     schemas = state["schemas"]
@@ -104,19 +104,19 @@ def check(engine: Engine, label: str, target: dict, prompt: str, tokens: int, to
     for step, n in checks:
         d = engine.call(f"/contrib?step={step}&node={n['i']}&rows=4&cols=8")
         if "error" in d:
-            problems.append(f"{n['w']} (Schritt {step}): {d['error']}")
+            problems.append(f"{n['w']} (step {step}): {d['error']}")
             continue
         key = f"{d['weight_type']}→{d['rounding']}"
         roundings[key] = roundings.get(key, 0) + 1
         for row in d["rows"]:
             deviation = abs(row["sum"] - row["y"]) / max(1e-12, row["abs_total"])
             if deviation > worst:
-                worst, worst_at = deviation, f"{d['weight']}, Schritt {step}"
+                worst, worst_at = deviation, f"{d['weight']}, step {step}"
             shown = sum(row_c for row_c in d["c"][d["rows"].index(row)])
             if abs(shown + row["rest"] - row["sum"]) > 1e-6 * max(1.0, row["abs_total"]):
-                problems.append(f"{d['weight']}: Linien + Rest ≠ Summe")
+                problems.append(f"{d['weight']}: lines + rest != sum")
     if worst > tolerance:
-        problems.append(f"Summe der Beiträge weicht um {worst:.1e} ab ({worst_at}), erlaubt {tolerance:.0e}")
+        problems.append(f"sum of the contributions off by {worst:.1e} ({worst_at}), allowed {tolerance:.0e}")
     # every step: overview readable, recomputed steps bit-identical (the engine compares the checksums)
     recomputed = 0
     for s in range(len(steps)):
@@ -125,10 +125,10 @@ def check(engine: Engine, label: str, target: dict, prompt: str, tokens: int, to
         if header.get("recomputed"):
             recomputed += 1
             if not header.get("verified"):
-                problems.append(f"Schritt {s}: nachgerechnet, aber nicht bitgleich")
-    print(f"{'OK  ' if not problems else 'FEHLER'} {label}: {len(steps)} Schritte, {len(nodes)} Knoten/Schritt, "
-          f"{len(products)} Gewichtsprodukte × {len({c[0] for c in checks})} Schritte {roundings}, größte Abweichung {worst:.1e}, {recomputed} Schritte nachgerechnet "
-          f"und geprüft, Antwort {text!r}, {time.time() - t0:.0f} s", flush=True)
+                problems.append(f"step {s}: recomputed, but not bit-identical")
+    print(f"{'OK  ' if not problems else 'FAIL'} {label}: {len(steps)} steps, {len(nodes)} nodes/step, "
+          f"{len(products)} weight products × {len({c[0] for c in checks})} steps {roundings}, largest deviation {worst:.1e}, {recomputed} steps recomputed "
+          f"and checked, answer {text!r}, {time.time() - t0:.0f} s", flush=True)
     for problem in problems[:10]:
         print(f"       - {problem}", flush=True)
     return problems
@@ -140,17 +140,17 @@ def main() -> None:
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--engine", help="URL einer laufenden Engine (sonst wird engine/bin gestartet)")
-    parser.add_argument("--exe", default=str(EXE), help="zu startende Engine")
-    parser.add_argument("--gguf", action="append", default=[], help="GGUF-Datei (mehrfach möglich)")
-    parser.add_argument("--model", action="append", default=[], help="Ollama-Modellname (mehrfach möglich)")
+    parser.add_argument("--engine", help="URL of a running engine (otherwise engine/bin is started)")
+    parser.add_argument("--exe", default=str(EXE), help="engine to start")
+    parser.add_argument("--gguf", action="append", default=[], help="GGUF file (repeatable)")
+    parser.add_argument("--model", action="append", default=[], help="Ollama model name (repeatable)")
     parser.add_argument("--prompt", default="Once upon a time")
     parser.add_argument("--tokens", type=int, default=6)
-    parser.add_argument("--tolerance", type=float, default=1e-3, help="erlaubte relative Abweichung der Beitragssumme")
-    parser.add_argument("--engine-args", default="--ram-mb 1", help="Argumente für die gestartete Engine (Standard: alles nachrechnen)")
+    parser.add_argument("--tolerance", type=float, default=1e-3, help="allowed relative deviation of the contribution sum")
+    parser.add_argument("--engine-args", default="--ram-mb 1", help="arguments for the started engine (default: recompute everything)")
     args = parser.parse_args()
     if not args.gguf and not args.model:
-        parser.error("--gguf oder --model angeben")
+        parser.error("give --gguf or --model")
 
     process = None
     if args.engine:
@@ -160,13 +160,13 @@ def main() -> None:
         process, engine = start_engine(Path(args.exe), args.engine_args.split() + (["--allow-model-path"] if args.gguf else []))
     try:
         status = engine.call("/status")
-        print(f"Engine: llama.cpp {status.get('llama_cpp', '?')}, Geräte: {', '.join(d['name'] for d in status.get('devices', [])) or '?'}", flush=True)
+        print(f"Engine: llama.cpp {status.get('llama_cpp', '?')}, devices: {', '.join(d['name'] for d in status.get('devices', [])) or '?'}", flush=True)
         failed = 0
         for label, target in [(g, {"model_path": str(Path(g).resolve())}) for g in args.gguf] + [(m, {"model": m}) for m in args.model]:
             try:
                 failed += bool(check(engine, label, target, args.prompt, args.tokens, args.tolerance))
             except Exception as error:
-                print(f"FEHLER {label}: {error}", flush=True)
+                print(f"FAIL {label}: {error}", flush=True)
                 failed += 1
         engine.call("/unload", {})
     finally:

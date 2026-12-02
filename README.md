@@ -114,9 +114,9 @@ die Experten-Wahl, die Wahrscheinlichkeiten des nächsten Tokens. Alles echt, mi
 - **Für jedes Modell:** keine Anpassung pro Modell; was llama.cpp laden kann, funktioniert – auch neue Modelle von Hugging Face.
 - **Nur wenn sichtbar:** Aus bzw. nicht im Bild = keine Übertragung, keine Rechnung; die Engine gibt das Modell wieder frei.
 
-Dafür läuft neben Ollama die **Blick-Engine** (auf llama.cpp gebaut), nativ auf Windows, Mac und Linux mit der Grafik, die da
+Dafür läuft neben Ollama die **NetView-Engine** (auf llama.cpp gebaut), nativ auf Windows, Mac und Linux mit der Grafik, die da
 ist (Metal, CUDA, Vulkan, ROCm oder Prozessor). Einrichten: `python engine/install.py --run` – oder mit Docker in `.env`
-`COMPOSE_PROFILES=blick` aktivieren. Neue Modelle laufen ohne Anpassung; ein wöchentlicher Test hält die Engine auf dem
+`COMPOSE_PROFILES=netview` aktivieren. Neue Modelle laufen ohne Anpassung; ein wöchentlicher Test hält die Engine auf dem
 neuesten llama.cpp. Details: [`engine/README.md`](engine/README.md).
 
 ## Eigene Daten
@@ -157,7 +157,7 @@ Namen wie GSM8K, MMLU, Ollama, Qwen oder Gemma gehören ihren Inhabern.
 | `arena/questions.py` | Fragen-Benchmark: Spaltenzuordnung, beantworten (auch mit Rechner), werten |
 | `arena/grading.py` | Bewerten: Prompts, Notenschlüssel, Kennzahlen |
 | `arena/ollama.py`, `arena/model_view.py` | Ollama-Client (Token-Grenzen, Streaming); Modell-Monitor |
-| `arena/net_view.py`, `arena/static/net_view.js`, `engine/` | Blick ins Netz: Weiterleitung zur Blick-Engine, Ansicht im Browser; die Engine selbst (C++, llama.cpp) |
+| `arena/net_view.py`, `arena/static/net_view.js`, `engine/` | Neuronales Netz: Weiterleitung zur NetView-Engine, Ansicht im Browser; die Engine selbst (C++, llama.cpp) |
 | `arena/imports.py`, `arena/databases.py` | Daten-Adapter: Excel, SQLite, Link, Hugging Face, Kaggle, Datenbanken |
 | `arena/tools.py` | Add-ons: Rechen-Check, Taschenrechner, SymPy und Code-Test (Zeit-, Speicher- und Prozesslimit) |
 | `arena/grader.py` | optionaler Prüfer über eine OpenAI-kompatible API |

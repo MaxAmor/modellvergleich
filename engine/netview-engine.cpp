@@ -1,4 +1,4 @@
-// Blick-Engine: records EVERY intermediate value a language model computes – real data only.
+// NetView-Engine: records EVERY intermediate value a language model computes – real data only.
 //
 // It runs a GGUF model (the same file Ollama uses) with llama.cpp and hooks the ggml scheduler's eval callback,
 // which hands over every node of the compute graph after it was computed. For each generation step it keeps the
@@ -244,18 +244,18 @@ static bool open_for_reading(std::ifstream & file) {
 // one row of a weight matrix as float32, read from the model file
 static bool read_weight_row(std::ifstream & file, const std::string & name, int64_t row, int64_t K, std::vector<float> & out, std::string & err,
                             std::vector<uint8_t> * raw_out = nullptr) {
-    if (!g_gguf || !file.is_open()) { err = "Modelldatei nicht geöffnet"; return false; }
+    if (!g_gguf || !file.is_open()) { err = "model file not open"; return false; }
     const int64_t id = gguf_find_tensor(g_gguf, name.c_str());
-    if (id < 0) { err = "Gewicht nicht in der Modelldatei: " + name; return false; }
+    if (id < 0) { err = "weight not in the model file: " + name; return false; }
     const ggml_type type = gguf_get_tensor_type(g_gguf, id);
     const auto * traits = ggml_get_type_traits(type);
-    if (type != GGML_TYPE_F32 && (!traits || !traits->to_float)) { err = std::string("Gewichtsformat nicht lesbar: ") + ggml_type_name(type); return false; }
+    if (type != GGML_TYPE_F32 && (!traits || !traits->to_float)) { err = std::string("weight format not readable: ") + ggml_type_name(type); return false; }
     const size_t row_bytes = ggml_row_size(type, K);
     std::vector<uint8_t> raw(row_bytes);
     const uint64_t at = gguf_get_data_offset(g_gguf) + gguf_get_tensor_offset(g_gguf, id) + (uint64_t) row * row_bytes;
     file.clear();
     file.seekg((std::streamoff) at);
-    if (!file.read((char *) raw.data(), (std::streamsize) row_bytes)) { err = "Lesefehler in der Modelldatei"; return false; }
+    if (!file.read((char *) raw.data(), (std::streamsize) row_bytes)) { err = "read error in the model file"; return false; }
     out.resize(K);
     if (type == GGML_TYPE_F32) memcpy(out.data(), raw.data(), K * sizeof(float));
     else traits->to_float(raw.data(), out.data(), K);
@@ -420,7 +420,7 @@ static std::string resolve_model_path(const std::string & model) {
     json body = { { "model", model } };
     auto res = cli.Post("/api/show", body.dump(), "application/json");
     if (!res || res->status != 200) {
-        throw std::runtime_error("Ollama kennt das Modell nicht: " + model);
+        throw std::runtime_error("Ollama does not know the model: " + model);
     }
     json shown = json::parse(res->body);
     std::string mf = shown.value("modelfile", "");
@@ -443,7 +443,7 @@ static std::string resolve_model_path(const std::string & model) {
         }
         pos = end + 1;
     }
-    throw std::runtime_error("Modelldatei nicht gefunden für " + model);
+    throw std::runtime_error("model file not found for " + model);
 }
 
 // a fresh session; the id keeps counting up, so a client always sees that its session is gone (never an older id again)
@@ -493,8 +493,8 @@ static void load_model(const std::string & path) {
         }
     }
     // The usual reason a model that runs in Ollama does not load here: an architecture newer than this engine's llama.cpp.
-    std::string last_error = "Modell konnte nicht geladen werden: Architektur „" + (arch.empty() ? std::string("?") : arch) +
-        "“ kennt diese Engine (llama.cpp " + llama_build_info() + ") vermutlich noch nicht. Neuere Engine: python engine/install.py --update";
+    std::string last_error = "could not load the model: architecture \"" + (arch.empty() ? std::string("?") : arch) +
+        "\" is probably not known to this engine (llama.cpp " + llama_build_info() + ") yet. Newer engine: python engine/install.py --update";
     for (int layers : tries) {
         llama_model_params mp = llama_model_default_params();
         mp.n_gpu_layers = layers;
@@ -547,7 +547,7 @@ static void new_context() {
     }
     g_ctx = llama_init_from_model(g_model, cp);
     if (!g_ctx) {
-        throw std::runtime_error("Kontext konnte nicht angelegt werden");
+        throw std::runtime_error("could not create the context");
     }
 }
 
@@ -630,7 +630,7 @@ static void generation_thread(std::vector<llama_token> prompt, int session_id) {
     g_busy = true;
     try {
         if (!g_model) {
-            throw std::runtime_error("Modell wurde freigegeben");
+            throw std::runtime_error("the model was unloaded");
         }
         new_context();
         const llama_vocab * vocab = llama_model_get_vocab(g_model);
@@ -702,7 +702,7 @@ static void generation_thread(std::vector<llama_token> prompt, int session_id) {
 static std::vector<std::vector<float>> recompute(int target, bool & verified) {
     std::unique_lock<std::mutex> model_lock(g_model_mutex, std::try_to_lock);
     if (!model_lock.owns_lock()) {
-        throw std::runtime_error("busy: Die Aufnahme läuft noch – ältere Schritte werden danach exakt nachgerechnet");
+        throw std::runtime_error("busy: the recording is still running – older steps are recomputed exactly afterwards");
     }
     std::vector<std::vector<llama_token>> inputs;
     std::vector<uint64_t> want;
@@ -849,7 +849,7 @@ struct rounding_candidate {
 };
 static std::vector<rounding_candidate> rounding_candidates(const std::vector<float> & x) {
     std::vector<rounding_candidate> out;
-    out.push_back({ "keine", x });
+    out.push_back({ "none", x });
     if (x.size() % 32 == 0) {
         out.push_back({ "q8_1", x });
         round_blocks(out.back().x, 32, true);
@@ -920,7 +920,7 @@ int main(int argc, char ** argv) {
         else if (a == "--ram-mb") CFG.ram_budget = (size_t) std::stoll(next()) << 20;
         else if (a == "--allow-host") CFG.allow_hosts.push_back(next());
         else if (a == "--allow-model-path") CFG.allow_model_path = true;
-        else if (a == "--version") { printf("blick-engine 2, llama.cpp %s\n", llama_build_info()); return 0; }
+        else if (a == "--version") { printf("netview-engine 2, llama.cpp %s\n", llama_build_info()); return 0; }
         else {
             fprintf(stderr, "usage: %s [--host H] [--port P] [--ollama URL] [--blobs DIR] [-ngl N] [-c CTX] [-t THREADS] [--ram-mb MB] [--allow-host NAME] [--allow-model-path]\n", argv[0]);
             return 1;
@@ -935,10 +935,10 @@ int main(int argc, char ** argv) {
     httplib::Server srv;
     srv.set_pre_routing_handler([](const httplib::Request & req, httplib::Response & res) {
         const char * refused = nullptr;
-        if (req.has_header("Origin")) refused = "Anfragen aus dem Browser sind nicht erlaubt";
+        if (req.has_header("Origin")) refused = "requests from a browser are not allowed";
         else if (!host_allowed(req.get_header_value("Host"))) refused = "Unbekannter Hostname (--allow-host NAME)";
         else if (req.method == "POST" && req.get_header_value("Content-Type").rfind("application/json", 0) != 0) refused = "JSON erwartet (Content-Type: application/json)";
-        else if (req.method != "GET" && req.method != "POST") refused = "Methode nicht erlaubt";
+        else if (req.method != "GET" && req.method != "POST") refused = "method not allowed";
         if (!refused) return httplib::Server::HandlerResponse::Unhandled;
         send_json(res, { { "error", refused } }, 403);
         return httplib::Server::HandlerResponse::Handled;
@@ -951,7 +951,7 @@ int main(int argc, char ** argv) {
             ggml_backend_dev_t dev = ggml_backend_dev_get(d);
             devices.push_back({ { "name", ggml_backend_dev_name(dev) }, { "description", ggml_backend_dev_description(dev) } });
         }
-        send_json(res, { { "engine", "blick-engine" }, { "version", 2 }, { "llama_cpp", llama_build_info() }, { "devices", devices }, { "loaded", g_loaded_path },
+        send_json(res, { { "engine", "netview-engine" }, { "version", 2 }, { "llama_cpp", llama_build_info() }, { "devices", devices }, { "loaded", g_loaded_path },
                          { "busy", g_busy.load() }, { "session", g_session.id }, { "status", g_session.status },
                          { "steps", g_session.steps.size() }, { "ram_used", g_session.ram_used }, { "ram_budget", CFG.ram_budget },
                          { "gpu_layers", CFG.n_gpu_layers }, { "gpu_layers_used", g_gpu_layers_used }, { "ctx", CFG.n_ctx } });
@@ -968,7 +968,7 @@ int main(int argc, char ** argv) {
         const std::string model = body.value("model", "");
         std::string path = body.value("model_path", "");
         if (!path.empty() && !CFG.allow_model_path) {
-            return send_json(res, { { "error", "model_path ist abgeschaltet (Engine mit --allow-model-path starten)" } }, 403);
+            return send_json(res, { { "error", "model_path is disabled (start the engine with --allow-model-path)" } }, 403);
         }
         std::lock_guard<std::mutex> control(g_control_mutex);
         // stop a running generation first
@@ -1026,7 +1026,7 @@ int main(int argc, char ** argv) {
                 throw std::runtime_error("Kein Text");
             }
             if (!fits(prompt.size())) {
-                throw std::runtime_error("Text zu lang für den Kontext (" + std::to_string(prompt.size()) + " Token, höchstens " +
+                throw std::runtime_error("text too long for the context (" + std::to_string(prompt.size()) + " tokens, at most " +
                                          std::to_string(std::min(CFG.n_batch, CFG.n_ctx - max_tokens - 3)) + ")");
             }
             std::lock_guard<std::mutex> lock(g_mutex);
@@ -1174,14 +1174,14 @@ int main(int argc, char ** argv) {
         const std::vector<std::vector<float>> & values = *shared_values;
         const node_info & n = schema[node];
         if (!n.weight || n.input < 0) {
-            return send_json(res, { { "error", "kein Produkt mit Gewichten" } }, 400);
+            return send_json(res, { { "error", "no product with weights" } }, 400);
         }
         std::shared_lock<std::shared_mutex> weights_lock(g_weights_mutex);   // reading weights may run next to a computation
         {
             // n.weight belongs to the model of that session: a new session (maybe another model) may have freed it
             std::lock_guard<std::mutex> lock(g_mutex);
             if (!g_model || g_session.id != session || g_session.model_path != g_loaded_path) {
-                return send_json(res, { { "error", "Diese Antwort gehört nicht mehr zum geladenen Modell" } }, 409);
+                return send_json(res, { { "error", "this answer no longer belongs to the loaded model" } }, 409);
             }
         }
         const ggml_tensor * W = n.weight;
@@ -1193,7 +1193,7 @@ int main(int argc, char ** argv) {
         std::vector<float> x = slice(schema[n.input], values[n.input], pos);
         const std::vector<float> x_exact = x;
         if ((int64_t) x.size() != K || (int64_t) y.size() != M) {
-            return send_json(res, { { "error", "Form passt nicht" } }, 400);
+            return send_json(res, { { "error", "shape does not match" } }, 400);
         }
         std::vector<int> rows;
         if (req.has_param("ids")) {
@@ -1217,7 +1217,7 @@ int main(int argc, char ** argv) {
         std::vector<std::vector<float>> offsets(rows.size());
         std::ifstream file;
         if (!open_for_reading(file)) {
-            return send_json(res, { { "error", "Modelldatei nicht lesbar: " + g_gguf_path } }, 500);
+            return send_json(res, { { "error", "model file not readable: " + g_gguf_path } }, 500);
         }
         for (size_t r = 0; r < rows.size(); ++r) {
             std::string err;
@@ -1256,7 +1256,7 @@ int main(int argc, char ** argv) {
             return t;
         };
         // the rounding of x: the candidate whose sums reproduce the recorded values best
-        std::string rounding = "keine";
+        std::string rounding = "none";
         weight_rounding weights_rounded = W_NONE;
         json fit = json::array();
         {
@@ -1351,7 +1351,7 @@ int main(int argc, char ** argv) {
         bool verified = false, recomputed = false;
         try {
             if (!step_values(step, shared_values, schema, hashes, verified, recomputed)) {
-                return send_json(res, { { "error", "Schritt unbekannt" } }, 404);
+                return send_json(res, { { "error", "unknown step" } }, 404);
             }
         } catch (const std::exception & e) {
             return send_json(res, { { "error", e.what() } }, 500);
@@ -1450,7 +1450,7 @@ int main(int argc, char ** argv) {
             fprintf(stderr, "idle: model freed\n");
         }
     }).detach();
-    fprintf(stderr, "blick-engine on http://%s:%d (ollama %s, gpu layers %d, ram %zu MB)\n", CFG.host.c_str(), CFG.port,
+    fprintf(stderr, "netview-engine on http://%s:%d (ollama %s, gpu layers %d, ram %zu MB)\n", CFG.host.c_str(), CFG.port,
             CFG.ollama.c_str(), CFG.n_gpu_layers, CFG.ram_budget >> 20);
     srv.listen(CFG.host, CFG.port);
     return 0;

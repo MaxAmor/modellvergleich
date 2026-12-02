@@ -820,7 +820,7 @@ tr.row-dimmed td{opacity:.75}
     padding-bottom:calc(14px + env(safe-area-inset-bottom));z-index:50;background:#0e1426;box-shadow:0 -10px 40px rgba(0,0,0,.45)}
 }
 
-/* ---------- Blick ins Netz (net_view.js) ---------- */
+/* ---------- Neural Net view (net_view.js) ---------- */
 #chat-net{margin-bottom:16px}
 .nv-card{position:relative;border-radius:var(--r);padding:14px 16px 12px;color:#e8edf8;background:radial-gradient(900px 300px at 20% 0%,rgba(77,163,255,.14),transparent 60%),radial-gradient(700px 260px at 90% 100%,rgba(255,176,72,.10),transparent 60%),#0c1222;box-shadow:0 10px 34px rgba(30,40,80,.25);min-width:0}
 .nv-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px}

@@ -1,4 +1,4 @@
-"""Fake Blick engine for the tests: the HTTP API of engine/blick-engine.cpp with two fixed steps.
+"""Fake NetView engine for the tests: the HTTP API of engine/netview-engine.cpp with two fixed steps.
 
 Step 0 reads a three-token prompt, step 1 one token; every step has two nodes ("ffn_up-0" with 4 values per token,
 "result_output" = W·ffn_up-0 with 3 values). Values are fixed, so the proxy can be checked byte for byte.
@@ -51,14 +51,14 @@ class FakeEngine:
                 query = {key: values[0] for key, values in parse_qs(url.query).items()}
                 engine.requests.append(("GET", url.path, query))
                 if url.path == "/status":
-                    return self._json({"engine": "blick-engine", "version": 1, "loaded": "", "busy": False, "session": engine.session, "status": "finished"})
+                    return self._json({"engine": "netview-engine", "version": 1, "loaded": "", "busy": False, "session": engine.session, "status": "finished"})
                 if url.path == "/session":
                     since = int(query.get("since", 0))
                     return self._json({"session": engine.session, "status": "finished", "error": "", "model": "fake:mini", "steps": STEPS[since:],
                                        "n_steps": len(STEPS), "schemas": [{"id": 0, "nodes": SCHEMA}] if int(query.get("schemas", 0)) == 0 else [], "n_schemas": 1})
                 step = int(query.get("step", 0))
                 if step not in VALUES:
-                    return self._json({"error": "Schritt unbekannt"}, 404)
+                    return self._json({"error": "unknown step"}, 404)
                 if url.path == "/overview":
                     header = {"step": step, "pos": int(query.get("pos", -1)), "verified": True, "recomputed": step == 1, "times": [0.001, 0.002], "nodes": []}
                     data = b""
@@ -78,7 +78,7 @@ class FakeEngine:
                         out.append({"j": j, "y": sum(c), "sum": sum(c), "abs_total": sum(abs(v) for v in c), "shown_abs": sum(abs(c[i]) for i in cols),
                                     "rest": sum(c) - sum(c[i] for i in cols), "kernel": 0.0, "w": [WEIGHT[j][i] for i in cols]})
                     return self._json({"step": step, "node": 1, "pos": -1, "input": 0, "weight": "output.weight", "weight_type": "f32", "in_features": 4,
-                                       "out_features": 3, "rounding": "keine", "rows": out, "cols": cols, "x": [x[i] for i in cols], "x_rounded": [x[i] for i in cols],
+                                       "out_features": 3, "rounding": "none", "rows": out, "cols": cols, "x": [x[i] for i in cols], "x_rounded": [x[i] for i in cols],
                                        "c": [[WEIGHT[j][i] * x[i] for i in cols] for j in rows], "verified": True, "recomputed": step == 1})
                 if url.path == "/pick":
                     values = VALUES[step][int(query.get("node", 0))]
@@ -91,19 +91,19 @@ class FakeEngine:
                     chosen = values[start:start + int(query.get("count", len(values)))]
                     return self._send(200, struct.pack(f"<{len(chosen)}f", *chosen), "application/octet-stream",
                                       {"X-Hash": "00000000000000ab", "X-Verified": "1", "X-Recomputed": "1" if step == 1 else "0", "X-Total": str(len(values))})
-                self._json({"error": "nicht gefunden"}, 404)
+                self._json({"error": "not found"}, 404)
 
             def do_POST(self) -> None:
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
                 engine.requests.append(("POST", self.path, body))
                 if self.path == "/session":
                     if body.get("model") == "fake:broken":
-                        return self._json({"error": "Modell konnte nicht geladen werden"}, 400)
+                        return self._json({"error": "could not load the model"}, 400)
                     engine.session += 1
                     return self._json({"session": engine.session, "prompt_tokens": 3, "gpu_layers_used": 99})
                 if self.path in ("/session/stop", "/unload"):
                     return self._json({"ok": True})
-                self._json({"error": "nicht gefunden"}, 404)
+                self._json({"error": "not found"}, 404)
 
         self.server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
 
@@ -122,5 +122,5 @@ class FakeEngine:
 
 if __name__ == "__main__":
     engine = FakeEngine(int(sys.argv[1]) if len(sys.argv) > 1 else 11436)
-    print(f"fake Blick engine on {engine.url}")
+    print(f"fake NetView engine on {engine.url}")
     engine.server.serve_forever()

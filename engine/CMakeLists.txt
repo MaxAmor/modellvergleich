@@ -1,5 +1,5 @@
-set(TARGET llama-blick-engine)
-add_executable(${TARGET} blick-engine.cpp)
+set(TARGET llama-netview-engine)
+add_executable(${TARGET} netview-engine.cpp)
 target_include_directories(${TARGET} PRIVATE ${PROJECT_SOURCE_DIR}/vendor ${PROJECT_SOURCE_DIR}/vendor/cpp-httplib)
 target_link_libraries(${TARGET} PRIVATE llama-common llama cpp-httplib ${CMAKE_THREAD_LIBS_INIT})
 target_compile_features(${TARGET} PRIVATE cxx_std_17)

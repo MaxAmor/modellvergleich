@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sets up the Blick engine on this computer: Windows, macOS or Linux, with whatever graphics it has.
+"""Sets up the NetView engine on this computer: Windows, macOS or Linux, with whatever graphics it has.
 
     python engine/install.py              ready-made engine for this system if there is one, else build it
     python engine/install.py --update     the newest engine (or: build against the newest llama.cpp release)
@@ -7,7 +7,7 @@
     python engine/install.py --backend vulkan   pick the graphics backend: cpu, cuda, vulkan, metal, rocm
     python engine/install.py --run        start it afterwards (arguments after --run go to the engine)
 
-The engine ends up in engine/bin/ (engine/bin/llama-blick-engine, .exe on Windows) and runs natively: Metal on a Mac,
+The engine ends up in engine/bin/ (engine/bin/llama-netview-engine, .exe on Windows) and runs natively: Metal on a Mac,
 CUDA on NVIDIA, Vulkan on AMD/Intel/NVIDIA (Windows, Linux), ROCm on AMD under Linux, otherwise the CPU.
 Only the Python standard library is used.
 """
@@ -27,16 +27,16 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 SRC = HERE / "llama.cpp"
 BIN = HERE / "bin"
-EXE = "llama-blick-engine" + (".exe" if os.name == "nt" else "")
+EXE = "llama-netview-engine" + (".exe" if os.name == "nt" else "")
 LLAMA_REPO = "https://github.com/ggml-org/llama.cpp"
 # The llama.cpp version this engine is tested with. The weekly workflow (.github/workflows/engine.yml) builds and
 # tests the newest llama.cpp release and moves this pin forward when everything passes.
 LLAMA_PIN = (HERE / "LLAMA_VERSION").read_text().split()[0]
-RELEASES = os.environ.get("BLICK_RELEASES", "https://api.github.com/repos/MaxAmor/modellvergleich/releases")
+RELEASES = os.environ.get("NETVIEW_RELEASES", "https://api.github.com/repos/MaxAmor/modellvergleich/releases")
 
 
 def say(text: str) -> None:
-    print(f"[blick] {text}", flush=True)
+    print(f"[netview] {text}", flush=True)
 
 
 def system() -> tuple[str, str]:
@@ -108,26 +108,26 @@ def cmake_flags(backend: str, portable: bool) -> list[str]:
 def build(backend: str, ref: str, portable: bool) -> Path:
     missing = build_tools(backend)
     if missing:
-        raise SystemExit(f"Zum Bauen fehlt: {', '.join(missing)}. Alternativ --backend cpu oder eine fertige Engine (ohne --build).")
+        raise SystemExit(f"Missing for the build: {', '.join(missing)}. Alternatively --backend cpu or a ready-made engine (without --build).")
     if not (SRC / ".git").exists():
         run(["git", "clone", "--filter=blob:none", LLAMA_REPO, str(SRC)])
     run(["git", "-C", str(SRC), "fetch", "-q", "--tags", "origin"])
     run(["git", "-C", str(SRC), "checkout", "-q", "--force", ref])
-    example = SRC / "examples" / "blick-engine"
+    example = SRC / "examples" / "netview-engine"
     example.mkdir(parents=True, exist_ok=True)
-    for name in ("blick-engine.cpp", "CMakeLists.txt"):
+    for name in ("netview-engine.cpp", "CMakeLists.txt"):
         shutil.copy2(HERE / name, example / name)
     examples = SRC / "examples" / "CMakeLists.txt"
-    if "add_subdirectory(blick-engine)" not in examples.read_text():
+    if "add_subdirectory(netview-engine)" not in examples.read_text():
         with examples.open("a") as f:
-            f.write("\nadd_subdirectory(blick-engine)\n")
+            f.write("\nadd_subdirectory(netview-engine)\n")
     out = SRC / f"build-{backend}{'-portable' if portable else ''}"
     run(["cmake", "-S", str(SRC), "-B", str(out), *cmake_flags(backend, portable)])
     # only the engine: with dynamically loaded backends, ggml depends on every backend module, so they are built too
-    run(["cmake", "--build", str(out), "--config", "Release", "--target", "llama-blick-engine", "-j", str(os.cpu_count() or 4)])
+    run(["cmake", "--build", str(out), "--config", "Release", "--target", "llama-netview-engine", "-j", str(os.cpu_count() or 4)])
     built = next((p for p in (out / "bin" / EXE, out / "bin" / "Release" / EXE) if p.exists()), None)
     if not built:
-        raise SystemExit(f"Gebaut, aber {EXE} nicht gefunden unter {out / 'bin'}")
+        raise SystemExit(f"Built, but {EXE} not found in {out / 'bin'}")
     return install_dir(built.parent, f"{backend} · llama.cpp {ref}")
 
 
@@ -148,7 +148,7 @@ def install_dir(folder: Path, label: str) -> Path:
 
 def asset_name(backend: str) -> str:
     os_name, arch = system()
-    return f"blick-engine-{os_name}-{arch}-{backend}.zip"
+    return f"netview-engine-{os_name}-{arch}-{backend}.zip"
 
 
 def download(backend: str) -> Path | None:
@@ -158,14 +158,14 @@ def download(backend: str) -> Path | None:
         with urllib.request.urlopen(RELEASES, timeout=30) as response:
             releases = json.load(response)
     except Exception as error:   # offline, rate limit …
-        say(f"Keine fertigen Engines abrufbar ({error}).")
+        say(f"No ready-made engines available ({error}).")
         return None
     for release in releases:
         if not release.get("tag_name", "").startswith("engine-") or release.get("draft"):
             continue
         asset = next((a for a in release.get("assets", []) if a["name"] == want), None)
         if asset:
-            say(f"Lade {want} aus {release['tag_name']} …")
+            say(f"Downloading {want} from {release['tag_name']} …")
             BIN.parent.mkdir(exist_ok=True)
             archive = HERE / want
             with urllib.request.urlopen(asset["browser_download_url"], timeout=600) as response, archive.open("wb") as f:
@@ -181,7 +181,7 @@ def download(backend: str) -> Path | None:
             shutil.rmtree(unpacked)
             return engine
         break   # only the newest engine release counts
-    say(f"Keine fertige Engine für dieses System ({want}).")
+    say(f"No ready-made engine for this system ({want}).")
     return None
 
 
@@ -189,7 +189,7 @@ def works(engine: Path) -> bool:
     try:
         out = subprocess.run([str(engine), "--version"], capture_output=True, text=True, timeout=60, cwd=engine.parent)
     except OSError as error:
-        say(f"Engine startet nicht: {error}")
+        say(f"The engine does not start: {error}")
         return False
     say(out.stdout.strip() or out.stderr.strip())
     return out.returncode == 0
@@ -201,17 +201,17 @@ def main() -> None:
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--backend", choices=["cpu", "cuda", "vulkan", "metal", "rocm"], help="Standard: erkannt")
-    parser.add_argument("--build", action="store_true", help="aus dem Quellcode bauen")
-    parser.add_argument("--update", action="store_true", help="neueste Engine bzw. neuestes llama.cpp-Release")
-    parser.add_argument("--ref", help="llama.cpp-Version (Tag oder Commit) für --build")
-    parser.add_argument("--portable", action="store_true", help="für die Weitergabe bauen (läuft auf jeder CPU dieser Art)")
-    parser.add_argument("--zip", help="die gebaute Engine zusätzlich in diese ZIP-Datei packen")
-    parser.add_argument("--run", nargs=argparse.REMAINDER, help="danach starten; weitere Argumente gehen an die Engine")
+    parser.add_argument("--backend", choices=["cpu", "cuda", "vulkan", "metal", "rocm"], help="default: detected")
+    parser.add_argument("--build", action="store_true", help="build from source")
+    parser.add_argument("--update", action="store_true", help="newest engine or newest llama.cpp release")
+    parser.add_argument("--ref", help="llama.cpp version (tag or commit) for --build")
+    parser.add_argument("--portable", action="store_true", help="build for distribution (runs on every CPU of this kind)")
+    parser.add_argument("--zip", help="also pack the built engine into this ZIP file")
+    parser.add_argument("--run", nargs=argparse.REMAINDER, help="start it afterwards; further arguments go to the engine")
     args = parser.parse_args()
 
     choices = [args.backend] if args.backend else detect_backends()
-    say(f"System {'/'.join(system())}, Grafik-Backends in Frage: {', '.join(choices)}")
+    say(f"System {'/'.join(system())}, graphics backends to try: {', '.join(choices)}")
     ref = args.ref or (latest_llama_release() if args.update else LLAMA_PIN)
     engine = None
     for backend in choices:
@@ -221,18 +221,18 @@ def main() -> None:
             engine = build(backend, ref, args.portable)
         if engine is not None:
             break
-        say(f"{backend}: keine fertige Engine und zum Bauen fehlt {', '.join(build_tools(backend))}.")
+        say(f"{backend}: no ready-made engine, and the build needs {', '.join(build_tools(backend))}.")
     if engine is None:
-        raise SystemExit("Keine Engine möglich – siehe engine/README.md (Bauen).")
+        raise SystemExit("No engine possible – see engine/README.md (Building).")
     if not works(engine):
         raise SystemExit(1)
     if args.zip:
         with zipfile.ZipFile(args.zip, "w", zipfile.ZIP_DEFLATED) as z:
             for item in sorted(BIN.iterdir()):
-                z.write(item, f"blick-engine/{item.name}")
-        say(f"gepackt: {args.zip}")
-    say(f"fertig: {engine}")
-    say(f"starten: {engine} --port 11436   (Optionen: engine/README.md)")
+                z.write(item, f"netview-engine/{item.name}")
+        say(f"packed: {args.zip}")
+    say(f"done: {engine}")
+    say(f"start: {engine} --port 11436   (options: engine/README.md)")
     if args.run is not None:
         os.execv(str(engine), [str(engine), *args.run])
 

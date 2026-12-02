@@ -1,11 +1,11 @@
-# Blick engine: builds and tests it natively on Windows, macOS and Linux, publishes ready-made engines and keeps up with
+# NetView engine: builds and tests it natively on Windows, macOS and Linux, publishes ready-made engines and keeps up with
 # llama.cpp on its own.
 #   - push/PR touching engine/: build + self-test on every system against the pinned llama.cpp (engine/LLAMA_VERSION)
 #   - every Monday: the same against the newest llama.cpp release; when everything passes, a PR moves the pin forward
 #     (if Actions may not open PRs in this repo, an issue says so instead)
 #   - push to main that changes engine/: the engines are published as release "engine-<date>-<llama.cpp>";
 #     `python engine/install.py` downloads the newest one for the user's system
-name: Blick-Engine
+name: NetView engine
 
 on:
   push:
@@ -88,7 +88,7 @@ jobs:
           "C:\VulkanSDK\$version\Bin" | Out-File -FilePath $env:GITHUB_PATH -Append
 
       - name: Build (portable)
-        run: python engine/install.py --build --portable --backend ${{ matrix.backend }} --ref ${{ needs.version.outputs.ref }} --zip blick-engine-${{ matrix.os }}-${{ matrix.backend }}.zip
+        run: python engine/install.py --build --portable --backend ${{ matrix.backend }} --ref ${{ needs.version.outputs.ref }} --zip netview-engine-${{ matrix.os }}-${{ matrix.backend }}.zip
 
       - name: Test models
         shell: bash
@@ -108,8 +108,8 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: blick-engine-${{ matrix.os }}-${{ matrix.backend }}
-          path: blick-engine-${{ matrix.os }}-${{ matrix.backend }}.zip
+          name: netview-engine-${{ matrix.os }}-${{ matrix.backend }}
+          path: netview-engine-${{ matrix.os }}-${{ matrix.backend }}.zip
           retention-days: 14
 
   # newest llama.cpp passed everywhere: move the pin forward (PR), so the next release is built against it
@@ -134,9 +134,9 @@ jobs:
           git switch -c "$branch"
           git commit -am "engine: llama.cpp $REF (built and self-tested on Windows, macOS, Linux)"
           git push -f origin "$branch"
-          body="The weekly run built the Blick engine against llama.cpp $REF on every system and the self-test passed (every weight product reproduced, recompute bit-identical). Merging publishes new engines."
-          gh pr create --title "Blick-Engine: llama.cpp $REF" --body "$body" --head "$branch" \
-            || gh issue create --title "Blick-Engine: llama.cpp $REF bereit" --body "$body Branch: $branch (Actions may not open PRs in this repo: Settings → Actions → General → Allow GitHub Actions to create pull requests)"
+          body="The weekly run built the NetView engine against llama.cpp $REF on every system and the self-test passed (every weight product reproduced, recompute bit-identical). Merging publishes new engines."
+          gh pr create --title "NetView engine: llama.cpp $REF" --body "$body" --head "$branch" \
+            || gh issue create --title "NetView engine: llama.cpp $REF ready" --body "$body Branch: $branch (Actions may not open PRs in this repo: Settings → Actions → General → Allow GitHub Actions to create pull requests)"
 
   # the newest llama.cpp broke something: say so (the pinned engine keeps working)
   report-break:
@@ -149,8 +149,8 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh issue create -R "${{ github.repository }}" --title "Blick-Engine: llama.cpp ${{ needs.version.outputs.ref }} bricht den Build oder Selbsttest" \
-            --body "Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }} – die Engine bleibt auf ${{ needs.version.outputs.pinned }}."
+          gh issue create -R "${{ github.repository }}" --title "NetView engine: llama.cpp ${{ needs.version.outputs.ref }} breaks the build or self-test" \
+            --body "Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }} – the engine stays on ${{ needs.version.outputs.pinned }}."
 
   release:
     needs: [version, build]
@@ -167,5 +167,5 @@ jobs:
           tag="engine-$(date -u +%Y%m%d-%H%M)-${{ needs.version.outputs.ref }}"
           tag="${tag:0:60}"
           gh release create "$tag" dist/*.zip -R "${{ github.repository }}" --target "${{ github.sha }}" \
-            --title "Blick-Engine (llama.cpp ${{ needs.version.outputs.ref }})" \
-            --notes "Fertige Blick-Engines für Windows, macOS und Linux. Installieren: python engine/install.py – siehe engine/README.md."
+            --title "NetView engine (llama.cpp ${{ needs.version.outputs.ref }})" \
+            --notes "Ready-made NetView engines for Windows, macOS and Linux. Install: python engine/install.py – see engine/README.md."

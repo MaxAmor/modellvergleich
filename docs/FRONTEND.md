@@ -39,7 +39,7 @@ The old German hashes of the app page still work.
 ## Net view ("Neuronales Netz" / Neural Net)
 
 `#chat-net` above the chat columns, switched by the chat option "Neuronales Netz" (`localStorage` `mv-net-view`). While it is on and a
-single model is chosen, `chat.js` `sendToNet()` lets the Blick engine write the answer (no Ollama call). Hidden or scrolled away:
+single model is chosen, `chat.js` `sendToNet()` lets the NetView engine write the answer (no Ollama call). Hidden or scrolled away:
 no polling and no drawing; switching off calls `/api/net/unload`. Model content (tokens, node names, values) carries `translate="no"`;
 UI text is split into fixed text nodes so `i18n.js` can translate them (dictionary block "net view" + patterns).
 Three views (`localStorage` `mv-net-mode`): `neurons` (trace backwards through `src`/`in` of the nodes, lines from `/api/net/contrib`,

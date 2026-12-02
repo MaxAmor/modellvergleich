@@ -1,6 +1,6 @@
 "use strict";
 /* Neuronales Netz (Neural Net) – every number the model computes while it writes, real data only.
-   Source: the Blick engine (engine/, llama.cpp) runs the same GGUF file as Ollama and records every node of the compute graph.
+   Source: the NetView engine (engine/, llama.cpp) runs the same GGUF file as Ollama and records every node of the compute graph.
    · overview per token: every node, each square = one real value (large nodes: the value with the largest magnitude of a group)
    · click a node: all of its values exactly (float32), hover = the exact number
    · timeline like a video: live, slower down to 1/500, pause, step, rewind – old tokens are recomputed exactly and checked by checksum
@@ -701,7 +701,7 @@
       el("span", {}, `Die ${t.cols[h.k - 1].ids.length} Linien links sind die stärksten (${fmt(100 * sum.shown_abs / sum.abs_total, 0)} % des Betrags), alle übrigen zusammen:`), " ", el("span", { translate: "no" }, exact(sum.rest)), ...kernelNote(sum), ". ",
       el("span", {}, "Nachgerechnet:"), " ", el("span", { translate: "no" }, exact(sum.sum)), " ", Math.abs(sum.sum - sum.y) > 1e-6 * Math.max(1, sum.abs_total) ? el("span", {}, `(Grafikkarte rundet anders: Abweichung ${exact(sum.sum - sum.y)})`) : el("span", {}, "✓ genau der Wert des Modells")));
     const outLink = t.links[h.k];
-    if (outLink?.kind === "w" && outLink.rounding !== "keine") parts.push(el("small", {}, el("span", {}, `Für das Produkt rundet llama.cpp diesen Wert auf ${ROUNDING[outLink.rounding] || outLink.rounding} (aus den Zahlen des Modells ermittelt):`), " ", el("span", { translate: "no" }, exact(outLink.xq[h.r]))));
+    if (outLink?.kind === "w" && outLink.rounding !== "none") parts.push(el("small", {}, el("span", {}, `Für das Produkt rundet llama.cpp diesen Wert auf ${ROUNDING[outLink.rounding] || outLink.rounding} (aus den Zahlen des Modells ermittelt):`), " ", el("span", { translate: "no" }, exact(outLink.xq[h.r]))));
     if (outLink?.kind === "same") parts.push(el("small", {}, el("span", {}, "Danach bleibt es dasselbe Neuron:"), " ", el("span", {}, outLink.ops.map((o) => OPS[opBase(nodes[o.node])]?.[0] || opBase(nodes[o.node])).reverse().join(" → "))));
     parts.push(el("small", {}, el("span", {}, "klicken: diesem Neuron rückwärts folgen")));
     N.tip.replaceChildren(...parts); N.tip.hidden = false;
@@ -966,7 +966,7 @@
       N.on = on;
       if (on) {
         api("api/net/status").then((s) => {
-          if (!s.available) { N.error = "Blick-Engine nicht erreichbar – einrichten mit: python engine/install.py --run (engine/README.md)"; renderStatus(); return; }
+          if (!s.available) { N.error = "NetView-Engine nicht erreichbar – einrichten mit: python engine/install.py --run (engine/README.md)"; renderStatus(); return; }
           // where it computes: the first graphics device the engine found (else the CPU), and its llama.cpp version
           const gpu = (s.devices || []).find((d) => !/^cpu/i.test(d.name));
           N.engineInfo = [gpu ? gpu.description || gpu.name : "Prozessor", s.llama_cpp ? "llama.cpp " + String(s.llama_cpp).split("-")[0] : ""].filter(Boolean).join(" · ");

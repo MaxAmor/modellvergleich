@@ -1,6 +1,6 @@
 """Net view ("Neuronales Netz" / Neural Net) – every value the model computes, real data only.
 
-Ollama does not hand out what happens inside the model. The Blick engine (`engine/`, built on llama.cpp) runs the
+Ollama does not hand out what happens inside the model. The NetView engine (`engine/`, built on llama.cpp) runs the
 same GGUF file that Ollama uses and records every node of the compute graph at full precision: activations of
 every neuron, attention weights of every head, the recurrent state, the probabilities of the next token.
 This module only forwards the browser's requests to the engine – nothing is computed here.
@@ -14,6 +14,7 @@ frees the model on its own when nobody asked for two minutes.
 from __future__ import annotations
 
 import json
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -28,9 +29,34 @@ MAX_MESSAGES = 20
 BINARY_HEADERS = ("X-Hash", "X-Verified", "X-Recomputed", "X-Total")
 
 
+# The engine reports in English; the app's pages are written in German and arena/i18n.js translates them for English users.
+# So the engine's messages that reach the page are put into the page language here (unknown ones pass unchanged).
+ENGINE_MESSAGES = [
+    (r"text too long for the context \((\d+) tokens, at most (\d+)\)", r"Text zu lang für den Kontext (\1 Token, höchstens \2)"),
+    (r'could not load the model: architecture "(.+)" is probably not known to this engine \(llama\.cpp (.+)\) yet\. Newer engine: (.+)',
+     r"Modell konnte nicht geladen werden: Architektur „\1“ kennt diese Engine (llama.cpp \2) vermutlich noch nicht. Neuere Engine: \3"),
+    (r"this answer no longer belongs to the loaded model", "Diese Antwort gehört nicht mehr zum geladenen Modell"),
+    (r"Ollama does not know the model: (.+)", r"Ollama kennt das Modell nicht: \1"),
+    (r"model file not found for (.+)", r"Modelldatei nicht gefunden für \1"),
+    (r"busy: the recording is still running – older steps are recomputed exactly afterwards",
+     "busy: Die Aufnahme läuft noch – ältere Schritte werden danach exakt nachgerechnet"),
+    (r"the model was unloaded", "Modell wurde freigegeben"),
+    (r"no product with weights", "In diesem Schritt gibt es kein Produkt mit Gewichten."),
+    (r"unknown step", "Schritt unbekannt"),
+]
+
+
+def page_language(message: str) -> str:
+    for pattern, german in ENGINE_MESSAGES:
+        match = re.fullmatch(pattern, message)
+        if match:
+            return match.expand(german)
+    return message
+
+
 class EngineError(Exception):
     def __init__(self, status: int, message: str) -> None:
-        super().__init__(message)
+        super().__init__(page_language(message))
         self.status = status
 
 
@@ -60,8 +86,8 @@ def _call(path: str, body: dict | None = None, timeout: float = TIMEOUT_S) -> tu
         raise EngineError(error.code, message) from None
     except (urllib.error.URLError, OSError) as error:
         if isinstance(error, TimeoutError) or isinstance(getattr(error, "reason", None), TimeoutError):
-            raise EngineError(504, "Die Blick-Engine antwortet nicht rechtzeitig – sie lädt vermutlich noch das Modell. Gleich noch einmal versuchen.") from None
-        raise EngineError(503, f"Blick-Engine nicht erreichbar unter {engine_url()} ({getattr(error, 'reason', error)})") from None
+            raise EngineError(504, "Die NetView-Engine antwortet nicht rechtzeitig – sie lädt vermutlich noch das Modell. Gleich noch einmal versuchen.") from None
+        raise EngineError(503, f"NetView-Engine nicht erreichbar unter {engine_url()} ({getattr(error, 'reason', error)})") from None
 
 
 def _json(path: str, body: dict | None = None, timeout: float = TIMEOUT_S) -> dict:
@@ -99,7 +125,10 @@ def start(model: str, messages, max_tokens, think: bool, system: str = "") -> di
 
 
 def session(since, schemas) -> dict:
-    return _json(f"/session?since={_int(since, 0, 0, 1 << 30)}&schemas={_int(schemas, 0, 0, 1 << 20)}")
+    state = _json(f"/session?since={_int(since, 0, 0, 1 << 30)}&schemas={_int(schemas, 0, 0, 1 << 20)}")
+    if isinstance(state.get("error"), str):
+        state["error"] = page_language(state["error"])
+    return state
 
 
 def stop() -> dict:

@@ -23,7 +23,7 @@ started in-process on a free port – no GPU, no network, no real models.
 
 - `tests/test_net_view.py` – net view proxy: engine address (setting, Ollama host), conversation and limits sent to the engine,
   errors keep status and message, binary overview/values passed through unchanged with their checksum headers, the `/api/net/*`
-  routes of the real server against `tests/fake_engine.py` (fake Blick engine with fixed values).
+  routes of the real server against `tests/fake_engine.py` (fake NetView engine with fixed values).
 
 ## End-to-end smoke test (browser)
 

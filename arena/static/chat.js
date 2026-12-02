@@ -138,7 +138,7 @@ function renderOptions() {
     el("span", { class: "swatch", style: `--farbe:${color(t)}` }), modelName(t)))));
   parts.push(el("button", { class: "btn small", title: "Modelle hinzufügen oder löschen", onclick: openModelWindow }, "+"),
     el("label", { class: "switch small" }, el("input", { type: "checkbox", checked: chat.think, onchange: (ev) => chat.think = ev.target.checked }), el("span", { class: "toggle" }), "Thinking"),
-    el("label", { class: "switch small", title: "Zeigt jede Zahl, die das Modell beim Antworten berechnet (Blick-Engine). Aus: nichts wird übertragen oder gerechnet." },
+    el("label", { class: "switch small", title: "Zeigt jede Zahl, die das Modell beim Antworten berechnet (NetView-Engine). Aus: nichts wird übertragen oder gerechnet." },
       el("input", { type: "checkbox", checked: chat.net, onchange: (ev) => { chat.net = ev.target.checked; try { localStorage.setItem("mv-net-view", chat.net ? "on" : "off"); } catch {} window.NetView?.show(chat.net); refreshChatSide(); } }),
       el("span", { class: "toggle" }), "Neuronales Netz"),
     el("button", { class: "btn small", style: "margin-left:auto", onclick: () => { $("#chat-system-prompt").hidden = !$("#chat-system-prompt").hidden; } }, "System-Prompt"),
@@ -325,13 +325,13 @@ async function send() {
   running(false);
   if (wrapper && state.status.use_grader && Object.keys(answers).length > 1) into(graderButton(text, answers));
 }
-/* "Neuronales Netz" (Neural Net) is on: the Blick engine writes the answer itself (same model file as Ollama, always the most likely token)
+/* "Neuronales Netz" (Neural Net) is on: the NetView engine writes the answer itself (same model file as Ollama, always the most likely token)
    and records every number on the way – one computation, no second run in Ollama. */
 async function sendToNet(text, m) {
   const historyList = (chat.history[m] ||= []);
   historyList.push({ role: "user", content: text });
   const content = el("div", { class: "md", translate: "no" }), info = el("span", { class: "right" }, loadingHint("lädt …", false));
-  into(el("div", { class: "bubble ai" }, el("div", { class: "ai-header" }, el("span", { class: "swatch", style: `--farbe:${color(m)}` }), modelName(m), el("span", { class: "small", translate: "no" }, " · Blick-Engine"), info), content));
+  into(el("div", { class: "bubble ai" }, el("div", { class: "ai-header" }, el("span", { class: "swatch", style: `--farbe:${color(m)}` }), modelName(m), el("span", { class: "small", translate: "no" }, " · NetView-Engine"), info), content));
   const t0 = performance.now(); let raw = "";
   await new Promise((resolve) => {
     chat.abort.signal.addEventListener("abort", () => { window.NetView.stop(); }, { once: true });
