@@ -135,6 +135,10 @@ def check(engine: Engine, label: str, target: dict, prompt: str, tokens: int, to
 
 
 def main() -> None:
+    # Windows consoles often use a legacy code page: arrows and umlauts must not stop the program
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--engine", help="URL einer laufenden Engine (sonst wird engine/bin gestartet)")
     parser.add_argument("--exe", default=str(EXE), help="zu startende Engine")

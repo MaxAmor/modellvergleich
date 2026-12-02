@@ -196,6 +196,10 @@ def works(engine: Path) -> bool:
 
 
 def main() -> None:
+    # Windows consoles often use a legacy code page: arrows and umlauts must not stop the program
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--backend", choices=["cpu", "cuda", "vulkan", "metal", "rocm"], help="Standard: erkannt")
     parser.add_argument("--build", action="store_true", help="aus dem Quellcode bauen")
