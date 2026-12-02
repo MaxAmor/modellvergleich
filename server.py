@@ -30,7 +30,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from arena import (benchmark, catalog, databases, datasets, downloads, grader, grading, hardware, huggingface, imports, load_check,
-                   migration, model_view, ollama, questions, settings, tools)
+                   migration, model_view, net_view, ollama, questions, settings, tools)
 
 ROOT = Path(__file__).resolve().parent
 ARENA = ROOT / "arena"
@@ -68,7 +68,8 @@ NDJSON = "application/x-ndjson"
 DEFAULT_SYSTEM_PROMPT = ("Du bist ein hilfreicher, genauer Assistent für Schulaufgaben (Klasse 7–11). "
                          "Antworte knapp und auf Deutsch, außer du wirst anders angesprochen.")
 SCORING_LABELS = {"choice": "Multiple Choice", "number": "Zahl", "contains": "kurze Antwort", "exact": "exakt", "free": "freie Antwort"}
-QUIET_PATHS = {"/api/downloads", "/api/status", "/api/gpu", "/api/settings", "/api/benchmark", "/api/default-system-prompt", "/api/model-view/live"}
+QUIET_PATHS = {"/api/downloads", "/api/status", "/api/gpu", "/api/settings", "/api/benchmark", "/api/default-system-prompt", "/api/model-view/live",
+               "/api/net/session", "/api/net/overview", "/api/net/values", "/api/net/status"}
 
 
 class HttpError(Exception):
@@ -345,6 +346,11 @@ def post_settings(request: Request) -> dict:
             raise HttpError(400, "Ungültige Adresse für die Auslastung (Beispiel: http://gpu-server:11435/gpu)")
         changes["gpu_status_url"] = url
         hardware.invalidate_gpu_status()
+    if "net_engine_url" in body:
+        url = str(body["net_engine_url"] or "").strip()
+        if url and not OLLAMA_URL_PATTERN.match(url):
+            raise HttpError(400, "Ungültige Adresse der Blick-Engine (Beispiel: http://gpu-server:11436)")
+        changes["net_engine_url"] = url.rstrip("/")
     if "gpu_name" in body:
         changes["gpu_name"] = str(body["gpu_name"] or "").strip()[:60]
     if "grader_url" in body:
@@ -689,6 +695,49 @@ def get_model_view_architecture(request: Request) -> dict:
         raise HttpError(502, f"Aufbau nicht lesbar: {ollama.read_http_error(error)}") from None
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise HttpError(502, f"Aufbau nicht lesbar: {error}") from None
+
+
+# ---------------------------------------------------------------- net view (Blick engine)
+def _status_from_engine(error: Exception) -> HttpError | None:
+    if isinstance(error, net_view.EngineError):
+        return HttpError(error.status if error.status in (400, 404, 409, 503) else 502, str(error))
+    return _status_from_value(error)
+
+
+def get_net_status(request: Request) -> dict:
+    return net_view.status()
+
+
+def post_net_session(request: Request) -> dict:
+    # the engine and Ollama share the graphics card: a running benchmark keeps it; otherwise Ollama's models make room
+    if benchmark.JOB.get("running"):
+        raise HttpError(409, "Ein Benchmark läuft und braucht die Grafikkarte – Blick ins Netz geht, sobald er fertig oder angehalten ist.")
+    ollama.unload_all()
+    return net_view.start(request.model, request.body.get("messages"), request.body.get("max_tokens"), bool(request.body.get("think")),
+                          request.text("system", limit=net_view.MAX_PROMPT_CHARS))
+
+
+def get_net_session(request: Request) -> dict:
+    return net_view.session(request.arg("since", "0"), request.arg("schemas", "0"))
+
+
+def get_net_overview(request: Request) -> None:
+    request.handler.send_bytes(net_view.overview(request.arg("step", "0"), request.arg("pos", "-1"), request.arg("bins", "128")),
+                               "application/octet-stream", "no-store")
+
+
+def get_net_values(request: Request) -> None:
+    body, headers = net_view.values(request.arg("step", "0"), request.arg("node", "0"), request.arg("pos", "-1"),
+                                    request.arg("from", "0"), request.arg("count", "65536"))
+    handler = request.handler
+    handler.send_response(200)
+    handler.send_header("Content-Type", "application/octet-stream")
+    handler.send_header("Content-Length", str(len(body)))
+    handler.send_header("Cache-Control", "no-store")
+    for name, value in headers.items():
+        handler.send_header(name, value)
+    handler.end_headers()
+    handler.wfile.write(body)
 
 
 # ---------------------------------------------------------------- imports
@@ -1098,6 +1147,8 @@ GET_ROUTES: dict[str, Route] = {
     "/api/runs": Route(get_runs), "/api/runs/detail": Route(get_run_detail),
     "/api/grader/status": Route(get_grader_status),
     "/api/model-view/live": Route(get_model_view_live), "/api/model-view/architecture": Route(get_model_view_architecture),
+    "/api/net/status": Route(get_net_status), "/api/net/session": Route(get_net_session, errors=_status_from_engine),
+    "/api/net/overview": Route(get_net_overview, errors=_status_from_engine), "/api/net/values": Route(get_net_values, errors=_status_from_engine),
     "/api/import/kaggle/templates": Route(lambda request: {"templates": imports.KAGGLE_TEMPLATES}),
     "/api/import/hf/templates": Route(lambda request: {"templates": imports.HF_TEMPLATES}),
     "/api/import/db/kinds": Route(lambda request: {"kinds": databases.public()}),
@@ -1123,6 +1174,9 @@ POST_ROUTES: dict[str, Route] = {
     "/api/runs/delete": Route(post_runs_delete, errors=_status_from_benchmark),
     "/api/grader/review-chat": Route(post_grader_review_chat),
     "/api/chat": Route(post_chat, needs_model=True),
+    "/api/net/session": Route(post_net_session, needs_model=True, errors=_status_from_engine),
+    "/api/net/stop": Route(lambda request: net_view.stop(), errors=_status_from_engine),
+    "/api/net/unload": Route(lambda request: net_view.unload(), errors=_status_from_engine),
     "/api/question": Route(post_question, needs_model=True),
     "/api/pipeline": Route(post_pipeline, needs_model=True),
     **{path: Route(handler, errors=_status_from_import) for path, handler in {

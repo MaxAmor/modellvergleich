@@ -2,7 +2,7 @@
 // Chat tab: task/question side panel, flow panel, sending messages, grading and asking questions.
 // Classic script: shares the global scope with the other files in arena/static/ (load order: see app.html).
 /* ---------- Chat ---------- */
-const chat = { mode: "single", model: localStorage.getItem("mv-chat-model") || "", compared: new Set(), think: false, history: {}, abort: null,
+const chat = { net: localStorage.getItem("mv-net-view") === "on", mode: "single", model: localStorage.getItem("mv-chat-model") || "", compared: new Set(), think: false, history: {}, abort: null,
   task: null, answer: null, gradingMode: "blind", image: true, taskExpanded: false, showExpected: false };
 const installed = () => state.status.models || [];
 const referenceClass = (n) => n <= 2 ? "n1" : n <= 4 ? "n3" : "n5";
@@ -138,9 +138,13 @@ function renderOptions() {
     el("span", { class: "swatch", style: `--farbe:${color(t)}` }), modelName(t)))));
   parts.push(el("button", { class: "btn small", title: "Modelle hinzufügen oder löschen", onclick: openModelWindow }, "+"),
     el("label", { class: "switch small" }, el("input", { type: "checkbox", checked: chat.think, onchange: (ev) => chat.think = ev.target.checked }), el("span", { class: "toggle" }), "Thinking"),
+    el("label", { class: "switch small", title: "Zeigt jede Zahl, die das Modell beim Antworten berechnet (Blick-Engine). Aus: nichts wird übertragen oder gerechnet." },
+      el("input", { type: "checkbox", checked: chat.net, onchange: (ev) => { chat.net = ev.target.checked; try { localStorage.setItem("mv-net-view", chat.net ? "on" : "off"); } catch {} window.NetView?.show(chat.net); refreshChatSide(); } }),
+      el("span", { class: "toggle" }), "Blick ins Netz"),
     el("button", { class: "btn small", style: "margin-left:auto", onclick: () => { $("#chat-system-prompt").hidden = !$("#chat-system-prompt").hidden; } }, "System-Prompt"),
     el("button", { class: "btn small", html: ic("plus") + "Neu", onclick: () => { chat.history = {}; $("#chat-history").replaceChildren(emptyChat()); flowEmpty(); } }));
   $("#chat-options").replaceChildren(...parts);
+  window.NetView?.show(chat.net);
 }
 const emptyChat = () => el("div", { class: "empty-state", style: "margin:auto" }, el("b", {}, "Frag die Modelle"),
   !currentDataset() ? "Frei chatten. Mit einem Datensatz kannst du hier auch Aufgaben bewerten oder Fragen stellen lassen."
@@ -260,6 +264,7 @@ async function send() {
   const wrapper = models.length > 1 ? into(el("div", { class: "compare" })) : null;
   chat.abort = new AbortController(); running(true);
   const answers = {};
+  if (chat.net && window.NetView?.enabled() && models.length === 1) { await sendToNet(text, models[0]); running(false); return; }
   for (const m of models) {   // one after another: on a single GPU that is faster than in parallel
     const historyList = (chat.history[m] ||= []);
     historyList.push({ role: "user", content: text });
@@ -319,6 +324,25 @@ async function send() {
   }
   running(false);
   if (wrapper && state.status.use_grader && Object.keys(answers).length > 1) into(graderButton(text, answers));
+}
+/* "Blick ins Netz" is on: the Blick engine writes the answer itself (same model file as Ollama, always the most likely token)
+   and records every number on the way – one computation, no second run in Ollama. */
+async function sendToNet(text, m) {
+  const historyList = (chat.history[m] ||= []);
+  historyList.push({ role: "user", content: text });
+  const content = el("div", { class: "md" }), info = el("span", { class: "right" }, loadingHint("lädt …", false));
+  into(el("div", { class: "bubble ai" }, el("div", { class: "ai-header" }, el("span", { class: "swatch", style: `--farbe:${color(m)}` }), modelName(m), el("span", { class: "small", translate: "no" }, " · Blick-Engine"), info), content));
+  const t0 = performance.now(); let raw = "";
+  await new Promise((resolve) => {
+    chat.abort.signal.addEventListener("abort", () => { window.NetView.stop(); }, { once: true });
+    window.NetView.ask({ model: m, messages: historyList, system: $("#chat-system-prompt").value.trim(), think: chat.think, max_tokens: 400 }, (written, status, done) => {
+      raw = written; content.replaceChildren(...markdownToDom(raw)); $("#chat-history").scrollTop = $("#chat-history").scrollHeight;
+      info.replaceChildren(...(done ? [`${formatNumber((performance.now() - t0) / 1000)} s · `, el("span", {}, status === "error" ? "Fehler" : status === "stopped" ? "angehalten" : "jede Zahl aufgezeichnet")] : [el("span", {}, "schreibt …")]));
+      if (done) resolve();
+    }).catch((e) => { content.textContent = e.message; info.textContent = "Fehler"; raw = null; resolve(); });
+  });
+  if (raw === null) historyList.pop();   // failed: neither the question nor the error message become part of the conversation
+  else historyList.push({ role: "assistant", content: raw });
 }
 function graderButton(question, answers) {
   const box = el("div", { style: "align-self:stretch" });

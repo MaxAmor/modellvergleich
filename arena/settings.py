@@ -40,6 +40,7 @@ DEFAULTS = {
     "kaggle_user": "",            # optional Kaggle account for private datasets / competitions
     "kaggle_key": "",
     "gpu_status_url": env("GPU_STATUS_URL"),   # optional load monitor of a GPU server (arena/gpu_status.py)
+    "net_engine_url": env("NET_ENGINE_URL"),   # Blick engine for the net view (engine/README.md); empty: Ollama host, port 11436
 }
 GRADER_KEY_ENV = ("GRADER_API_KEY", "PRUEFER_API_KEY", "OPENROUTER_API_KEY")
 SECRET_KEYS = ("grader_key", "kaggle_key")

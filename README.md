@@ -68,7 +68,7 @@ Der Schritt **GPU-Test** im Assistenten prüft, ob die Modelle wirklich auf der 
 | Tab | Wofür |
 |---|---|
 | **Vergleich** | Modelle und einen oder mehrere Datensätze wählen, Modi wählen, antreten lassen. Rangliste je Datensatz oder Gesamt-Rangliste über mehrere. Läufe setzen nach Abbruch fort, schon Gerechnetes wird übersprungen. |
-| **Chat** | Frei chatten oder eine Frage/Aufgabe aus dem Datensatz stellen – ein Modell oder mehrere nebeneinander. Rechts der Ablauf Schritt für Schritt. |
+| **Chat** | Frei chatten oder eine Frage/Aufgabe aus dem Datensatz stellen – ein Modell oder mehrere nebeneinander. Rechts der Ablauf Schritt für Schritt. Mit **„Blick ins Netz“** siehst du jede Zahl, die das Modell beim Antworten berechnet (siehe unten). |
 | **Modelle** | Installierte Modelle mit Größe, Kontext, Fähigkeiten und Ergebnis; neue Modelle suchen und installieren (Ollama-Bibliothek, Hugging Face). Downloads laufen im Hintergrund weiter (höchstens zwei gleichzeitig), den Fortschritt zeigt das Download-Symbol oben rechts. |
 | **Daten** | Datensätze ansehen, laden, einzelne Einträge auswählen und löschen (mit Rückgängig). Der mitgelieferte Demo-Datensatz lässt sich entfernen und dort jederzeit wieder laden. |
 
@@ -94,6 +94,23 @@ Oben rechts: Auslastung der Grafikkarte. Den Datensatz wählst du direkt im jewe
 | Code-Test | Bewerten | führt Python-Code aus Antworten mit Testeingaben aus (nur vertrauenswürdige Datensätze) | aus |
 
 Nicht jedes Modell kann Werkzeuge aufrufen; dann antwortet es ohne (in der Rangliste mit * markiert).
+
+## Blick ins Netz
+
+Im Chat schaltet **„Blick ins Netz“** eine Ansicht ein, die zeigt, was im Modell wirklich passiert – nicht den groben Aufbau,
+sondern **jede Zahl**: die Aktivierungen jedes Neurons in jeder Schicht, die Attention-Gewichte jedes Kopfes, den Gedächtnis-Zustand,
+die Experten-Wahl, die Wahrscheinlichkeiten des nächsten Tokens. Alles echt, mit derselben Modelldatei wie Ollama.
+
+- **Wie ein Video:** live in voller Geschwindigkeit, langsamer bis 1/500 (dann wandert die Rechnung sichtbar Block für Block durch
+  die Schichten), Pause, Token für Token, zurückspulen. Klick auf ein Token springt dorthin.
+- **Exakt:** Ein Klick auf einen Block zeigt alle seine Zahlen, die Maus zeigt jede einzelne exakt. Ältere Schritte rechnet die Engine
+  neu und beweist per Prüfsumme, dass es bitgleich dieselben Zahlen sind.
+- **Erklärt:** Das **i** erklärt die Ansicht mit den echten Zahlen des gewählten Tokens (Neuronen, Hauptstrom durch alle Schichten,
+  Attention, Entscheidung, Bausteine des Modells).
+- **Für jedes Modell:** keine Anpassung pro Modell; was llama.cpp laden kann, funktioniert – auch neue Modelle von Hugging Face.
+- **Nur wenn sichtbar:** Aus bzw. nicht im Bild = keine Übertragung, keine Rechnung; die Engine gibt das Modell wieder frei.
+
+Dafür läuft neben Ollama die **Blick-Engine** (auf llama.cpp gebaut): Bauen und Starten siehe [`engine/README.md`](engine/README.md).
 
 ## Eigene Daten
 
@@ -133,6 +150,7 @@ Namen wie GSM8K, MMLU, Ollama, Qwen oder Gemma gehören ihren Inhabern.
 | `arena/questions.py` | Fragen-Benchmark: Spaltenzuordnung, beantworten (auch mit Rechner), werten |
 | `arena/grading.py` | Bewerten: Prompts, Notenschlüssel, Kennzahlen |
 | `arena/ollama.py`, `arena/model_view.py` | Ollama-Client (Token-Grenzen, Streaming); Modell-Monitor |
+| `arena/net_view.py`, `arena/static/net_view.js`, `engine/` | Blick ins Netz: Weiterleitung zur Blick-Engine, Ansicht im Browser; die Engine selbst (C++, llama.cpp) |
 | `arena/imports.py`, `arena/databases.py` | Daten-Adapter: Excel, SQLite, Link, Hugging Face, Kaggle, Datenbanken |
 | `arena/tools.py` | Add-ons: Rechen-Check, Taschenrechner, SymPy und Code-Test (Zeit-, Speicher- und Prozesslimit) |
 | `arena/grader.py` | optionaler Prüfer über eine OpenAI-kompatible API |
