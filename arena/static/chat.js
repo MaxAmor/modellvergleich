@@ -140,7 +140,7 @@ function renderOptions() {
     el("label", { class: "switch small" }, el("input", { type: "checkbox", checked: chat.think, onchange: (ev) => chat.think = ev.target.checked }), el("span", { class: "toggle" }), "Thinking"),
     el("label", { class: "switch small", title: "Zeigt jede Zahl, die das Modell beim Antworten berechnet (Blick-Engine). Aus: nichts wird übertragen oder gerechnet." },
       el("input", { type: "checkbox", checked: chat.net, onchange: (ev) => { chat.net = ev.target.checked; try { localStorage.setItem("mv-net-view", chat.net ? "on" : "off"); } catch {} window.NetView?.show(chat.net); refreshChatSide(); } }),
-      el("span", { class: "toggle" }), "Blick ins Netz"),
+      el("span", { class: "toggle" }), "Röntgen"),
     el("button", { class: "btn small", style: "margin-left:auto", onclick: () => { $("#chat-system-prompt").hidden = !$("#chat-system-prompt").hidden; } }, "System-Prompt"),
     el("button", { class: "btn small", html: ic("plus") + "Neu", onclick: () => { chat.history = {}; $("#chat-history").replaceChildren(emptyChat()); flowEmpty(); } }));
   $("#chat-options").replaceChildren(...parts);
@@ -325,7 +325,7 @@ async function send() {
   running(false);
   if (wrapper && state.status.use_grader && Object.keys(answers).length > 1) into(graderButton(text, answers));
 }
-/* "Blick ins Netz" is on: the Blick engine writes the answer itself (same model file as Ollama, always the most likely token)
+/* "Röntgen" (X-Ray) is on: the Blick engine writes the answer itself (same model file as Ollama, always the most likely token)
    and records every number on the way – one computation, no second run in Ollama. */
 async function sendToNet(text, m) {
   const historyList = (chat.history[m] ||= []);

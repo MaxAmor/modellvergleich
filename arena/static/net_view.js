@@ -1,5 +1,5 @@
 "use strict";
-/* Blick ins Netz – every number the model computes while it writes, real data only.
+/* Röntgen (X-Ray) – every number the model computes while it writes, real data only.
    Source: the Blick engine (engine/, llama.cpp) runs the same GGUF file as Ollama and records every node of the compute graph.
    · overview per token: every node, each square = one real value (large nodes: the value with the largest magnitude of a group)
    · click a node: all of its values exactly (float32), hover = the exact number
@@ -804,7 +804,7 @@
     }
     const close = el("button", { class: "nv-x", onclick: () => { N.infoBox.hidden = true; } }, "×");
     const section = (title, ...body) => el("section", {}, el("h4", {}, title), ...body);
-    if (!s || !ov) { box.append(close, section("Blick ins Netz", el("p", {}, "Stell zuerst eine Frage. Alle Erklärungen hier zeigen dann die echten Zahlen des gerade gewählten Tokens."))); return; }
+    if (!s || !ov) { box.append(close, section("Röntgen", el("p", {}, "Stell zuerst eine Frage. Alle Erklärungen hier zeigen dann die echten Zahlen des gerade gewählten Tokens."))); return; }
     const pos = stepPos(step), total = nodes.reduce((a, n) => a + sliceCount(n, pos), 0), lay = currentLayout(step);
     // 1: what one square is – a real node of this step, magnified
     const sample = nodes.findIndex((n) => /ffn_swiglu|ffn_geglu/.test(n.base)) >= 0 ? nodes.findIndex((n) => /ffn_swiglu|ffn_geglu/.test(n.base)) : nodes.findIndex((n) => n.op === "MUL_MAT");
@@ -904,7 +904,7 @@
     N.canvas.onclick = (ev) => { const b = blockAt(ev); if (!b) return; N.selected = b.i; N.detail = null; loadDetail(); N.dirty = true; };
     N.canvas.onkeydown = (ev) => { if (ev.key === " ") { ev.preventDefault(); N.playBtn.click(); } else if (ev.key === "ArrowLeft") seek(N.play.step - 1, 0, false); else if (ev.key === "ArrowRight") seek(N.play.step + 1, 0, false); };
     box.replaceChildren(el("div", { class: "nv-card" },
-      el("div", { class: "nv-head" }, el("b", {}, "Blick ins Netz"), el("span", { class: "nv-views" }, N.viewBtns), el("span", { class: "nv-muted" }, " · jede Zahl, die das Modell berechnet – echt, nichts simuliert"), N.statusEl,
+      el("div", { class: "nv-head" }, el("b", {}, "Röntgen"), el("span", { class: "nv-views" }, N.viewBtns), el("span", { class: "nv-muted" }, " · jede Zahl, die das Modell berechnet – echt, nichts simuliert"), N.statusEl,
         el("button", { class: "nv-info-btn", title: "Wie lese ich das? – mit den echten Zahlen erklärt", onclick: openInfo }, "i")),
       N.infoBox, controls,
       el("div", { class: "nv-stage" }, N.frame = el("div", { class: "nv-net-frame" }, N.nbar, N.ncv, N.canvas, N.dcv, N.tip), N.side),

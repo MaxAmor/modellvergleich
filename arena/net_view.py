@@ -1,4 +1,4 @@
-"""Net view ("Blick ins Netz") – every value the model computes, real data only.
+"""Net view ("Röntgen" / X-Ray) – every value the model computes, real data only.
 
 Ollama does not hand out what happens inside the model. The Blick engine (`engine/`, built on llama.cpp) runs the
 same GGUF file that Ollama uses and records every node of the compute graph at full precision: activations of

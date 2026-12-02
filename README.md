@@ -68,7 +68,7 @@ Der Schritt **GPU-Test** im Assistenten prüft, ob die Modelle wirklich auf der 
 | Tab | Wofür |
 |---|---|
 | **Vergleich** | Modelle und einen oder mehrere Datensätze wählen, Modi wählen, antreten lassen. Rangliste je Datensatz oder Gesamt-Rangliste über mehrere. Läufe setzen nach Abbruch fort, schon Gerechnetes wird übersprungen. |
-| **Chat** | Frei chatten oder eine Frage/Aufgabe aus dem Datensatz stellen – ein Modell oder mehrere nebeneinander. Rechts der Ablauf Schritt für Schritt. Mit **„Blick ins Netz“** siehst du jede Zahl, die das Modell beim Antworten berechnet (siehe unten). |
+| **Chat** | Frei chatten oder eine Frage/Aufgabe aus dem Datensatz stellen – ein Modell oder mehrere nebeneinander. Rechts der Ablauf Schritt für Schritt. Mit **„Röntgen“** siehst du jede Zahl, die das Modell beim Antworten berechnet (siehe unten). |
 | **Modelle** | Installierte Modelle mit Größe, Kontext, Fähigkeiten und Ergebnis; neue Modelle suchen und installieren (Ollama-Bibliothek, Hugging Face). Downloads laufen im Hintergrund weiter (höchstens zwei gleichzeitig), den Fortschritt zeigt das Download-Symbol oben rechts. |
 | **Daten** | Datensätze ansehen, laden, einzelne Einträge auswählen und löschen (mit Rückgängig). Der mitgelieferte Demo-Datensatz lässt sich entfernen und dort jederzeit wieder laden. |
 
@@ -95,9 +95,9 @@ Oben rechts: Auslastung der Grafikkarte. Den Datensatz wählst du direkt im jewe
 
 Nicht jedes Modell kann Werkzeuge aufrufen; dann antwortet es ohne (in der Rangliste mit * markiert).
 
-## Blick ins Netz
+## Röntgen
 
-Im Chat schaltet **„Blick ins Netz“** eine Ansicht ein, die zeigt, was im Modell wirklich passiert – nicht den groben Aufbau,
+Im Chat schaltet **„Röntgen“** eine Ansicht ein, die zeigt, was im Modell wirklich passiert – nicht den groben Aufbau,
 sondern **jede Zahl**: die Aktivierungen jedes Neurons in jeder Schicht, die Attention-Gewichte jedes Kopfes, den Gedächtnis-Zustand,
 die Experten-Wahl, die Wahrscheinlichkeiten des nächsten Tokens. Alles echt, mit derselben Modelldatei wie Ollama.
 
