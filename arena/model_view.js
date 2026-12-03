@@ -252,7 +252,9 @@
   }
 
   // ---- player: pause, rewind, speed, previous/next answer, back to live – replays the data the browser already has
-  const answerEnd = (a, now) => Math.max(a.end ?? a.tokens[a.tokens.length - 1]?.tz ?? a.start, a === V.incoming && a.end == null ? now : 0);
+  // end of an answer on the display clock – never later than now: the live view runs 0.7 s behind the data, and counting data
+  // that is not shown yet made the length grow past the playhead (the thumb jumped back and forth)
+  const answerEnd = (a, now) => Math.min(now, a.end ?? (a === V.incoming ? now : a.tokens[a.tokens.length - 1]?.tz ?? a.start));
   function phaseAt(a, at) {
     const last = a.tokens.length && a.tokens[0].tz <= at ? a.tokens[Math.max(0, upTo(a, at) - 1)] : null;
     if (a.verdictAt != null && at >= a.verdictAt) return "done";
