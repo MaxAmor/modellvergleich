@@ -19,7 +19,9 @@
     "Speichern": "Save", "Löschen": "Delete", "Suchen": "Search", "Laden": "Load", "Neu": "New", "Fertig": "Done", "Start": "Start",
     "Bist du sicher?": "Are you sure?", "Antworten löschen?": "Delete answers?", "Modell löschen?": "Delete model?",
     "Löschen fehlgeschlagen": "Deleting failed", "Demo-Datensatz entfernen?": "Remove the demo dataset?", "Entfernen": "Remove",
-    "Komplett neu rechnen?": "Recompute everything?", "Bester Modus": "Best mode", "Bester Modus in diesem Datensatz": "Best mode on this dataset",
+    "Komplett neu rechnen?": "Recompute everything?", "Bester Modus": "Best mode", "Pause / Abspielen (Leertaste)": "Pause / play (space)", "Tempo der Wiedergabe": "Playback speed",
+    "Zurück zu live": "Back to live", "Was hier echt ist": "What is real here", "Vorherige Antwort / an den Anfang": "Previous answer / to the start",
+    "Nächste Antwort": "Next answer", "Zeitleiste dieser Antwort – ziehen oder tippen zum Zurückspulen, Pfeiltasten ±2 s": "Timeline of this answer – drag or tap to rewind, arrow keys ±2 s", "Bester Modus in diesem Datensatz": "Best mode on this dataset",
     "Je Modell und Datensatz der Modus mit der höchsten Trefferquote": "Per model and dataset the mode with the highest accuracy",
     "Bester Modus: je Modell und Datensatz die höchste Trefferquote über alle gerechneten Modi (welcher es war, steht klein darunter); Token und Tempo aus genau diesem Modus. Ø gesamt = Durchschnitt über die Datensätze, jeder zählt gleich. Modelle ohne Reasoning- oder Werkzeug-Läufe haben weniger Chancen – das ist gewollt: es zeigt, was mit dem Modell erreichbar ist. * = unvollständig.":
       "Best mode: per model and dataset the highest accuracy over all modes that were run (which one is shown below it in small); tokens and speed from exactly that mode. Ø overall = average over the datasets, each counts equally. Models without reasoning or tool runs have fewer chances – on purpose: it shows what the model can achieve. * = incomplete.", "Neu rechnen": "Recompute",

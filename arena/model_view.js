@@ -8,11 +8,14 @@
   const V = { seq: 0, architectures: {}, loading: {}, model: null, tokens: [], last: null, pulse: [], offset: 0, timer: null, raf: 0, box: null,
               canvas: null, strip: null, spark: null, header: null, stats: null, phase: "waiting", verdict: null, prompt: null, visible: false, tokensPerSecond: null,
               boot: null, fetching: false, inView: true, shown: 0, pendingTokens: [], dirty: 0, lastFrame: 0, layersDirty: true, staticLayer: null, sum: null,
-              selection: null, pinned: false, inspector: null };   // selection: layer inspector (index, "embedding" or "output")
+              selection: null, pinned: false, inspector: null,
+              answers: [], replay: null };   // answers: the last answers of this run (for rewinding); replay: playhead when not live   // selection: layer inspector (index, "embedding" or "output")
   V.view = "layers";   // the only view: the architecture of the model
   const REDUCED_MOTION = window.matchMedia?.("(prefers-reduced-motion: reduce)");   // reduced motion: no travelling pulses
   const FPS = 30;
-  const PLAYBACK_DELAY = 0.7;   // s: playback delay so the tokens of one poll run at their real spacing
+  const PLAYBACK_DELAY = 0.7;
+  const MAX_ANSWERS = 40;   // answers kept in the browser for rewinding (only the data that arrived anyway – nothing is fetched again)
+  const SPEEDS = [0.25, 0.5, 1, 2, 4];   // s: playback delay so the tokens of one poll run at their real spacing
   const COLOR = { attention: "#4da3ff", sliding: "#38c5d8", linear: "#a07cff", ssm: "#c76cf0", ffn: "#2fcf8a", moe: "#2fcf8a", reasoning: "#b48cff" };
   const LAYER_KIND_NAME = { attention: "volle Attention", sliding: "Sliding-Window-Attention", linear: "lineare Attention (rekurrent)", ssm: "Mamba / Zustandsraum" };
   const pct = (lp) => Math.exp(lp);
@@ -40,7 +43,8 @@
       el("div", { class: "mv-bottom" },
         el("div", { class: "mv-block" }, el("small", {}, "Token dieser Antwort · Farbe = Wahrscheinlichkeit, mit der das Modell es gewählt hat"), V.strip),
         el("div", { class: "mv-block" }, el("small", {}, "Sicherheit je Token (Linie) und Unsicherheit über die Top-8-Kandidaten (Fläche)"), V.spark, V.stats)),
-      el("p", { class: "mv-real" }, "Echt: Aufbau aus der Modelldatei, jedes Token mit seiner Wahrscheinlichkeit und den Alternativen von Ollama, Impulse im echten Token-Takt (0,7 s verzögert); Balkenhöhe = echte Parameterzahl. Wie lange ein Impuls in einer Schicht bleibt, ist geschätzt: beim Erzeugen liest die Grafikkarte je Token alle Gewichte einmal, die Zeit folgt also ihrer Menge (bei Experten nur die aktiven). " +
+      playerBar(),
+      el("p", { class: "mv-real", hidden: true }, "Echt: Aufbau aus der Modelldatei, jedes Token mit seiner Wahrscheinlichkeit und den Alternativen von Ollama, Impulse im echten Token-Takt (0,7 s verzögert); Balkenhöhe = echte Parameterzahl. Wie lange ein Impuls in einer Schicht bleibt, ist geschätzt: beim Erzeugen liest die Grafikkarte je Token alle Gewichte einmal, die Zeit folgt also ihrer Menge (bei Experten nur die aktiven). " +
         "Nicht sichtbar, weil Ollama es nicht herausgibt: einzelne Neuronen, Attention-Gewichte, gewählte Experten.")));
     new ResizeObserver(() => resize()).observe(V.canvas);
     // only compute when the card is visible (not scrolled away, tab in the foreground)
@@ -111,6 +115,7 @@
       fetchArchitecture(e.model);
       const answer = { model: e.model, title: e.title, start: tz, tokens: [], reasoning: e.reasoning, prompt: { start: tz }, missed: e.missed || 0 };
       V.incoming = answer;   // new tokens belong to this answer from now on – it is shown only at its time
+      V.answers.push(answer); if (V.answers.length > MAX_ANSWERS) V.answers.shift();
       schedule(tz, () => { if (V.model !== answer.model) { V.selection = null; V.pinned = false; V.layersDirty = true; renderInspector(); } V.current = answer; V.model = answer.model; V.tokens = answer.tokens; V.prompt = answer.prompt; V.verdict = null; V.phase = "reading";
         V.shown = 0; V.pendingTokens = []; V.times = []; V.sum = { count: 0, probability: 0, closeCalls: 0, thinking: 0, leastCertain: null }; V.strip.replaceChildren(); V.dirty = 1; });
     } else if (e.kind === "token") {
@@ -121,13 +126,14 @@
       answer.tokens.push(token);
       if (answer.tokens.length > 20000) answer.tokens.shift();
       if (late) return true;
-      V.pulse.push(token);
+      if (!V.replay) V.pulse.push(token);   // rewound: the live pulses would only pile up
       schedule(tz, () => showToken(token));
     } else if (e.kind === "end") {
       const answer = V.incoming;
-      if (answer) Object.assign(answer.prompt, { count: e.prompt_eval_count, seconds: (e.prompt_eval_duration || 0) / 1e9 });
+      if (answer) { Object.assign(answer.prompt, { count: e.prompt_eval_count, seconds: (e.prompt_eval_duration || 0) / 1e9 }); answer.end = tz; }
       schedule(tz, () => { V.phase = "grading"; V.dirty = 1; });   // answer finished – now it is being graded
     } else if (e.kind === "verdict") {
+      if (V.incoming) Object.assign(V.incoming, { verdict: e.ok, verdictAt: tz });
       schedule(tz, () => { V.verdict = e.ok; V.phase = "done"; V.dirty = 1; });
     }
     return late;
@@ -222,15 +228,136 @@
     const now = performance.now() / 1000;
     if (now - V.lastFrame < 1 / FPS - 0.004) return;   // at most 30 frames/s
     V.lastFrame = now;
-    if (unsorted) { queue.sort((a, b) => a[0] - b[0]); unsorted = false; }
-    let k = 0;
-    while (k < queue.length && queue[k][0] <= now) { try { queue[k++][1](); } catch (e) { console.error(e); } }   // an error must not block the queue
-    if (k) queue.splice(0, k);
+    if (V.replay) stepReplay(now); else runQueue(now);   // while rewound, live data keeps arriving but waits in the queue
     if (V.dirty & 2) { flushStrip(); V.candidatesPending = V.statsPending = true; }
     if (V.candidatesPending && V.last && now - (V.candidatesAt || 0) > 0.1) { V.candidatesAt = now; V.candidatesPending = false; renderCandidates(V.last); }   // ≤ 10×/s
     if ((V.dirty & 1) || (V.statsPending && now - (V.statsAt || 0) > 0.4)) { V.statsAt = now; V.statsPending = false; renderHeader(); renderSpark(); renderStats(); }
     V.dirty = 0;
-    renderLayers(now);
+    renderLayers(V.replay ? V.replay.answer.start + V.replay.t : now);
+    if (now - (V.barAt || 0) > 0.1) { V.barAt = now; updateBar(now); }
+  }
+  function runQueue(now) {
+    if (unsorted) { queue.sort((a, b) => a[0] - b[0]); unsorted = false; }
+    let k = 0;
+    while (k < queue.length && queue[k][0] <= now) { try { queue[k++][1](); } catch (e) { console.error(e); } }   // an error must not block the queue
+    if (k) queue.splice(0, k);
+  }
+
+  // ---- player: pause, rewind, speed, previous/next answer, back to live – replays the data the browser already has
+  const answerEnd = (a, now) => Math.max(a.end ?? a.tokens[a.tokens.length - 1]?.tz ?? a.start, a === V.incoming && a.end == null ? now : 0);
+  function phaseAt(a, at) {
+    const last = a.tokens.length && a.tokens[0].tz <= at ? a.tokens[Math.max(0, upTo(a, at) - 1)] : null;
+    if (a.verdictAt != null && at >= a.verdictAt) return "done";
+    if (a.end != null && at >= a.end) return "grading";
+    return last ? (last.thinking ? "thinking" : "answering") : "reading";
+  }
+  function upTo(a, at) { let lo = 0, hi = a.tokens.length; while (lo < hi) { const m = (lo + hi) >> 1; if (a.tokens[m].tz <= at) lo = m + 1; else hi = m; } return lo; }   // tokens due at `at`
+  function seek(a, t, playing) {
+    const now = performance.now() / 1000;
+    const r = V.replay || (V.replay = { speed: 1, playing: false });
+    if (playing != null) r.playing = playing;
+    r.answer = a; r.t = Math.max(0, Math.min(t, answerEnd(a, now) - a.start)); r.lastNow = now;
+    if (V.model !== a.model) { V.selection = null; V.pinned = false; renderInspector(); fetchArchitecture(a.model); }
+    V.current = a; V.model = a.model; V.tokens = a.tokens; V.prompt = a.prompt; V.verdict = a.verdictAt != null && a.start + r.t >= a.verdictAt ? a.verdict : null;
+    const at = a.start + r.t, k = upTo(a, at);
+    V.shown = 0; V.pendingTokens = []; V.times = []; V.sum = { count: 0, probability: 0, closeCalls: 0, thinking: 0, leastCertain: null }; V.strip.replaceChildren();
+    a.tokens.forEach((tk, i) => { tk.shownYet = false; if (i < k - 400) { tk.shownYet = true; V.shown++; count(tk); } else if (i < k) showToken(tk); });
+    V.last = k ? a.tokens[k - 1] : null; if (!V.last) V.candidates.replaceChildren();
+    r.k = k; V.phase = phaseAt(a, at);
+    V.pulse = a.tokens.slice(Math.max(0, k - 40), k).filter((tk) => tk.tz + tk.duration + 0.6 > at);
+    V.layersDirty = true; V.dirty = 3; drawTrack(true); wake();
+  }
+  function stepReplay(now) {
+    const r = V.replay, a = r.answer, dt = Math.min(0.25, now - (r.lastNow ?? now)); r.lastNow = now;
+    if (!r.playing) return;
+    r.t += dt * r.speed;
+    const at = a.start + r.t;
+    while (r.k < a.tokens.length && a.tokens[r.k].tz <= at) { const tk = a.tokens[r.k++]; showToken(tk); V.pulse.push(tk); }
+    const phase = phaseAt(a, at); if (phase !== V.phase) { V.phase = phase; if (phase === "done") V.verdict = a.verdict; V.dirty |= 1; }
+    if (a === V.incoming && at >= now) return goLive();   // caught up with the live answer
+    if (at >= answerEnd(a, now) + 0.4) {   // end of this answer: on to the next one, like a playlist
+      const next = V.answers[V.answers.indexOf(a) + 1];
+      if (next) seek(next, 0); else goLive();
+    }
+  }
+  function goLive() {
+    const now = performance.now() / 1000;
+    V.replay = null;
+    runQueue(now);   // what happened meanwhile
+    const a = V.incoming && V.incoming.start <= now ? V.incoming : V.current;
+    if (a) {
+      if (V.model !== a.model) { V.selection = null; V.pinned = false; renderInspector(); fetchArchitecture(a.model); }
+      V.current = a; V.model = a.model; V.tokens = a.tokens; V.prompt = a.prompt; V.verdict = a.verdictAt != null && now >= a.verdictAt ? a.verdict : null;
+      rebuild(); V.phase = phaseAt(a, now);
+    }
+    V.layersDirty = true; V.dirty = 3; drawTrack(true); updateBar(now); wake();
+  }
+  function togglePlay() {
+    const now = performance.now() / 1000;
+    if (!V.replay) { if (V.current) seek(V.current, now - V.current.start, false); }   // live → paused right here
+    else { V.replay.playing = !V.replay.playing; V.replay.lastNow = now; }
+    updateBar(now); wake();
+  }
+  function stepAnswer(dir) {
+    const now = performance.now() / 1000, a = V.replay?.answer || V.current; if (!a) return;
+    const i = V.answers.indexOf(a), t = V.replay ? V.replay.t : now - a.start;
+    if (dir < 0) { if (t > 2 || i <= 0) seek(a, 0, V.replay?.playing ?? true); else seek(V.answers[i - 1], 0, V.replay?.playing ?? true); }
+    else { const next = V.answers[i + 1]; if (next && !(next === V.incoming && next.start > now)) seek(next, 0, V.replay?.playing ?? true); else goLive(); }
+  }
+  function playerBar() {
+    const button = (cls, label, onclick) => el("button", { class: "mv-pbtn " + cls, "aria-label": label, title: label, onclick });
+    V.playBtn = button("play", "Pause / Abspielen (Leertaste)", togglePlay);
+    V.speedBtn = button("speed", "Tempo der Wiedergabe", () => {
+      const r = V.replay || (togglePlay(), V.replay); if (!r) return;
+      r.speed = SPEEDS[(SPEEDS.indexOf(r.speed) + 1) % SPEEDS.length]; updateBar(performance.now() / 1000); });
+    V.track = el("canvas", { class: "mv-track", tabindex: 0, role: "slider", "aria-label": "Zeitleiste dieser Antwort – ziehen oder tippen zum Zurückspulen, Pfeiltasten ±2 s" });
+    V.timeLabel = el("span", { class: "mv-ptime" });
+    V.liveBtn = button("live", "Zurück zu live", goLive); V.liveBtn.textContent = "LIVE";
+    const seekAt = (ev) => {
+      const a = V.replay?.answer || V.current; if (!a) return;
+      const r = V.track.getBoundingClientRect(), f = Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)), now = performance.now() / 1000;
+      seek(a, f * (answerEnd(a, now) - a.start), V.replay ? V.replay.playing : false);
+    };
+    V.track.addEventListener("pointerdown", (ev) => { V.track.setPointerCapture(ev.pointerId); V.dragging = true; seekAt(ev); });
+    V.track.addEventListener("pointermove", (ev) => { if (V.dragging) seekAt(ev); });
+    V.track.addEventListener("pointerup", () => { V.dragging = false; });
+    V.track.addEventListener("keydown", (ev) => {
+      const a = V.replay?.answer || V.current; if (!a) return; const now = performance.now() / 1000, t = V.replay ? V.replay.t : now - a.start;
+      if (ev.key === "ArrowLeft" || ev.key === "ArrowRight") { ev.preventDefault(); seek(a, t + (ev.key === "ArrowLeft" ? -2 : 2), V.replay ? V.replay.playing : false); }
+      else if (ev.key === " ") { ev.preventDefault(); togglePlay(); }
+    });
+    const info = button("info", "Was hier echt ist", () => { const p = V.box.querySelector(".mv-real"); p.hidden = !p.hidden; info.classList.toggle("on", !p.hidden); });
+    info.textContent = "i";
+    return el("div", { class: "mv-player" }, button("prev", "Vorherige Antwort / an den Anfang", () => stepAnswer(-1)), V.playBtn, button("next", "Nächste Antwort", () => stepAnswer(1)),
+      V.speedBtn, V.track, V.timeLabel, V.liveBtn, info);
+  }
+  // the timeline of the shown answer: one segment per token, colored by its probability (thinking violet), the prompt grey
+  function drawTrack(force) {
+    const c = V.track, a = V.replay?.answer || V.current; if (!c) return;
+    const d = window.devicePixelRatio || 1, r = c.getBoundingClientRect(), w = Math.max(60, r.width) * d, h = 14 * d, now = performance.now() / 1000;
+    if (c.width !== w) c.width = w; if (c.height !== h) c.height = h;
+    const x = c.getContext("2d"); x.clearRect(0, 0, w, h);
+    x.fillStyle = "rgba(255,255,255,.1)"; x.beginPath(); x.roundRect(0, 4 * d, w, 6 * d, 3 * d); x.fill();
+    if (!a) return;
+    const span = Math.max(0.05, answerEnd(a, now) - a.start), X = (tz) => Math.max(0, Math.min(w, (tz - a.start) / span * w));
+    const head = V.replay ? a.start + V.replay.t : now;
+    if (a.tokens.length) { x.fillStyle = "rgba(255,190,90,.35)"; x.fillRect(0, 5 * d, X(a.tokens[0].tz), 4 * d); }   // reading the prompt
+    for (const tk of a.tokens) { if (tk.tz > head) { x.globalAlpha = 0.28; } x.fillStyle = tk.thinking ? COLOR.reasoning : probabilityColor(pct(tk.logprob ?? 0)); x.fillRect(X(tk.tz - tk.duration), 4 * d, Math.max(1 * d, X(tk.tz) - X(tk.tz - tk.duration)), 6 * d); }
+    x.globalAlpha = 1;
+    const hx = X(Math.min(head, a.start + span));
+    x.fillStyle = "#fff"; x.beginPath(); x.arc(Math.max(5 * d, Math.min(w - 5 * d, hx)), 7 * d, 5 * d, 0, 7); x.fill();
+  }
+  function updateBar(now) {
+    if (!V.playBtn) return;
+    const r = V.replay, a = r?.answer || V.current, playing = !r || r.playing;
+    V.playBtn.classList.toggle("paused", !playing); V.playBtn.innerHTML = playing ? "<svg viewBox=\"0 0 24 24\"><path d=\"M7 5h3.5v14H7zM13.5 5H17v14h-3.5z\"/></svg>" : "<svg viewBox=\"0 0 24 24\"><path d=\"M7 4.5v15l12.5-7.5z\"/></svg>";
+    V.speedBtn.textContent = formatNumber(r?.speed ?? 1, (r?.speed ?? 1) < 1 ? 2 : 0) + "×";
+    V.liveBtn.classList.toggle("on", !r);
+    if (a) {
+      const i = V.answers.indexOf(a), t = r ? r.t : now - a.start, total = answerEnd(a, now) - a.start;
+      V.timeLabel.textContent = `${formatNumber(Math.max(0, Math.min(t, total)), 1)} / ${formatNumber(Math.max(0, total), 1)} s` + (i >= 0 ? ` · ${T("Antwort")} ${i + 1}/${V.answers.length}` : "");
+    } else V.timeLabel.textContent = "";
+    drawTrack();
   }
   function layout(a, w, h, d) {
     const n = a.layers.length, left = 70 * d, right = w - 56 * d, bottomY = h - 24 * d;
@@ -242,7 +369,7 @@
     const c = V.canvas, d = window.devicePixelRatio || 1, w = c.width, h = c.height;
     const a = V.architectures[V.model], calm = !!REDUCED_MOTION?.matches;
     V.pulse = V.pulse.filter((t) => t.tz + t.duration + 0.6 > now);
-    const readingPrompt = !!(V.prompt && !V.prompt.until && V.phase === "reading");
+    const readingPrompt = !!(V.prompt && V.phase === "reading" && (!V.prompt.until || now < V.prompt.until));
     const moving = readingPrompt || V.pulse.some((t) => now >= t.tz - 0.05);
     if (!moving && !V.layersDirty && !V.wasMoving) return;   // nothing moving: keep the last frame
     V.wasMoving = moving; V.layersDirty = false;
