@@ -173,7 +173,7 @@ const modelHints = (m) => {
   if (m.duplicates?.length) chips.push(el("span", { class: "models-warn", title: "Dasselbe Modell ist mehrfach installiert: " + m.duplicates.join(", ") }, "doppelt · auch als " + modelName(m.duplicates[0])));
   return chips.length ? el("div", { class: "modelwin-meta models-hints" }, chips) : null;
 };
-const modelAvatar = (tag, extraClass = "") => withLogo(el("span", { class: "modelwin-av " + extraClass, style: `--farbe:${color(tag)}` }, modelName(tag).replace(/[^A-Za-z0-9]/g, "").slice(0, 2).toUpperCase()), extraClass === "opt-av" ? null : logoOrg(tag));
+const modelAvatar = (tag, extraClass = "") => withLogo(el("span", { class: "modelwin-av " + extraClass, style: `--farbe:${color(tag)}` }, modelName(tag).replace(/[^A-Za-z0-9]/g, "").slice(0, 2).toUpperCase()), logoOrg(tag));
 const avatar = (text, avatarColor, org) => withLogo(el("span", { class: "modelwin-av", style: `--farbe:${avatarColor}` }, (text || "?").replace(/[^A-Za-zÄÖÜ]/g, "").slice(0, 2).toUpperCase() || "KI"), org);
 function openModelWindow() {
   const f = $("#dialog"); flow.isOpen = null;
