@@ -13,9 +13,10 @@
   V.view = "layers";   // the only view: the architecture of the model
   const REDUCED_MOTION = window.matchMedia?.("(prefers-reduced-motion: reduce)");   // reduced motion: no travelling pulses
   const FPS = 30;
-  const PLAYBACK_DELAY = 0.7;
-  const MAX_ANSWERS = 40;   // answers kept in the browser for rewinding (only the data that arrived anyway – nothing is fetched again)
-  const SPEEDS = [0.25, 0.5, 1, 2, 4];   // s: playback delay so the tokens of one poll run at their real spacing
+  const PLAYBACK_DELAY = 0.7;   // s: playback delay so the tokens of one poll run at their real spacing
+  // kept in the browser for rewinding – only data that arrived anyway, nothing is stored on disk or fetched again;
+  // bounded by answers and by tokens (long reasoning answers), the oldest answers are dropped first
+  const MAX_ANSWERS = 40, MAX_HISTORY_TOKENS = 30000;
   const COLOR = { attention: "#4da3ff", sliding: "#38c5d8", linear: "#a07cff", ssm: "#c76cf0", ffn: "#2fcf8a", moe: "#2fcf8a", reasoning: "#b48cff" };
   const LAYER_KIND_NAME = { attention: "volle Attention", sliding: "Sliding-Window-Attention", linear: "lineare Attention (rekurrent)", ssm: "Mamba / Zustandsraum" };
   const pct = (lp) => Math.exp(lp);
@@ -115,7 +116,7 @@
       fetchArchitecture(e.model);
       const answer = { model: e.model, title: e.title, start: tz, tokens: [], reasoning: e.reasoning, prompt: { start: tz }, missed: e.missed || 0 };
       V.incoming = answer;   // new tokens belong to this answer from now on – it is shown only at its time
-      V.answers.push(answer); if (V.answers.length > MAX_ANSWERS) V.answers.shift();
+      V.answers.push(answer); trimHistory();
       schedule(tz, () => { if (V.model !== answer.model) { V.selection = null; V.pinned = false; V.layersDirty = true; renderInspector(); } V.current = answer; V.model = answer.model; V.tokens = answer.tokens; V.prompt = answer.prompt; V.verdict = null; V.phase = "reading";
         V.shown = 0; V.pendingTokens = []; V.times = []; V.sum = { count: 0, probability: 0, closeCalls: 0, thinking: 0, leastCertain: null }; V.strip.replaceChildren(); V.dirty = 1; });
     } else if (e.kind === "token") {
@@ -124,6 +125,7 @@
       const token = { ...e, tz, duration: previous ? Math.min(1.5, Math.max(0.012, tz - previous.tz)) : Math.min(1.5, Math.max(0.05, tz - answer.prompt.start)) };
       if (!previous) answer.prompt.until = tz;
       answer.tokens.push(token);
+      if (answer.tokens.length % 1000 === 0) trimHistory();
       if (answer.tokens.length > 20000) answer.tokens.shift();
       if (late) return true;
       if (!V.replay) V.pulse.push(token);   // rewound: the live pulses would only pile up
@@ -137,6 +139,12 @@
       schedule(tz, () => { V.verdict = e.ok; V.phase = "done"; V.dirty = 1; });
     }
     return late;
+  }
+  function trimHistory() {
+    let total = V.answers.reduce((n, a) => n + a.tokens.length, 0);
+    while (V.answers.length > 1 && (V.answers.length > MAX_ANSWERS || total > MAX_HISTORY_TOKENS) && V.answers[0] !== V.replay?.answer && V.answers[0] !== V.current) {
+      total -= V.answers.shift().tokens.length;
+    }
   }
   const queue = V.queue = [];
   let unsorted = false;
@@ -307,9 +315,16 @@
   function playerBar() {
     const button = (cls, label, onclick) => el("button", { class: "mv-pbtn " + cls, "aria-label": label, title: label, onclick });
     V.playBtn = button("play", "Pause / Abspielen (Leertaste)", togglePlay);
-    V.speedBtn = button("speed", "Tempo der Wiedergabe", () => {
-      const r = V.replay || (togglePlay(), V.replay); if (!r) return;
-      r.speed = SPEEDS[(SPEEDS.indexOf(r.speed) + 1) % SPEEDS.length]; updateBar(performance.now() / 1000); });
+    // slow motion only: faster than real time is not possible – the data arrives in real time
+    V.speedRange = el("input", { type: "range", min: 0.05, max: 1, step: 0.05, value: 1, "aria-label": "Tempo der Wiedergabe (Zeitlupe)", title: "Tempo der Wiedergabe (Zeitlupe)",
+      oninput: (ev) => {
+        const v = Number(ev.target.value), now = performance.now() / 1000;
+        if (!V.replay && v < 1 && V.current) seek(V.current, now - V.current.start, true);   // slower than live: from here on behind live
+        if (V.replay) { V.replay.speed = v; V.replay.lastNow = now; }
+        updateBar(now);
+      } });
+    V.speedLabel = el("span", { class: "mv-speed-val" });
+    V.speedBtn = el("label", { class: "mv-pspeed" }, V.speedRange, V.speedLabel);
     V.track = el("canvas", { class: "mv-track", tabindex: 0, role: "slider", "aria-label": "Zeitleiste dieser Antwort – ziehen oder tippen zum Zurückspulen, Pfeiltasten ±2 s" });
     V.timeLabel = el("span", { class: "mv-ptime" });
     V.liveBtn = button("live", "Zurück zu live", goLive); V.liveBtn.textContent = "LIVE";
@@ -351,7 +366,7 @@
     if (!V.playBtn) return;
     const r = V.replay, a = r?.answer || V.current, playing = !r || r.playing;
     V.playBtn.classList.toggle("paused", !playing); V.playBtn.innerHTML = playing ? "<svg viewBox=\"0 0 24 24\"><path d=\"M7 5h3.5v14H7zM13.5 5H17v14h-3.5z\"/></svg>" : "<svg viewBox=\"0 0 24 24\"><path d=\"M7 4.5v15l12.5-7.5z\"/></svg>";
-    V.speedBtn.textContent = formatNumber(r?.speed ?? 1, (r?.speed ?? 1) < 1 ? 2 : 0) + "×";
+    const speed = r?.speed ?? 1; V.speedLabel.textContent = formatNumber(speed, speed < 1 ? 2 : 0) + "×"; if (document.activeElement !== V.speedRange) V.speedRange.value = speed;
     V.liveBtn.classList.toggle("on", !r);
     if (a) {
       const i = V.answers.indexOf(a), t = r ? r.t : now - a.start, total = answerEnd(a, now) - a.start;

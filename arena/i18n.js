@@ -19,7 +19,7 @@
     "Speichern": "Save", "Löschen": "Delete", "Suchen": "Search", "Laden": "Load", "Neu": "New", "Fertig": "Done", "Start": "Start",
     "Bist du sicher?": "Are you sure?", "Antworten löschen?": "Delete answers?", "Modell löschen?": "Delete model?",
     "Löschen fehlgeschlagen": "Deleting failed", "Demo-Datensatz entfernen?": "Remove the demo dataset?", "Entfernen": "Remove",
-    "Komplett neu rechnen?": "Recompute everything?", "Bester Modus": "Best mode", "Pause / Abspielen (Leertaste)": "Pause / play (space)", "Tempo der Wiedergabe": "Playback speed",
+    "Komplett neu rechnen?": "Recompute everything?", "Bester Modus": "Best mode", "Pause / Abspielen (Leertaste)": "Pause / play (space)", "Tempo der Wiedergabe": "Playback speed", "Tempo der Wiedergabe (Zeitlupe)": "Playback speed (slow motion)",
     "Zurück zu live": "Back to live", "Was hier echt ist": "What is real here", "Vorherige Antwort / an den Anfang": "Previous answer / to the start",
     "Nächste Antwort": "Next answer", "Zeitleiste dieser Antwort – ziehen oder tippen zum Zurückspulen, Pfeiltasten ±2 s": "Timeline of this answer – drag or tap to rewind, arrow keys ±2 s", "Bester Modus in diesem Datensatz": "Best mode on this dataset",
     "Je Modell und Datensatz der Modus mit der höchsten Trefferquote": "Per model and dataset the mode with the highest accuracy",
