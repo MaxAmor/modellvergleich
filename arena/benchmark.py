@@ -304,7 +304,7 @@ def _grading_strategy(model: str, entries: list[dict], document: dict) -> _Strat
     def skip_note(mode: str) -> str | None:
         if mode == "with_image" and not ollama.supports_images(model):
             return "Modell kann keine Bilder lesen"
-        if mode == "reasoning" and not ollama.supports_thinking(model):
+        if mode == "reasoning" and not ollama.reasoning_possible(model):
             return "Modell hat keinen Reasoning-Modus"
         return None
 
@@ -343,7 +343,7 @@ def _question_strategy(model: str, items: list[dict], folder: Path) -> _Strategy
         return bool(result.get("correct")), text
 
     return _Strategy(items=items, items_for=lambda mode: items,
-                     skip_note=lambda mode: "Modell hat keinen Reasoning-Modus" if mode == "reasoning" and not ollama.supports_thinking(model) else None,
+                     skip_note=lambda mode: "Modell hat keinen Reasoning-Modus" if mode == "reasoning" and not ollama.reasoning_possible(model) else None,
                      answer=answer, stored_keys=QUESTION_STORED, verdict=verdict, title=lambda item: item.get("question") or item["id"],
                      error_entry=lambda error, seconds: {"valid": False, "answer": f"{ERROR_PREFIX}{error}", "correct": False, "seconds": 0})
 

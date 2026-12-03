@@ -184,6 +184,30 @@ def supports_thinking(model: str) -> bool:
     return "thinking" in (_capabilities_of(model) or [])
 
 
+THOUGHT_MARKERS = ("<think>", "</think>", "<|channel>thought", "<|channel|>analysis", "<reasoning>")
+_thinks_by_default: dict[str, bool] = {}
+
+
+def thinks_by_default(model: str) -> bool:
+    """Without the Ollama capability: does the model think anyway (reasoning on by default)? One short test question,
+    answered without a think switch; thoughts show up either in message.thinking or as tags in the text. Cached per model."""
+    if model not in _thinks_by_default:
+        body = {"model": model, "messages": [{"role": "user", "content": "What is 17 * 23? Answer with the number only."}],
+                "stream": False, "options": {**BASE_OPTIONS, "num_predict": 256}, "keep_alive": KEEP_ALIVE}
+        try:
+            message = post("/api/chat", body, timeout=MIN_CHAT_TIMEOUT_S).get("message") or {}
+        except (OSError, ValueError):
+            return False   # unknown for now; ask again next time
+        text = str(message.get("content") or "")
+        _thinks_by_default[model] = bool(message.get("thinking")) or any(marker in text for marker in THOUGHT_MARKERS)
+    return _thinks_by_default[model]
+
+
+def reasoning_possible(model: str) -> bool:
+    """Reasoning mode can run: Ollama offers the switch, or the model thinks by itself (then it runs without the switch)."""
+    return supports_thinking(model) or thinks_by_default(model)
+
+
 def unload_all() -> None:
     """Free graphics memory before the next model is measured."""
     try:
