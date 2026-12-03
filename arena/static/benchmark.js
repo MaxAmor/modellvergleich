@@ -417,7 +417,9 @@ function livePart(job) {
       value("Token", formatTokens(job.run_tokens || 0), lv.answers ? "Ø " + formatTokens(lv.tokens / lv.answers) + "/Antw." : "", "In diesem Lauf insgesamt erzeugte Token, daneben der Schnitt pro Antwort des aktuellen Modells")),
     el("div", { class: "progress-history", title: "Die letzten Antworten von links nach rechts: grün = richtig, rot = falsch" },
       lv.history.map((v) => el("i", { class: v == null ? "" : v ? "yes" : "no" })), el("small", {}, `letzte ${lv.history.length}`)),
-    loading ? el("div", { class: "progress-last progress-loading loading-hint" }, `${modelName(lv.model)} wird in den Grafikspeicher geladen – die erste Antwort dauert etwas länger …`) :
+    loading ? el("div", { class: "progress-last progress-loading loading-hint" }, job.writing_tokens
+      ? `${modelName(lv.model)} schreibt die erste Antwort – ${job.writing_tokens.toLocaleString(locale())} Token bisher …`
+      : `${modelName(lv.model)} wird in den Grafikspeicher geladen – die erste Antwort dauert etwas länger …`) :
     el("div", { class: "progress-last" },
       el("span", { class: "mark " + (l.ok ? "yes" : l.ok === false ? "no" : "") }, l.ok ? "✓" : l.ok === false ? "✗" : "•"),
       el("span", { class: "txt", title: l.title }, l.title, l.extra ? el("span", { style: "color:var(--ink-3)" }, " · " + l.extra) : ""),

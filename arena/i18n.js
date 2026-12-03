@@ -410,6 +410,7 @@
     [/^(.+) wird gestoppt – die laufende Antwort wird abgebrochen und nicht gewertet, alles bisher Gerechnete bleibt gespeichert\.$/, "$1 is being stopped – the current answer is aborted and not scored; everything computed so far stays saved."],
     [/^(.+) rechnet noch die aktuelle Antwort fertig – danach ist Schluss, alles bisher Gerechnete bleibt gespeichert\.$/, "$1 is finishing the current answer – then it stops; everything computed so far stays saved."],
     [/^(.+) wird in den Grafikspeicher geladen – die erste Antwort dauert etwas länger …$/, "$1 is being loaded into graphics memory – the first answer takes a little longer …"],
+    [/^(.+) schreibt die erste Antwort – ([\d.,]+) Token bisher …$/, "$1 is writing the first answer – $2 tokens so far …"],
     [/^Trefferquote von (.+) in diesem Lauf bisher$/, "Accuracy of $1 in this run so far"],
     [/^(\d+) Datensätze$/, "$1 datasets"],
     [/^Modus „(.+)“: je Datensatz die Trefferquote in diesem Modus, Token und Tempo ebenfalls nur aus diesem Modus\. Ø gesamt = Durchschnitt über die Datensätze, jeder zählt gleich\. Platz nur für Modelle, die alle gewählten Datensätze gerechnet haben\. \* = unvollständig\.$/,

@@ -486,6 +486,9 @@ def job_status() -> dict:
     if JOB.get("running") and JOB.get("done", 0) > JOB.get("done_at_start", 0):
         per_answer = (time.time() - JOB["started_at"]) / (JOB["done"] - JOB["done_at_start"])
         status["seconds_left"] = round(per_answer * (JOB["total"] - JOB["done"]))
+    answer = model_view.LIVE.answer if JOB.get("running") else None
+    if answer and answer.get("model") == JOB.get("model"):   # the answer being written right now (the model is loaded)
+        status["writing_tokens"] = answer.get("tokens", 0)
     return status
 
 
