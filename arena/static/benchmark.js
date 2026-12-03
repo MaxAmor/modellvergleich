@@ -340,6 +340,12 @@ function renderBenchmark() {
   } else {
     const withFreeAnswers = chosenDatasets.filter(needsGrader);
     if (withFreeAnswers.length) L.push(graderChoice(withFreeAnswers));
+    // reasoning chosen, but Ollama reports no thinking mode for some models: they are skipped there – say so before the start
+    const noThinking = withQuestions && bench.questionModes.has("reasoning")
+      ? [...bench.selected].filter((tag) => MODEL_INFO[tag] && !(MODEL_INFO[tag].capabilities || []).includes("thinking")) : [];
+    if (noThinking.length) L.push(el("div", { class: "box warn", style: "margin-top:12px;font-size:13.5px" },
+      `Ohne Reasoning-Modus (laut Ollama): ${noThinking.map(modelName).join(", ")} – „Mit Reasoning“ wird für ${noThinking.length === 1 ? "dieses Modell" : "diese Modelle"} übersprungen. `
+      + "Bei Modellen von Hugging Face fehlt diese Angabe oft, obwohl das Modell denken kann – die Version aus der Ollama-Bibliothek hat sie meist."));
     const n = bench.selected.size, questionsOnly = !withGrading, modeCount = questionsOnly ? bench.questionModes.size : bench.gradingModes.size;
     const count = chosenDatasets.reduce((a, d) => a + n * (isQuestionDataset(d) ? bench.questionModes.size : bench.gradingModes.size) * d.answers, 0);
     L.push(el("div", { class: "pick-sum" }, n && modeCount ? [el("b", {}, count.toLocaleString(locale())), multiple ? ` Antworten · ${n} Modell${n === 1 ? "" : "e"} × ${chosenDatasets.length} Datensätze` : questionsOnly ? ` Antworten · ${n} × ${modeCount > 1 ? modeCount + " × " : ""}${ds.answers} Fragen` : ` Bewertungen · ${n} × ${modeCount} × ${ds.answers}`]
