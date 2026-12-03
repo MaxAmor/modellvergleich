@@ -9,8 +9,7 @@
               canvas: null, strip: null, spark: null, header: null, stats: null, phase: "waiting", verdict: null, prompt: null, visible: false, tokensPerSecond: null,
               boot: null, fetching: false, inView: true, shown: 0, pendingTokens: [], dirty: 0, lastFrame: 0, layersDirty: true, staticLayer: null, sum: null,
               selection: null, pinned: false, inspector: null };   // selection: layer inspector (index, "embedding" or "output")
-  // view: "layers" (architecture of the model) or "decisions" (net of the real candidates per token)
-  V.view = (() => { try { return localStorage.getItem("mv-model-view"); } catch { return null; } })() === "decisions" ? "decisions" : "layers";
+  V.view = "layers";   // the only view: the architecture of the model
   const REDUCED_MOTION = window.matchMedia?.("(prefers-reduced-motion: reduce)");   // reduced motion: no travelling pulses
   const FPS = 30;
   const PLAYBACK_DELAY = 0.7;   // s: playback delay so the tokens of one poll run at their real spacing
@@ -41,7 +40,7 @@
       el("div", { class: "mv-bottom" },
         el("div", { class: "mv-block" }, el("small", {}, "Token dieser Antwort · Farbe = Wahrscheinlichkeit, mit der das Modell es gewählt hat"), V.strip),
         el("div", { class: "mv-block" }, el("small", {}, "Sicherheit je Token (Linie) und Unsicherheit über die Top-8-Kandidaten (Fläche)"), V.spark, V.stats)),
-      el("p", { class: "mv-real" }, "Echt: Aufbau aus der Modelldatei, jedes Token mit seiner Wahrscheinlichkeit und den Alternativen von Ollama, Impulse im echten Token-Takt (0,7 s verzögert). " +
+      el("p", { class: "mv-real" }, "Echt: Aufbau aus der Modelldatei, jedes Token mit seiner Wahrscheinlichkeit und den Alternativen von Ollama, Impulse im echten Token-Takt (0,7 s verzögert); Balkenhöhe = echte Parameterzahl. Wie lange ein Impuls in einer Schicht bleibt, ist geschätzt: beim Erzeugen liest die Grafikkarte je Token alle Gewichte einmal, die Zeit folgt also ihrer Menge (bei Experten nur die aktiven). " +
         "Nicht sichtbar, weil Ollama es nicht herausgibt: einzelne Neuronen, Attention-Gewichte, gewählte Experten.")));
     new ResizeObserver(() => resize()).observe(V.canvas);
     // only compute when the card is visible (not scrolled away, tab in the foreground)
@@ -85,9 +84,6 @@
         el("b", {}, "Modell-Monitor"), el("span", {}, V.model ? modelName(V.model) : ""),
         el("span", { class: "mv-phase ph-" + V.phase + (V.verdict === true ? " ok" : V.verdict === false ? " wrong" : "") },
           V.phase === "done" && V.verdict != null ? (V.verdict ? "✓ richtig" : "✗ falsch") : phase),
-        el("span", { class: "mv-view", role: "group", "aria-label": "Ansicht" }, [["layers", "Schichten", "Der echte Aufbau des Modells – jedes Token läuft durch alle Schichten"],
-          ["decisions", "Entscheidungen", "Netz der echten Kandidaten: je Token die 8 Möglichkeiten, die das Modell erwogen hat, mit ihrer Wahrscheinlichkeit"]].map(([k, t, tip]) =>
-          el("button", { class: V.view === k ? "on" : "", "aria-pressed": String(V.view === k), title: tip, onclick: () => switchView(k) }, t))),
         el("span", { class: "mv-speed", title: "Echter Abstand der letzten Token" }, (V.tokensPerSecond ? formatNumber(V.tokensPerSecond, 0) : "–") + " Token/s")),
       el("div", { class: "mv-chips" }, chips));
   }
@@ -162,7 +158,7 @@
     V.shown++; count(token);
     const times = V.times || (V.times = []); times.push(token.tz); if (times.length > 12) times.shift();   // speed from the last 12 gaps
     if (times.length > 2) { const dt = times[times.length - 1] - times[0]; V.tokensPerSecond = dt > 0 ? (times.length - 1) / dt : V.tokensPerSecond; }
-    V.last = token; V.pendingTokens.push(token); V.dirty |= 2; V.decisionsDirty = true;
+    V.last = token; V.pendingTokens.push(token); V.dirty |= 2;
   }
   // tokens collected in one frame go into the strip at once (one layout instead of one per token)
   function flushStrip() {
@@ -234,90 +230,8 @@
     if (V.candidatesPending && V.last && now - (V.candidatesAt || 0) > 0.1) { V.candidatesAt = now; V.candidatesPending = false; renderCandidates(V.last); }   // ≤ 10×/s
     if ((V.dirty & 1) || (V.statsPending && now - (V.statsAt || 0) > 0.4)) { V.statsAt = now; V.statsPending = false; renderHeader(); renderSpark(); renderStats(); }
     V.dirty = 0;
-    if (V.view === "decisions") renderDecisions(now); else renderLayers(now);
+    renderLayers(now);
   }
-  function switchView(k) {
-    V.view = k; try { localStorage.setItem("mv-model-view", k); } catch {}
-    if (V.selection != null) select(null, false);
-    V.layersDirty = V.decisionsDirty = true; V.decisionColumns = null; V.dirty = 1; renderHeader(); wake();
-  }
-
-  // ---- view "decisions": only real data from Ollama. Column = one generated token, nodes = the candidates the model
-  //      considered at that position (area ~ probability), lines: from the chosen token to the candidates of the next position
-  //      (the chosen token determines what is possible next). The path taken runs through the middle.
-  function renderDecisions(now) {
-    const c = V.canvas, d = window.devicePixelRatio || 1, w = c.width, h = c.height, x = c.getContext("2d");
-    const ts = [];
-    for (let i = V.tokens.length - 1; i >= 0 && ts.length < 40; i--) { const t = V.tokens[i]; if (t.tz <= now) ts.unshift(t); }
-    const newest = ts[ts.length - 1], f = newest && !REDUCED_MOTION?.matches ? Math.min(1, (now - newest.tz) / 0.22) : 1;
-    if (!V.decisionsDirty && !V.layersDirty && f >= 1) return;   // only draw when something changed
-    V.decisionsDirty = V.layersDirty = false;
-    x.clearRect(0, 0, w, h);
-    x.font = `${10.5 * d}px system-ui`; x.textAlign = "left"; x.fillStyle = "rgba(255,255,255,.55)";
-    x.fillText(T("Spalte = ein Token · Knoten = Kandidaten mit echter Wahrscheinlichkeit · Linien: gewähltes Token → Kandidaten der nächsten Stelle"), 12 * d, 16 * d);
-    if (!ts.length) { x.fillText(T(V.phase === "reading" ? "liest den Prompt …" : "wartet auf die erste Antwort …"), 12 * d, h / 2); V.decisionColumns = null; return; }
-    const topY = 30 * d, bottomY = h - 22 * d, middle = (topY + bottomY) / 2, K = 8;
-    const sp = Math.max(46 * d, Math.min(78 * d, (w - 40 * d) / Math.min(14, ts.length)));
-    const n = Math.min(ts.length, Math.floor((w - 40 * d) / sp)), visibleTokens = ts.slice(-n);
-    const gap = Math.min(30 * d, (bottomY - topY) / K);
-    const columnX = (i) => w - 20 * d - sp * 0.5 - (n - 1 - i) * sp + sp * (1 - f);
-    // nodes per column: chosen token in the middle, the others alternately above/below by rank
-    const columns = visibleTokens.map((t, i) => {
-      const candidates = (t.alternatives?.length ? t.alternatives : [[t.text, t.logprob ?? 0]]).slice(0, K).map(([text, lp]) => ({ text, p: pct(lp), chosen: text === t.text }));
-      if (!candidates.some((k) => k.chosen)) candidates.unshift({ text: t.text, p: t.logprob == null ? 1 : pct(t.logprob), chosen: true });   // chosen token outside the top 8 (rare)
-      const chosen = candidates.find((k) => k.chosen), rest = candidates.filter((k) => !k.chosen).sort((a, b) => b.p - a.p);
-      const xx = columnX(i);
-      const nodes = [{ ...chosen, x: xx, y: middle }, ...rest.map((k, r) => ({ ...k, x: xx, y: middle + (r % 2 ? 1 : -1) * Math.ceil((r + 1) / 2) * gap }))];
-      nodes.forEach((k) => { k.r = (2.2 + 10 * Math.sqrt(k.p)) * d; });
-      return { token: t, nodes, chosen: nodes[0] };
-    });
-    V.decisionColumns = columns;
-    // lines first
-    for (let i = 0; i + 1 < columns.length; i++) {
-      const from = columns[i].chosen, next = columns[i + 1];
-      const alpha = i === columns.length - 2 ? f : 1;
-      for (const k of next.nodes) {
-        x.globalAlpha = alpha * (k.chosen ? 0.9 : 0.12 + 0.55 * k.p);
-        x.strokeStyle = k.chosen ? (next.token.thinking ? COLOR.reasoning : probabilityColor(k.p)) : "rgba(140,185,255,1)";
-        x.lineWidth = (k.chosen ? 2.2 : 0.6 + 2.5 * k.p) * d;
-        x.beginPath(); x.moveTo(from.x, from.y); x.bezierCurveTo(from.x + sp * 0.45, from.y, k.x - sp * 0.45, k.y, k.x, k.y); x.stroke();
-      }
-    }
-    x.globalAlpha = 1;
-    // nodes and labels
-    columns.forEach((s, i) => {
-      const isNewest = i === columns.length - 1;
-      for (const k of s.nodes) {
-        x.globalAlpha = isNewest ? f : 1;
-        x.fillStyle = k.chosen ? (s.token.thinking ? COLOR.reasoning : probabilityColor(k.p)) : `rgba(140,185,255,${0.18 + 0.7 * k.p})`;
-        x.beginPath(); x.arc(k.x, k.y, k.r, 0, 7); x.fill();
-        if (k.chosen) { x.strokeStyle = "rgba(255,255,255,.85)"; x.lineWidth = 1.2 * d; x.stroke(); }
-        if (!k.chosen && (k.p >= 0.08 || isNewest)) {
-          x.fillStyle = "rgba(220,230,255,.75)"; x.font = `${9.5 * d}px ui-monospace,monospace`; x.textAlign = "left";
-          x.fillText(short(k.text) + (isNewest || k.p >= 0.08 ? " " + percent(k.p) : ""), k.x + k.r + 3 * d, k.y + 3 * d);
-        }
-      }
-      x.globalAlpha = isNewest ? f : 1;
-      x.fillStyle = "#fff"; x.font = `600 ${10.5 * d}px ui-monospace,monospace`; x.textAlign = "center";
-      x.fillText(short(s.token.text), s.chosen.x, bottomY + 14 * d);
-    });
-    x.globalAlpha = 1;
-    // mouse over a node: token and probability
-    const hover = V.decisionHover;
-    if (hover) {
-      let best = null;
-      for (const s of columns) for (const k of s.nodes) { const dd = Math.hypot(k.x - hover.x, k.y - hover.y); if (dd <= k.r + 6 * d && (!best || dd < best.dd)) best = { k, dd, s }; }
-      if (best) {
-        const t = `${visibleText(best.k.text)} · ${percent(best.k.p)}${best.k.chosen ? " · " + T("gewählt") : ""}`;
-        x.font = `${11 * d}px system-ui`; const tw = x.measureText(t).width + 12 * d, bx = Math.min(w - tw - 4 * d, Math.max(4 * d, best.k.x - tw / 2)), by = best.k.y - best.k.r - 26 * d;
-        x.fillStyle = "rgba(10,15,30,.92)"; x.beginPath(); x.roundRect(bx, Math.max(2 * d, by), tw, 20 * d, 6 * d); x.fill();
-        x.fillStyle = "#fff"; x.textAlign = "left"; x.fillText(t, bx + 6 * d, Math.max(2 * d, by) + 14 * d);
-      }
-    }
-  }
-  const short = (t) => { const s = visibleText(String(t)); return s.length > 9 ? s.slice(0, 8) + "…" : s; };
-  const percent = (p) => (p >= 0.995 ? ">99,5" : formatNumber(p * 100, p < 0.1 ? 1 : 0)) + " %";
-  // position of the layers in the canvas – for drawing and for the inspector (hit test under the mouse)
   function layout(a, w, h, d) {
     const n = a.layers.length, left = 70 * d, right = w - 56 * d, bottomY = h - 24 * d;
     const topY = (12 + 14 * legend(V.canvas.getContext("2d"), a, w, d, false)) * d, H = bottomY - topY;   // the legend can wrap (narrow view)
@@ -343,6 +257,26 @@
     x.clearRect(0, 0, w, h); x.drawImage(V.staticLayer.canvas, 0, 0);
     if (a) drawNetwork(x, a, w, h, d, now, readingPrompt, calm, false);
   }
+  // Generating one token reads every weight once (memory bound), so the time a token spends in a layer follows the amount of
+  // weights it reads: attention/SSM + feed-forward, with experts only the active share; then the output matrix. The embedding
+  // is only a lookup. Returns the cumulative shares 0..1 (layers 0..n-1, output) – an estimate, not a measurement.
+  function timeShares(a) {
+    if (a._shares) return a._shares;
+    const moeShare = a.experts && a.experts_active ? a.experts_active / a.experts : 1;
+    const work = a.layers.map((s) => { const p = s.parameters || {}; return (p.attention || 0) + (p.ssm || 0) + (p.ffn || 0) * (s.moe ? moeShare : 1) + (p.norm || 0) + (p.other || 0); });
+    work.push(a.output?.parameters || 0);
+    const total = work.reduce((p, q) => p + q, 0) || 1; let run = 0;
+    a._shares = [0, ...work.map((v) => (run += v) / total)];
+    return a._shares;
+  }
+  // fraction f of the token time → position in layer units: layer i spans [i - 0.5, i + 0.5], the output is "layer" n
+  function positionAt(a, f) {
+    const c = timeShares(a), n = c.length - 1;
+    if (f <= 0) return -0.5 + f * 2; if (f >= 1) return n - 0.5 + (f - 1) * 4;
+    let i = 0; while (i < n - 1 && c[i + 1] <= f) i++;
+    const span = c[i + 1] - c[i] || 1;
+    return i - 0.5 + (f - c[i]) / span;
+  }
   function drawNetwork(x, a, w, h, d, now, readingPrompt, calm, base) {
     if (!a) { x.fillStyle = "rgba(255,255,255,.5)"; x.font = `${13 * d}px system-ui`; x.fillText(T(V.model ? "lese den Aufbau des Modells …" : "wartet auf die erste Antwort …"), 16 * d, h / 2); return; }
     const { n, left, right, topY, bottomY, H, barWidth, lx } = layout(a, w, h, d);   // same geometry as the inspector (mouse hit test)
@@ -354,17 +288,18 @@
       for (const t of V.pulse) { const f = (now - t.tz) / t.duration; if (f >= -0.02 && f <= 1.25) pulses.push([t, f]); }
       const glow = new Float32Array(n);
       if (calm) { if (pulses.length) glow.fill(0.5); }   // reduced motion: all layers calmly highlighted while tokens are produced
-      else for (const [, f] of pulses) { const pos = f * (n + 1) - 0.5; for (let i = Math.max(0, Math.floor(pos - 2)); i <= Math.min(n - 1, Math.ceil(pos + 2)); i++) glow[i] = Math.max(glow[i], Math.max(0, 1 - Math.abs(i - pos) / 1.6)); }
+      else for (const [, f] of pulses) { const pos = positionAt(a, f); for (let i = Math.max(0, Math.floor(pos - 2)); i <= Math.min(n - 1, Math.ceil(pos + 2)); i++) glow[i] = Math.max(glow[i], Math.max(0, 1 - Math.abs(i - pos) / 1.6)); }
       // prompt phase: all layers read in parallel (real time between request and first token)
       if (readingPrompt) { x.fillStyle = `rgba(255,190,90,${calm ? 0.3 : 0.3 * Math.sin(now * 8) ** 2})`; x.beginPath(); x.roundRect(29 * d, topY, 14 * d, H, 5 * d); x.fill(); }
-      const outputGlow = Math.max(0, ...pulses.map(([, f]) => f > 0.92 && f < 1.15 ? 1 - Math.abs(f - 1.03) * 6 : 0));
+      const outputGlow = Math.max(0, ...pulses.map(([, f]) => { const pos = positionAt(a, f); return pos > n - 0.6 && pos < n + 0.6 ? 1 - Math.abs(pos - n) / 0.6 : 0; }));
       if (outputGlow > 0) { x.fillStyle = `rgba(95,224,160,${0.6 * outputGlow})`; x.beginPath(); x.roundRect(w - 37 * d, topY, 14 * d, H, 5 * d); x.fill(); }
       for (let i = 0; i < n; i++) {
         const g = glow[i] + (readingPrompt ? (calm ? 0.5 : 0.35 + 0.25 * Math.sin(now * 6 + i * 0.3)) : 0);
         if (g > 0.05) drawLayer(x, a, i, Math.min(1, g), lx(i), barWidth, topY, H, maxParams, d, true);
       }
       if (!calm) for (const [t, f] of pulses) {   // pulses: dot in the residual stream, color by probability (thinking tokens violet); halo instead of an expensive shadowBlur
-        const xx = 36 * d + (w - 66 * d) * Math.min(1, Math.max(0, f)), alpha = f > 1 ? Math.max(0, 1 - (f - 1) * 4) : 1;
+        const pos = positionAt(a, f), xFor = (p) => p < 0 ? 36 * d + (lx(0) - 36 * d) * (p + 0.5) / 0.5 : p <= n - 1 ? lx(p) : lx(n - 1) + (w - 30 * d - lx(n - 1)) * Math.min(1.3, p - (n - 1));
+        const xx = xFor(Math.max(-0.5, pos)), alpha = f > 1 ? Math.max(0, 1 - (f - 1) * 4) : 1;
         x.fillStyle = t.thinking ? COLOR.reasoning : probabilityColor(pct(t.logprob ?? 0));
         x.globalAlpha = alpha * 0.25; x.beginPath(); x.arc(xx, topY + H / 2, 10 * d, 0, 7); x.fill();
         x.globalAlpha = alpha; x.beginPath(); x.arc(xx, topY + H / 2, 4.5 * d, 0, 7); x.fill(); x.globalAlpha = 1;
@@ -408,7 +343,8 @@
   function drawLayer(x, a, i, g, middle, barWidth, topY, H, maxParams, d, glowing) {
     {
       const s = a.layers[i], p = s.parameters, mixParams = (p.attention || 0) + (p.ssm || 0), ffn = p.ffn || 0, total = mixParams + ffn || 1;
-      const hs = H * (0.55 + 0.45 * total / maxParams), y0 = topY + (H - hs) / 2, mixHeight = hs * (mixParams / total), xx = middle - barWidth / 2;
+      const hs = H * Math.max(0.04, total / maxParams),   // height proportional to the real parameter count
+        y0 = topY + (H - hs) / 2, mixHeight = hs * (mixParams / total), xx = middle - barWidth / 2;
       x.globalAlpha = 0.38 + 0.62 * Math.min(1, g);
       x.fillStyle = COLOR[s.kind] || COLOR.attention; x.beginPath(); x.roundRect(xx, y0, barWidth, mixHeight - 1 * d, 3 * d); x.fill();
       // heads as stripes (real count), KV groups lighter
@@ -442,7 +378,7 @@
   const PARAM_GROUP = { attention: "Attention", ssm: "Zustand (SSM)", ffn: "Feed-Forward", norm: "Normierung", other: "Sonstiges" };
 
   function hitAt(ev) {
-    const a = V.architectures[V.model]; if (!a || V.view !== "layers") return null;
+    const a = V.architectures[V.model]; if (!a) return null;
     const c = V.canvas, d = window.devicePixelRatio || 1, r = c.getBoundingClientRect();
     const px = (ev.clientX - r.left) * (c.width / r.width), py = (ev.clientY - r.top) * (c.height / r.height);
     const L = layout(a, c.width, c.height, d);
@@ -461,9 +397,7 @@
   function inspectorEvents() {
     const c = V.canvas;
     c.addEventListener("pointermove", (ev) => {
-      if (V.view === "decisions") { const r = c.getBoundingClientRect(); V.decisionHover = { x: (ev.clientX - r.left) * (c.width / r.width), y: (ev.clientY - r.top) * (c.height / r.height) }; V.decisionsDirty = true; wake(); return; }
       if (ev.pointerType === "mouse" && !V.pinned) select(hitAt(ev)); });
-    c.addEventListener("pointerleave", () => { if (V.decisionHover) { V.decisionHover = null; V.decisionsDirty = true; } });
     c.addEventListener("pointerleave", (ev) => { if (ev.pointerType === "mouse" && !V.pinned) select(null); });
     c.addEventListener("click", (ev) => { const t = hitAt(ev); if (t == null || (V.pinned && t === V.selection)) select(null, false); else select(t, true); });
     c.addEventListener("keydown", (ev) => {
