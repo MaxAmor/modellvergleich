@@ -165,7 +165,7 @@ def _drop_truncated(document: dict, ids: set, modes) -> int:
 def _live_start(model: str) -> None:
     """Live values for the progress card: what the current model is doing and how it goes."""
     threading.Thread(target=_preload_architecture, args=(model,), daemon=True).start()
-    JOB["live"] = {"model": model, "phase": "laedt", "answers": 0, "correct": 0, "tokens": 0, "gen_seconds": 0.0, "seconds": 0.0, "history": [], "last": None}
+    JOB["live"] = {"model": model, "phase": "laedt", "answers": 0, "correct": 0, "judged": 0, "tokens": 0, "gen_seconds": 0.0, "seconds": 0.0, "history": [], "last": None}
 
 
 def _preload_architecture(model: str) -> None:
@@ -183,6 +183,7 @@ def _record_live(result: dict, ok: bool | None, title: str, extra: str = "") -> 
     live["phase"] = "antwortet"
     live["answers"] = live.get("answers", 0) + 1
     live["correct"] = live.get("correct", 0) + bool(ok)
+    live["judged"] = live.get("judged", 0) + (ok is not None)   # answers with a verdict – the denominator of "correct"
     live["tokens"] = live.get("tokens", 0) + tokens
     live["gen_seconds"] = live.get("gen_seconds", 0) + gen_seconds
     live["seconds"] = live.get("seconds", 0) + seconds

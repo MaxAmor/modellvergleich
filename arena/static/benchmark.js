@@ -407,7 +407,7 @@ function livePart(job) {
   const fresh = job.live && job.live.model === job.model ? job.live : null;
   const lv = fresh && fresh.answers ? fresh : { model: job.model, answers: 0, history: [], tokens: 0, seconds: 0, correct: 0 };
   const loading = !lv.answers;
-  const l = lv.last || {}, withVerdict = lv.history.filter((v) => v != null).length;
+  const l = lv.last || {}, withVerdict = lv.judged ?? lv.history.filter((v) => v != null).length;   // all judged answers, not only the last 40
   const value = (caption, main, secondary, tip) => el("div", { class: "progress-value", title: tip || "" }, el("small", {}, caption), el("b", {}, main), secondary ? el("span", {}, secondary) : "");
   return el("div", { class: "progress-live" },
     el("div", { class: "progress-values" },
