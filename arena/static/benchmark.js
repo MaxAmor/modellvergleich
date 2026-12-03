@@ -194,12 +194,18 @@ function runTable(l) {
 const RANKING_GROUPS = { direct: { name: "Direkt", modes: ["direct", "blind"] }, reasoning: { name: "Mit Reasoning", modes: ["reasoning"] },
   with_tools: { name: "Mit Werkzeugen", modes: ["tools", "with_tools"] }, with_solution: { name: "Mit Musterlösung", modes: ["with_solution"] }, with_image: { name: "Mit Bild", modes: ["with_image"] } };
 // available modes (from all results) → chosen group and its modes + toggle
-function rankingGroup(allModes) {
-  const available = Object.keys(RANKING_GROUPS).filter((g) => RANKING_GROUPS[g].modes.some((m) => allModes.has(m)));
-  const g = available.includes(bench.rankingMode) ? bench.rankingMode : available[0] || "direct";
+// withBest (overall ranking only): "Bester Modus" = per model and dataset its best mode – shown when there are at least two modes
+const BEST_GROUP = { name: "Bester Modus", best: true };
+function rankingGroup(allModes, withBest = false) {
+  const available = Object.keys(RANKING_GROUPS).filter((g) => g !== "best" && RANKING_GROUPS[g].modes.some((m) => allModes.has(m)));
+  if (withBest && available.length > 1) {
+    available.unshift("best");
+    RANKING_GROUPS.best = { ...BEST_GROUP, modes: available.slice(1).flatMap((k) => RANKING_GROUPS[k].modes) };
+  }
+  const g = available.includes(bench.rankingMode) ? bench.rankingMode : available.find((k) => k !== "best") || "direct";
   const toggle = available.length > 1 ? el("span", { class: "ranking-mode", role: "group", "aria-label": "Modus der Rangliste" }, available.map((k) => el("button", {
-    class: "chip" + (k === g ? " on" : ""), title: "Rangliste für diesen Modus", onclick: () => { bench.rankingMode = k; try { localStorage.setItem("mv-ranking-mode", k); } catch {} renderBenchmark(); } }, RANKING_GROUPS[k].name))) : null;
-  return { g, modes: RANKING_GROUPS[g].modes, toggle };
+    class: "chip" + (k === g ? " on" : ""), "aria-pressed": String(k === g), title: k === "best" ? "Je Modell und Datensatz der Modus mit der höchsten Trefferquote" : "Rangliste für diesen Modus", onclick: () => { bench.rankingMode = k; try { localStorage.setItem("mv-ranking-mode", k); } catch {} renderBenchmark(); } }, RANKING_GROUPS[k].name))) : null;
+  return { g, modes: RANKING_GROUPS[g].modes, best: !!RANKING_GROUPS[g].best, toggle };
 }
 const missingBadge = (g) => el("span", { class: "badge partial", title: `In diesem Datensatz nicht im Modus „${RANKING_GROUPS[g].name}“ gerechnet` }, "nicht gerechnet");
 /* profiles of the installed models (size, capabilities) for the picker */
@@ -344,8 +350,8 @@ function renderBenchmark() {
     const noThinking = withQuestions && bench.questionModes.has("reasoning")
       ? [...bench.selected].filter((tag) => MODEL_INFO[tag] && !(MODEL_INFO[tag].capabilities || []).includes("thinking")) : [];
     if (noThinking.length) L.push(el("div", { class: "box warn", style: "margin-top:12px;font-size:13.5px" },
-      `Ohne Reasoning-Modus (laut Ollama): ${noThinking.map(modelName).join(", ")} – „Mit Reasoning“ wird für ${noThinking.length === 1 ? "dieses Modell" : "diese Modelle"} übersprungen. `
-      + "Bei Modellen von Hugging Face fehlt diese Angabe oft, obwohl das Modell denken kann – die Version aus der Ollama-Bibliothek hat sie meist."));
+      `Ohne Reasoning-Schalter (laut Ollama): ${noThinking.map(modelName).join(", ")}. Der Lauf prüft mit einer Testfrage, ob ${noThinking.length === 1 ? "das Modell" : "die Modelle"} von sich aus denken – `
+      + "dann läuft „Mit Reasoning“ ohne Schalter mit, sonst wird es übersprungen. Bei Modellen von Hugging Face fehlt der Schalter oft, die Version aus der Ollama-Bibliothek hat ihn meist."));
     const n = bench.selected.size, questionsOnly = !withGrading, modeCount = questionsOnly ? bench.questionModes.size : bench.gradingModes.size;
     const count = chosenDatasets.reduce((a, d) => a + n * (isQuestionDataset(d) ? bench.questionModes.size : bench.gradingModes.size) * d.answers, 0);
     L.push(el("div", { class: "pick-sum" }, n && modeCount ? [el("b", {}, count.toLocaleString(locale())), multiple ? ` Antworten · ${n} Modell${n === 1 ? "" : "e"} × ${chosenDatasets.length} Datensätze` : questionsOnly ? ` Antworten · ${n} × ${modeCount > 1 ? modeCount + " × " : ""}${ds.answers} Fragen` : ` Bewertungen · ${n} × ${modeCount} × ${ds.answers}`]
@@ -447,10 +453,10 @@ async function renderRankingOverall(list) {
     if (state.tab !== "tab-benchmark") return;
     return renderBenchmark();
   }
-  const grouping = rankingGroup(new Set(list.flatMap((d) => (bench.overall.data[d.id]?.results || []).flatMap((x) => Object.keys(x.modes || {})))));
-  const value = (x) => {   // accuracy in the chosen mode (a dataset has at most one matching mode per group)
-    const v = grouping.modes.map((k) => x.modes[k]?.summary?.accuracy).filter((t) => t != null);
-    return v.length ? v[0] : null;
+  const grouping = rankingGroup(new Set(list.flatMap((d) => (bench.overall.data[d.id]?.results || []).flatMap((x) => Object.keys(x.modes || {})))), true);
+  const pickMode = (x) => {   // the mode that counts: the chosen one (at most one per group), or with "Bester Modus" the best
+    const v = grouping.modes.filter((k) => x.modes[k]?.summary?.accuracy != null);
+    return grouping.best ? v.sort((a, b) => x.modes[b].summary.accuracy - x.modes[a].summary.accuracy)[0] : v[0];
   };
   const table = {};   // model → { datasetId: cell }
   for (const d of list) {
@@ -458,7 +464,9 @@ async function renderRankingOverall(list) {
     for (const x of results) {
       const modes = grouping.modes.filter((k) => x.modes[k]);
       if (!modes.length && !x.load_error) continue;
-      (table[x.model] ||= {})[d.id] = { value: x.load_error ? null : value(x), partial: !x.finished_at, loadError: x.load_error, ...tokensOf(x.modes, modes) };
+      const mode = pickMode(x);
+      (table[x.model] ||= {})[d.id] = { value: x.load_error || !mode ? null : x.modes[mode].summary.accuracy, mode, partial: !x.finished_at, loadError: x.load_error,
+        ...tokensOf(x.modes, grouping.best ? (mode ? [mode] : []) : modes) };
     }
   }
   const rows = Object.entries(table).map(([tag, perDataset]) => {
@@ -475,10 +483,11 @@ async function renderRankingOverall(list) {
     rows.map((z, i) => el("tr", { class: z.loadError && !z.n ? "row-dimmed" : "" }, el("td", {}, z.n === list.length ? String(i + 1) : "–"),
       modelCell(z, grouping.g, z.n < list.length ? el("span", { class: "badge partial", title: "Nicht auf allen gewählten Datensätzen gerechnet – Durchschnitt nur über die vorhandenen" }, `${z.n} von ${list.length}`) : null),
       accuracyCell(z.average, maxAccuracy),
-      ...list.map((d) => { const c = z.perDataset[d.id]; return el("td", { title: c?.loadError || (c?.partial ? "unvollständig" : "") }, c?.loadError ? "lädt nicht" : c ? formatPercent(c.value) + (c.partial ? "*" : "") : "–"); }), tokensCell(z), tokPerSecondCell(z)))));
+      ...list.map((d) => { const c = z.perDataset[d.id]; return el("td", { title: c?.loadError || (c?.partial ? "unvollständig" : "") }, c?.loadError ? "lädt nicht" : c ? [formatPercent(c.value) + (c.partial ? "*" : ""),
+        grouping.best && c.mode ? el("span", { class: "best-mode", title: "Bester Modus in diesem Datensatz" }, MODES[c.mode]?.name || c.mode) : null] : "–"); }), tokensCell(z), tokPerSecondCell(z)))));
   if (grouping.toggle) header.append(grouping.toggle);
   header.append(totalTokens(rows));
-  showRanking(header, tab, rankingNote(`Modus „${RANKING_GROUPS[grouping.g].name}“: je Datensatz die Trefferquote in diesem Modus, Token und Tempo ebenfalls nur aus diesem Modus. Ø gesamt = Durchschnitt über die Datensätze, jeder zählt gleich. Platz nur für Modelle, die alle gewählten Datensätze gerechnet haben. * = unvollständig.`));
+  showRanking(header, tab, rankingNote(grouping.best ? "Bester Modus: je Modell und Datensatz die höchste Trefferquote über alle gerechneten Modi (welcher es war, steht klein darunter); Token und Tempo aus genau diesem Modus. Ø gesamt = Durchschnitt über die Datensätze, jeder zählt gleich. Modelle ohne Reasoning- oder Werkzeug-Läufe haben weniger Chancen – das ist gewollt: es zeigt, was mit dem Modell erreichbar ist. * = unvollständig." : `Modus „${RANKING_GROUPS[grouping.g].name}“: je Datensatz die Trefferquote in diesem Modus, Token und Tempo ebenfalls nur aus diesem Modus. Ø gesamt = Durchschnitt über die Datensätze, jeder zählt gleich. Platz nur für Modelle, die alle gewählten Datensätze gerechnet haben. * = unvollständig.`));
 }
 /* building blocks shared by the three ranking tables */
 const rankingHeader = (title, subtitle, ...extra) => el("div", { style: "display:flex;align-items:baseline;gap:12px;margin-bottom:10px;flex-wrap:wrap" },

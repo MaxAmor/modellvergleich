@@ -706,8 +706,15 @@ select option:has(.opt-av) > span:last-child, select selectedcontent > span:last
 .run-tab .nm{flex-wrap:wrap;row-gap:3px;max-width:380px}   /* badges wrap instead of widening the table */
 .run-tab .nm-header{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
 @media (max-width:700px){.run-numbers{margin-left:0;width:100%}.run-params,.run-content{margin-left:0}}
-.ranking-mode{display:inline-flex;gap:4px;flex-wrap:wrap}.ranking-mode .chip{font-size:12px;padding:3px 10px;border-radius:999px;border:1px solid var(--linie);background:var(--glas-2);color:var(--ink-2);cursor:pointer}
-.ranking-mode .chip.on{background:var(--ink);color:#fff;border-color:transparent}
+/* mode switch of the ranking: the same glass pill as "Gesamt | Läufe" */
+.ranking-mode{display:inline-flex;flex-wrap:wrap;gap:2px;padding:3px;border-radius:999px;align-self:center;
+  background:rgba(20,30,60,.06);box-shadow:inset 0 1px 2px rgba(20,30,60,.08),0 1px 0 rgba(255,255,255,.7)}
+.ranking-mode .chip{border:0;background:transparent;font-size:12.5px;font-weight:700;padding:5px 13px;border-radius:999px;color:var(--ink-3);cursor:pointer;
+  transition:background .15s,color .15s,box-shadow .15s}
+.ranking-mode .chip:hover:not(.on){color:var(--ink);background:rgba(255,255,255,.55)}
+.ranking-mode .chip.on{color:var(--ink);background:linear-gradient(180deg,#fff,rgba(255,255,255,.82));
+  box-shadow:0 1px 4px rgba(20,30,60,.14),inset 0 1px 0 #fff}
+.ranking .best-mode{display:block;font-size:10.5px;font-weight:600;color:var(--ink-3);margin-top:1px;white-space:nowrap}
 .badge.thinks-always{background:rgba(160,124,255,.16);color:#6a3fd1;cursor:help}
 .badge.cut{background:var(--warn-bg);color:#7a5200;cursor:help}
 tr.row-dimmed td{opacity:.75}
