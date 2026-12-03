@@ -96,7 +96,8 @@ table.ranking{width:100%;border-collapse:collapse;font-size:15px;font-variant-nu
 .bar{display:inline-flex;align-items:center;gap:8px;justify-content:flex-end}
 .bar i{display:inline-block;height:8px;border-radius:4px;background:var(--good)}
 .remove{border:0;background:none;cursor:pointer;color:var(--ink-3);padding:2px 4px}
-.remove:hover{color:var(--crit)}
+.remove:hover:not(:disabled){color:var(--crit)}
+.remove:disabled{cursor:not-allowed;color:var(--ink-4,#c3c9d4)}
 /* chat */
 .chat{display:flex;flex-direction:column;height:calc(100vh - 150px);min-height:520px;padding:0;overflow:hidden}
 .history{flex:1;overflow-y:auto;padding:20px 22px;display:flex;flex-direction:column;gap:14px}
