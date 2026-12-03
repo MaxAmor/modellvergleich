@@ -249,6 +249,7 @@ def _run_model(dataset_id: str, model: str, modes: tuple, make_strategy: Callabl
                 document.setdefault("notes", {})[mode] = note
                 JOB["done"] += len(strategy.items_for(mode))
                 continue
+            (document.get("notes") or {}).pop(mode, None)   # an old "skipped" note no longer applies (e.g. the model thinks by itself)
             answers = document["modes"].setdefault(mode, {})
             JOB["mode"] = mode
             for item in strategy.items_for(mode):
