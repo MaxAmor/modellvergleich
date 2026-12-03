@@ -265,7 +265,7 @@
     V.last = k ? a.tokens[k - 1] : null; if (!V.last) V.candidates.replaceChildren();
     r.k = k; V.phase = phaseAt(a, at);
     V.pulse = a.tokens.slice(Math.max(0, k - 40), k).filter((tk) => tk.tz + tk.duration + 0.6 > at);
-    V.layersDirty = true; V.dirty = 3; drawTrack(true); wake();
+    V.layersDirty = true; V.dirty = 3; updateBar(now); wake();
   }
   function stepReplay(now) {
     const r = V.replay, a = r.answer, dt = Math.min(0.25, now - (r.lastNow ?? now)); r.lastNow = now;
