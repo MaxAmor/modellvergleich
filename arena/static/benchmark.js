@@ -217,6 +217,19 @@ function loadModelInfo(installedList) {
     .catch(() => {}).finally(() => { modelInfoLoading = false; installedList.forEach((t) => MODEL_INFO[t] ||= {}); });
 }
 const CAPABILITIES = [["vision", "image", "liest Bilder"], ["thinking", "brain", "kann denken (Reasoning)"], ["tools", "wrench", "kann Werkzeuge aufrufen"]];
+/* no run known: look every 5 s (only while the page is visible) whether one started or resumed – e.g. from another device or
+   after the server was restarted with an update – and show it without a reload */
+function watchForRun() {
+  if (bench.watch) return;
+  bench.watch = setInterval(async () => {
+    if (document.hidden || state.benchmark?.job?.running) return;
+    const j = await api("api/benchmark?job=1").catch(() => null);
+    if (!j?.job?.running) return;
+    clearInterval(bench.watch); bench.watch = null;
+    await loadDatasets(); bench.overall.stale = true;
+    if (state.tab === "tab-benchmark") renderBenchmark();
+  }, 5000);
+}
 /* only replace when the content changed – otherwise hover, logos and scrollbar flicker on every poll (every 3 s during a run) */
 function replaceIfChanged(box, ...children) {
   const updated = el("div", {}, ...children), html = updated.innerHTML;
@@ -241,6 +254,7 @@ function renderBenchmark() {
     bench.stopping = false;
   }
   if (job.running) bench.timer = setTimeout(async () => { await loadDatasets(); bench.overall.stale = true; if (state.tab === "tab-benchmark") renderBenchmark(); }, job.stopping || bench.stopping ? 1000 : 3000);
+  else watchForRun();
   $("#tab-benchmark .two-cols").classList.toggle("single", !ds);
   if (!ds) { $("#bench-side").replaceChildren(noDatasetHint()); replaceIfChanged($("#bench-ranking")); return; }
   const installedList = state.status.models || [], L = [];

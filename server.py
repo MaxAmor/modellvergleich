@@ -580,6 +580,8 @@ def post_hf_download(request: Request) -> dict:
 
 # ---------------------------------------------------------------- benchmark, datasets, results, runs
 def get_benchmark(request: Request) -> dict:
+    if request.arg("job") == "1":   # only the job state – cheap, for pages that wait for a run started elsewhere
+        return {"job": benchmark.job_status()}
     dataset = request.arg("dataset", datasets.DEMO_ID)
     try:
         results = benchmark.results(dataset)
