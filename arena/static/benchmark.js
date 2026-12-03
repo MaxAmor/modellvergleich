@@ -129,7 +129,7 @@ async function renderRuns() {
 }
 // delete a whole run or one model's answers from it (after asking), then refresh; false if cancelled
 async function deleteRunAnswers(question, body) {
-  if (!confirm(question)) return false;
+  if (!await ask(question, { title: "Antworten löschen?", okText: "Löschen", danger: true })) return false;
   try { const r = await api("api/runs/delete", body); toast(`${(r.deleted || 0).toLocaleString(locale())} Antworten gelöscht`); } catch (e) { toast(e.message); }
   await afterResultsDeleted();
   return true;
@@ -347,8 +347,9 @@ function renderBenchmark() {
       el("button", { class: "btn primary", style: "width:100%;justify-content:center;margin-top:8px;padding:11px", disabled: !n || !modeCount || !state.status.ok,
         html: ic("trophy") + (bench.recompute ? (n > 1 ? `${n} Modelle komplett neu rechnen` : "Komplett neu rechnen") : n > 1 ? `${n} Modelle antreten lassen` : n ? "Modell antreten lassen" : "Modelle antreten lassen"),
         onclick: async (ev) => {
-          if (bench.recompute && !confirm(`Die vorhandenen Ergebnisse von ${n} Modell${n === 1 ? "" : "en"} in ${chosenDatasets.length} Datensatz${chosenDatasets.length === 1 ? "" : "en"} (gewählte Modi) werden gelöscht und komplett neu gerechnet. Fortfahren?`)) return;
-          ev.currentTarget.disabled = true; bench.message = null;
+          const button = ev.currentTarget;   // gone after an await
+          if (bench.recompute && !await ask(`Die vorhandenen Ergebnisse von ${n} Modell${n === 1 ? "" : "en"} in ${chosenDatasets.length} Datensatz${chosenDatasets.length === 1 ? "" : "en"} (gewählte Modi) werden gelöscht und komplett neu gerechnet. Fortfahren?`, { title: "Komplett neu rechnen?", okText: "Neu rechnen", danger: true, icon: "trophy" })) return;
+          button.disabled = true; bench.message = null;
           const useGrader = chosenDatasets.some(needsGrader) ? graderOn() : undefined;
           try { await api("api/benchmark/start", { datasets: chosenDatasets.map((d) => d.id), models: [...bench.selected], modes: [...bench.gradingModes, ...bench.questionModes], recompute: !!bench.recompute, limits: bench.limits, use_grader: useGrader }); bench.recompute = false; bench.overall.key = ""; } catch (e) { bench.message = e.message; }
           await loadDatasets(); renderBenchmark(); } }),

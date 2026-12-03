@@ -123,8 +123,8 @@ async function renderModelsTab() {
         action("chat", "Im Chat testen", () => { chat.mode = "single"; chat.model = m.tag; localStorage.setItem("mv-chat-model", m.tag); showTab("tab-chat"); }),
         action("trophy", "Im Benchmark auswählen", () => { bench.selected.add(m.tag); localStorage.setItem("mv-models", JSON.stringify([...bench.selected])); showTab("tab-benchmark"); }),
         state.settings.manage_models ? action("trash", "Löschen", async () => {
-          if (!confirm(`${modelName(m.tag)} löschen? Die Modelldatei wird aus Ollama entfernt.`)) return;
-          try { await api("api/models/delete", { model: m.tag }); await loadStatus(); renderModelsTab(); } catch (err) { alert(err.message); } }, "remove") : null));
+          if (!await ask(`${modelName(m.tag)} löschen? Die Modelldatei wird aus Ollama entfernt.`, { title: "Modell löschen?", okText: "Löschen", danger: true })) return;
+          try { await api("api/models/delete", { model: m.tag }); await loadStatus(); renderModelsTab(); } catch (err) { notice(err.message, "Löschen fehlgeschlagen"); } }, "remove") : null));
   }));  filterModels();
 }
 

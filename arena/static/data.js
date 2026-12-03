@@ -345,7 +345,7 @@ async function renderData() {
         onclick: (ev) => { ev.stopPropagation(); removeDataset(d); } })
         : [el("span", { class: "pill", style: "margin-left:auto" }, "mitgeliefert"),
            el("button", { class: "ds-remove", style: "margin-left:4px", title: "Demo-Datensatz entfernen (lässt sich jederzeit wieder laden)", "aria-label": "Demo-Datensatz entfernen", html: ic("trash"),
-             onclick: (ev) => { ev.stopPropagation(); if (confirm("Demo-Datensatz entfernen? Du kannst ihn unter „Datensatz hinzufügen“ jederzeit wieder laden.")) setDemo(false); } })]),
+             onclick: async (ev) => { ev.stopPropagation(); if (await ask("Demo-Datensatz entfernen? Du kannst ihn unter „Datensatz hinzufügen“ jederzeit wieder laden.", { title: "Demo-Datensatz entfernen?", okText: "Entfernen", danger: true })) setDemo(false); } })]),
       el("small", {}, d.error ? "Fehler: " + d.error : isQuestionDataset(d) ? `${d.tasks} Fragen` + (d.subjects.length > 3 ? ` · ${d.subjects.length} Themen` : d.subjects.length ? " · " + d.subjects.join(", ") : "") : `Bewerten · ${d.subjects.join(", ")} · ${d.tasks} Aufgaben · ${d.answers} Antworten`)))) : el("p", { class: "small" }, "Noch keiner – zieh oben deine Dateien hinein.")
   ].filter(Boolean));
   const right = $("#data-main");

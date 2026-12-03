@@ -30,6 +30,27 @@ const P = { arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>', gear: '<circle cx="12" c
   trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
   scale: '<path d="M12 3v18M7 21h10M5 7h14M5 7l-3 6a3 3 0 0 0 6 0zM19 7l-3 6a3 3 0 0 0 6 0z"/>', file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>', plus: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>' };
 const ic = (n) => `<svg class="i" viewBox="0 0 24 24">${P[n] || ""}</svg>`;
+// In-app confirmation (instead of the browser's confirm/alert): glass dialog, resolves true (confirmed) or false.
+// danger: red confirm button and the focus starts on "Abbrechen"; without cancelText it is a notice with one button.
+function ask(text, { title = "Bist du sicher?", okText = "OK", cancelText = "Abbrechen", danger = false, icon = danger ? "trash" : null } = {}) {
+  return new Promise((resolve) => {
+    const dlg = el("dialog", { class: "ask-window" + (danger ? " danger" : ""), "aria-labelledby": "ask-title" });
+    const done = (value) => { if (!dlg.open) return; dlg.close(); dlg.remove(); resolve(value); };
+    const ok = el("button", { class: "btn " + (danger ? "danger" : "primary"), onclick: () => done(true) }, okText);
+    const cancel = cancelText ? el("button", { class: "btn", onclick: () => done(false) }, cancelText) : null;
+    dlg.append(
+      icon ? el("span", { class: "ask-icon", html: ic(icon) }) : null,
+      el("h2", { id: "ask-title" }, title),
+      el("p", {}, text),
+      el("div", { class: "ask-actions" }, cancel, ok));
+    dlg.addEventListener("cancel", (ev) => { ev.preventDefault(); done(false); });   // Esc
+    dlg.addEventListener("click", (ev) => { if (ev.target === dlg) done(false); });   // click on the backdrop
+    document.body.append(dlg);
+    dlg.showModal();
+    (danger && cancel ? cancel : ok).focus();
+  });
+}
+const notice = (text, title = "Hinweis") => ask(text, { title, cancelText: null });
 document.querySelectorAll("[data-icon]").forEach((e) => e.outerHTML = ic(e.dataset.icon));
 async function api(path, body) {
   const r = await fetch(path, body === undefined ? { cache: "no-store" } : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
