@@ -323,6 +323,9 @@
         if (V.replay) { V.replay.speed = v; V.replay.lastNow = now; }
         updateBar(now);
       } });
+    V.speedRange.addEventListener("pointerdown", () => { V.speedDragging = true; });
+    V.speedRange.addEventListener("pointerup", () => { V.speedDragging = false; });
+    V.speedRange.addEventListener("pointercancel", () => { V.speedDragging = false; });
     V.speedLabel = el("span", { class: "mv-speed-val" });
     V.speedBtn = el("label", { class: "mv-pspeed" }, V.speedRange, V.speedLabel);
     V.track = el("canvas", { class: "mv-track", tabindex: 0, role: "slider", "aria-label": "Zeitleiste dieser Antwort – ziehen oder tippen zum Zurückspulen, Pfeiltasten ±2 s" });
@@ -365,8 +368,9 @@
   function updateBar(now) {
     if (!V.playBtn) return;
     const r = V.replay, a = r?.answer || V.current, playing = !r || r.playing;
-    V.playBtn.classList.toggle("paused", !playing); V.playBtn.innerHTML = playing ? "<svg viewBox=\"0 0 24 24\"><path d=\"M7 5h3.5v14H7zM13.5 5H17v14h-3.5z\"/></svg>" : "<svg viewBox=\"0 0 24 24\"><path d=\"M7 4.5v15l12.5-7.5z\"/></svg>";
-    const speed = r?.speed ?? 1; V.speedLabel.textContent = formatNumber(speed, speed < 1 ? 2 : 0) + "×"; if (document.activeElement !== V.speedRange) V.speedRange.value = speed;
+    // only touch the icon when it changes – replacing it under a finger or cursor swallowed the click
+    if (V.playBtn._playing !== playing) { V.playBtn._playing = playing; V.playBtn.classList.toggle("paused", !playing); V.playBtn.setAttribute("aria-pressed", String(!playing)); V.playBtn.innerHTML = playing ? "<svg viewBox=\"0 0 24 24\"><path d=\"M7 5h3.5v14H7zM13.5 5H17v14h-3.5z\"/></svg>" : "<svg viewBox=\"0 0 24 24\"><path d=\"M7 4.5v15l12.5-7.5z\"/></svg>"; }
+    const speed = r?.speed ?? 1; V.speedLabel.textContent = formatNumber(speed, speed < 1 ? 2 : 0) + "×"; if (!V.speedDragging && document.activeElement !== V.speedRange) V.speedRange.value = speed;
     V.liveBtn.classList.toggle("on", !r);
     if (a) {
       const i = V.answers.indexOf(a), t = r ? r.t : now - a.start, total = answerEnd(a, now) - a.start;

@@ -868,3 +868,4 @@ tr.row-dimmed td{opacity:.75}
 .mv-pspeed{flex:none;display:flex;align-items:center;gap:6px;padding:0 4px}
 .mv-pspeed input{width:72px;accent-color:#ffd36b;cursor:pointer}
 .mv-speed-val{font:11.5px var(--mono,ui-monospace,monospace);color:rgba(232,237,248,.75);min-width:36px}
+.mv-pbtn *{pointer-events:none}
