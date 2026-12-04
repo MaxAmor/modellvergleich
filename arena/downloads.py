@@ -23,6 +23,16 @@ MANIFEST_TIMEOUT_S = 8
 PULL_TIMEOUT_S = 3600
 MANIFEST_LIMIT_BYTES = 1_000_000
 SPEED_SMOOTHING = 0.8
+# Ollama loads a model in parallel parts; towards the end often a single part hangs on a slow connection and the whole
+# download crawls. Restarting the pull keeps the finished parts and opens fresh connections.
+STALL_WINDOW_S = 45              # judge the speed over this window
+STALL_FACTOR = 0.15              # restart when the window speed falls below 15 % of the best speed so far …
+STALL_MIN_SHARE = 0.5            # … once at least half is loaded (at the start the speed is still ramping up)
+STALL_RESTARTS = 4               # at most this many restarts per download
+
+
+class Stalled(Exception):
+    """The download crawls – start it again (Ollama keeps the parts already loaded)."""
 
 WAITING, RUNNING, FINISHED, FAILED, CANCELLED = "wartet", "laeuft", "fertig", "fehler", "abgebrochen"
 ACTIVE = (WAITING, RUNNING)
@@ -146,9 +156,14 @@ def _run(state: dict) -> None:
         if state["cancel"]:
             return
         state["status"] = RUNNING
-        for attempt in range(ATTEMPTS):
+        attempt = restarts = 0
+        while attempt < ATTEMPTS:
             try:
-                _pull(state)
+                _pull(state, restarts < STALL_RESTARTS)
+            except Stalled:
+                restarts += 1
+                state["step"] = f"Download hängt – neu gestartet ({restarts}/{STALL_RESTARTS}), fertige Teile bleiben"
+                continue
             except (OSError, ValueError, RuntimeError) as error:
                 raw = _error_text(error)
                 if state["cancel"]:
@@ -158,6 +173,7 @@ def _run(state: dict) -> None:
                     state["step"] = f"Verbindung unterbrochen – neuer Versuch ({attempt + 2}/{ATTEMPTS}) …"
                     if not _wait_before_retry(state, attempt):
                         return
+                    attempt += 1
                     continue
                 state.update(status=FAILED, error=_readable(raw), detail=raw, ended_at=time.time())
                 return
@@ -179,7 +195,23 @@ def _update_speed(state: dict) -> None:
         state["speed_time"], state["speed_completed"] = now, state["completed"]
 
 
-def _pull(state: dict) -> None:
+def _check_stall(state: dict, now: float) -> None:
+    """Raise Stalled when the speed over the last STALL_WINDOW_S collapsed compared with the best window so far."""
+    history = state.setdefault("history", [])
+    history.append((now, state["completed"]))
+    while len(history) > 2 and now - history[1][0] >= STALL_WINDOW_S:
+        history.pop(0)
+    if now - history[0][0] < STALL_WINDOW_S:
+        return
+    window = (history[-1][1] - history[0][1]) / (now - history[0][0])
+    state["best_speed"] = max(state.get("best_speed") or 0.0, window)
+    total = state.get("total") or 0
+    if total and state["completed"] >= STALL_MIN_SHARE * total and state["completed"] < total and window < STALL_FACTOR * state["best_speed"]:
+        history.clear()
+        raise Stalled()
+
+
+def _pull(state: dict, restart_on_stall: bool = True) -> None:
     request = urllib.request.Request(ollama.ollama_url() + "/api/pull", data=json.dumps({"model": state["model"], "stream": True}).encode(),
                                      headers={"Content-Type": "application/json"})
     state["speed_time"] = None
@@ -199,6 +231,8 @@ def _pull(state: dict) -> None:
                 state["completed"] = sum(done for done, _ in state["parts"].values())
                 state["total"] = max(state.get("full_size") or 0, sum(size for _, size in state["parts"].values()))
                 _update_speed(state)
+                if restart_on_stall:
+                    _check_stall(state, time.time())   # leaving the loop closes the connection – Ollama keeps the loaded parts
             state["step"] = progress.get("status")
 
 

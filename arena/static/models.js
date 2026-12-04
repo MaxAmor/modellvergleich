@@ -13,7 +13,7 @@ function downloadText(d) {
   if (d.status === "done") return "✓ installiert";
   if (d.status === "error") return "Fehler: " + (d.error || "unbekannt");
   if (d.status === "cancelled") return "abgebrochen";
-  if (d.step && d.step.startsWith("Verbindung unterbrochen")) return d.step;
+  if (d.step && (d.step.startsWith("Verbindung unterbrochen") || d.step.startsWith("Download hängt"))) return d.step;
   if (!d.total) return d.step ? "bereitet vor …" : "startet …";
   const rest = d.seconds_left ? ` · noch ${d.seconds_left >= 90 ? Math.round(d.seconds_left / 60) + " min" : d.seconds_left + " s"}` : "";
   return `${Math.round(d.fraction * 100)} % · ${formatGb(d.completed)} von ${formatGb(d.total)} GB` + (d.speed ? ` · ${formatNumber(d.speed / 1e6)} MB/s` : "") + rest;

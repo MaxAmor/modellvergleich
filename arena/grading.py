@@ -219,6 +219,8 @@ def _grade(model: str, entry: dict, messages: list[dict], think: bool, with_imag
         calls.append(response)
         seconds = round(sum(call["seconds"] - call["load_seconds"] for call in calls), 2)
         output = parse_output(response["text"], entry["max_points"])
+        if not output and response.get("truncated") and not (think and attempt == 0):
+            break   # ran into the token limit (or a loop) without thinking: asking again only repeats that
         if output:
             return {"valid": True, **output, "grade": grade_from_points(output["points"], entry["max_points"]), "attempts": len(calls),
                     "limit": response["limit"], "limit_kind": response["limit_kind"], "seconds": seconds, **ollama.sum_tokens(calls), "raw": response["text"]}

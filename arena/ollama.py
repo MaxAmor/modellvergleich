@@ -53,12 +53,34 @@ def read_http_error(error: urllib.error.HTTPError) -> str:
         error.close()
 
 
+LOOP_WINDOW = 300     # characters at the end of the answer that are checked for a loop
+LOOP_SENTENCE_MAX = 400   # longest repeated sentence/paragraph that is checked
+LOOP_UNIT_MAX = 16    # longest repeated piece that still counts as a loop ("\\\\", "ab ", "| 0 |" …)
+
+
+def is_looping(text: str) -> bool:
+    """The end of the text is one short piece repeated over and over – the model is stuck and will run into the token limit."""
+    tail = text[-LOOP_WINDOW:]
+    if len(tail) == LOOP_WINDOW:
+        for unit in range(1, LOOP_UNIT_MAX + 1):
+            piece = tail[-unit:]
+            if piece.strip() and (piece * (LOOP_WINDOW // unit + 1))[-LOOP_WINDOW:] == tail:
+                return True
+    # whole sentences or paragraphs repeated: the same piece (≥ 20 characters) three times in a row at the end
+    for unit in range(20, min(LOOP_SENTENCE_MAX, len(text) // 3) + 1):
+        piece = text[-unit:]
+        if text[-3 * unit:] == piece * 3 and piece.strip():
+            return True
+    return False
+
+
 def post_stream(path: str, body: dict, timeout: float, think: bool) -> dict:
     """Like post(), but streamed with token probabilities: every token goes straight to the model view.
     Returns the same shape as the non-streamed response (plus `thinking_tokens`)."""
     body = {**body, "stream": True, "logprobs": True, "top_logprobs": model_view.TOP_CANDIDATES}
     request = urllib.request.Request(ollama_url() + path, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
-    content, thoughts, final, thinking_tokens = [], [], {}, 0
+    content, thoughts, final, thinking_tokens, tokens, started = [], [], {}, 0, 0, time.time()
+    tail = ""   # end of the text written so far (loop detection)
     feed = model_view.LIVE
     model_view.answer_started(body["model"], feed.title, think)
     try:
@@ -80,8 +102,13 @@ def post_stream(path: str, body: dict, timeout: float, think: bool) -> dict:
                 for entry in chunk.get("logprobs") or []:
                     model_view.token(entry.get("token", ""), entry.get("logprob"), entry.get("top_logprobs"), is_thinking)
                     thinking_tokens += is_thinking
+                    tokens += 1
                 if chunk.get("done"):
                     final = chunk
+                    break
+                tail = (tail + (message.get("content") or message.get("thinking") or ""))[-3 * LOOP_SENTENCE_MAX:]
+                if tokens % 25 == 0 and is_looping(tail):   # stuck in a loop: stop now instead of at the token limit
+                    final = {"done": True, "done_reason": "loop", "eval_count": tokens, "eval_duration": int((time.time() - started) * 1e9)}
                     break
         if not final:   # stream without a final chunk: connection dropped – never count it as an (empty) answer
             raise ConnectionError("Verbindung zu Ollama abgebrochen, Antwort unvollständig")
@@ -150,7 +177,8 @@ def chat(model: str, messages: list[dict], schema: dict | None = None, think: bo
         "gen_s": round((response.get("eval_duration") or 0) / 1e9, 3),   # pure generation time → tokens per second
         "thinking_tokens": response.get("thinking_tokens"),             # thinking share (only counted when streamed, else None)
         "load_seconds": round((response.get("load_duration") or 0) / 1e9, 2),
-        "truncated": response.get("done_reason") == "length",          # token limit reached, answer may be incomplete
+        "truncated": response.get("done_reason") in ("length", "loop"),  # token limit reached (or stopped in a loop), answer may be incomplete
+        "loop": response.get("done_reason") == "loop",
         "limit": limit, "limit_kind": "reasoning" if think else "direct",
     }
 

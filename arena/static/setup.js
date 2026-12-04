@@ -197,7 +197,7 @@ async function refreshSetupDownloads() {
 }
 function setupDownloadText(d) {
   if (d.status === "waiting") return "wartet – höchstens zwei Downloads gleichzeitig";
-  if (d.step && d.step.startsWith("Verbindung unterbrochen")) return d.step;
+  if (d.step && (d.step.startsWith("Verbindung unterbrochen") || d.step.startsWith("Download hängt"))) return d.step;
   if (!d.total) return "startet …";
   const rest = d.seconds_left ? ` · noch ${d.seconds_left >= 90 ? Math.round(d.seconds_left / 60) + " min" : d.seconds_left + " s"}` : "";
   return `${Math.round(d.fraction * 100)} % · ${formatNumber(d.completed / 1e9)} von ${formatNumber(d.total / 1e9)} GB` + (d.speed ? ` · ${formatNumber(d.speed / 1e6)} MB/s` : "") + rest;
