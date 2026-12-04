@@ -103,7 +103,7 @@ async function renderModelsTab() {
   if (!list.length) { $("#models-list").replaceChildren(el("div", { class: "empty-state", style: "grid-column:1/-1" }, el("b", {}, "Noch keine Modelle"), "Füge dein erstes Modell hinzu – Empfehlungen passend zu deiner Grafikkarte.",
     el("div", { style: "margin-top:14px" }, el("button", { class: "btn primary", onclick: openModelWindow }, "+ Modell hinzufügen")))); return; }
   const header = el("div", { class: "models-row models-title" }, ["Modell", "Größe", "Kontext", "Kann", "Format", ""].map((t) => el("span", {}, t)));
-  const ollamaHintEl = ollamaHint(list.map((m) => m.tag)); if (ollamaHintEl) ollamaHintEl.style.gridColumn = "1/-1";
+  const ollamaHintEl = ollamaHint(list.map((m) => m.tag), true, true); if (ollamaHintEl) ollamaHintEl.style.gridColumn = "1/-1";
   $("#models-list").replaceChildren(...(ollamaHintEl ? [ollamaHintEl] : []), header, ...list.map((m) => {
     const caps = m.capabilities || [], loaded = m.loaded, bits = quantBits(m.quantization);
     const action = (icon, caption, fn, extraClass = "") => el("button", { class: "models-action " + extraClass, title: caption, "aria-label": caption, html: ic(icon), onclick: fn });
@@ -141,11 +141,27 @@ const LOAD_ERROR_TEXT = { needs_update: "braucht ein neueres Ollama", not_chat: 
 const LOAD_ERROR_SHORT = { needs_update: "Ollama-Update nötig", not_chat: "kein Chat-Modell", not_loadable: "lädt nicht", missing: "fehlt" };
 const MODEL_WARNING_TEXT = { superseded: "veraltet", duplicate: "doppelt", outdated: "alt" };
 const loadErrorOf = (tag) => (state.status.load_error || {})[tag] || null;
-function ollamaHint(tags, isOpen = true) {
+function ollamaHint(tags, isOpen = true, updateNote = false) {   // updateNote: also a calm note when merely a newer Ollama exists (Models tab)
   const loadErrors = Object.entries(state.status.load_error || {}).filter(([t]) => !tags || tags.includes(t));
   const needsUpdate = loadErrors.filter(([, x]) => x.kind === "needs_update"), o = state.status.ollama || {};
-  if (!needsUpdate.length) return null;
   const command = (caption, text) => el("div", {}, el("small", {}, caption), el("code", {}, text));
+  const howTo = (open) => el("details", { open }, el("summary", {}, "So aktualisierst du Ollama"),
+    el("div", { class: "ollama-command" }, o.bundled
+      ? [command("Im Ordner der App (mitgeliefertes Ollama):", "docker compose pull ollama && docker compose up -d ollama")]
+      : [command("Linux (auf dem Rechner, auf dem Ollama läuft):", "curl -fsSL https://ollama.com/install.sh | sh"),
+         command("Ollama im Docker-Container:", "docker pull ollama/ollama  # danach den Container neu erstellen"),
+         el("small", {}, "Windows und macOS: Ollama-App → „Restart to update“ oder neu laden von ollama.com/download"),
+         el("small", {}, "Läuft Ollama auf einem anderen Rechner im Netz, dort aktualisieren – die App selbst hat aus Sicherheitsgründen keinen Zugriff darauf.")]));
+  if (!needsUpdate.length) {   // no model needs it: a calm note, dismissable per version
+    if (!updateNote || !o.update || !o.latest) return null;
+    let dismissed = null; try { dismissed = localStorage.getItem("mv-ollama-update-dismissed"); } catch {}
+    if (dismissed === o.latest) return null;
+    const box = el("div", { class: "box info ollama-hint" },
+      el("b", {}, `Ollama ${o.latest} ist verfügbar`), ` – installiert ist ${o.version || "?"}. Neue Modelle brauchen oft die neueste Version.`,
+      howTo(false),
+      el("button", { class: "btn small", onclick: () => { try { localStorage.setItem("mv-ollama-update-dismissed", o.latest); } catch {} box.remove(); } }, "Ausblenden"));
+    return box;
+  }
   const button = el("button", { class: "btn small", title: "Nach dem Update: Modelle erneut laden lassen", onclick: async () => {
     button.disabled = true; button.textContent = "prüft …";
     for (const [t] of needsUpdate) await api("api/models/probe", { model: t }).catch(() => {});
@@ -154,12 +170,7 @@ function ollamaHint(tags, isOpen = true) {
     el("b", {}, needsUpdate.length === 1 ? `${modelName(needsUpdate[0][0])} braucht ein neueres Ollama.` : `${needsUpdate.length} Modelle brauchen ein neueres Ollama.`), " ",
     `Installiert ist Version ${o.version || "?"}` + (o.latest && o.update ? `, die neueste ist ${o.latest}.` : ".") +
     ` Die Architektur ${[...new Set(needsUpdate.map(([, x]) => x.architecture).filter(Boolean))].map((a) => "„" + a + "“").join(", ") || ""} kennt diese Version noch nicht. Nach dem Update prüft die App die Modelle selbst neu.`,
-    el("details", { open: isOpen }, el("summary", {}, "So aktualisierst du Ollama"),
-      el("div", { class: "ollama-command" }, o.bundled
-        ? [command("Im Ordner der App (mitgeliefertes Ollama):", "docker compose pull ollama && docker compose up -d ollama")]
-        : [command("Linux:", "curl -fsSL https://ollama.com/install.sh | sh"),
-           command("Ollama im Docker-Container:", "docker pull ollama/ollama  # danach den Container neu erstellen"),
-           el("small", {}, "Windows und macOS: Ollama-App → „Restart to update“ oder neu laden von ollama.com/download")])),
+    howTo(isOpen),
     state.benchmark?.job?.running ? "" : button);
 }
 const modelHints = (m) => {
