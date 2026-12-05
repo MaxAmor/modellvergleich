@@ -80,7 +80,7 @@ def _entries_of_subject(folder: Path) -> list[dict]:
         for student_answer in task["student_answers"]:
             grading = gradings[student_answer["id"]]
             entries.append({
-                "id": student_answer["id"], "task_id": task["id"], "subject": subject,
+                "id": student_answer["id"], "task_id": task["id"], "subject": subject, "subject_id": str(tasks["meta"].get("subject_id") or ""),
                 "topic": task.get("topic", ""), "task_type": task.get("task_type", ""), "hint": task.get("hint", ""),
                 "grade_level": task.get("grade_level", ""),
                 "task": task_with_figures, "task_text": task["task"],
