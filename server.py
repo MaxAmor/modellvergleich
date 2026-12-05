@@ -30,7 +30,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from arena import (benchmark, catalog, databases, datasets, downloads, grader, grading, hardware, huggingface, imports, load_check,
-                   migration, model_view, ollama, questions, settings, token_total, tools)
+                   migration, model_view, ollama, questions, run_options, settings, token_total, tools)
 
 ROOT = Path(__file__).resolve().parent
 ARENA = ROOT / "arena"
@@ -603,7 +603,12 @@ def post_benchmark_start(request: Request) -> dict:
     limits, use_grader = request.body.get("limits"), request.body.get("use_grader")
     return benchmark.start_run(chosen, models, [str(mode) for mode in (request.body.get("modes") or [])], recompute=request.body.get("recompute") is True,
                                limits=limits if isinstance(limits, dict) else None, use_grader=use_grader if isinstance(use_grader, bool) else None,
-                               resume_run_id=request.text("resume_run_id") or None)
+                               resume_run_id=request.text("resume_run_id") or None,
+                               options=request.body.get("options") if isinstance(request.body.get("options"), dict) else None)
+
+
+def get_run_option_defaults(request: Request) -> dict:
+    return run_options.defaults()
 
 
 def post_benchmark_stop(request: Request) -> dict:
@@ -1098,7 +1103,7 @@ GET_ROUTES: dict[str, Route] = {
     "/api/hf/search": Route(get_hf_search), "/api/hf/files": Route(get_hf_files), "/api/hf/suggestions": Route(get_hf_suggestions),
     "/api/benchmark": Route(get_benchmark),
     "/api/datasets/content": Route(get_dataset_content),
-    "/api/runs": Route(get_runs), "/api/runs/detail": Route(get_run_detail),
+    "/api/runs": Route(get_runs), "/api/benchmark/defaults": Route(get_run_option_defaults), "/api/runs/detail": Route(get_run_detail),
     "/api/grader/status": Route(get_grader_status),
     "/api/model-view/live": Route(get_model_view_live), "/api/model-view/architecture": Route(get_model_view_architecture),
     "/api/import/kaggle/templates": Route(lambda request: {"templates": imports.KAGGLE_TEMPLATES}),

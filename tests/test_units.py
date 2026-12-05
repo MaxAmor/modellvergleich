@@ -10,7 +10,7 @@ from pathlib import Path
 
 from tests import environment  # noqa: F401  (sets DATA_DIR / OLLAMA_URL before the app modules are imported)
 
-from arena import benchmark, grader, load_check, migration, model_view, ollama, questions, run_history
+from arena import benchmark, grader, load_check, migration, model_view, ollama, questions, run_history, run_options
 
 MC = {"id": "x", "question": "?", "options": ["rain", "training", "24", "240"], "answer": "B", "scoring": "choice"}
 
@@ -244,6 +244,22 @@ class RunHistory(unittest.TestCase):
         self.assertEqual((runs["r2"]["models"], runs["r2"]["done"]), (["m1"], 1))                            # m1 still has r2 answers in ds2
         run_history.delete_result_file(results, results / "ds2" / "m1.json", "m1")
         self.assertEqual([run["id"] for run in run_history.read_runs()], ["r1"])                               # r2 had only m1 → gone
+
+
+class RunOptions(unittest.TestCase):
+    def tearDown(self):
+        run_options.reset()
+
+    def test_apply_changes_prompts_and_sampling_until_reset(self):
+        default_prompt = questions.SYSTEM_PROMPT
+        changed = run_options.apply({"temperature": 5, "seed": "7", "prompts": {"questions": "  Antworte knapp.  ", "grading": run_options.defaults()["prompts"]["grading"]}})
+        self.assertEqual(changed, {"temperature": 2.0, "seed": 7, "prompts": {"questions": "Antworte knapp."}})   # clamped; unchanged prompt not listed
+        self.assertEqual((ollama.BASE_OPTIONS["temperature"], ollama.BASE_OPTIONS["seed"]), (2.0, 7))
+        self.assertEqual(questions.build_prompt({"question": "Was ist 2+2?", "scoring": "free"})[0]["content"], "Antworte knapp.")
+        run_options.reset()
+        self.assertEqual(questions.SYSTEM_PROMPT, default_prompt)
+        self.assertEqual(ollama.BASE_OPTIONS["temperature"], run_options.defaults()["temperature"])
+        self.assertEqual(run_options.apply({"prompts": {"questions": ""}, "temperature": "x"}), {})
 
 
 class Migration(unittest.TestCase):

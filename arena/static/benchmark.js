@@ -13,18 +13,68 @@ bench.limits = (() => {   // snap stored values to the selectable ones (otherwis
   const snap = (k, wanted) => LIMIT_CHOICES[k].reduce((a, b) => Math.abs(b - wanted) < Math.abs(a - wanted) ? b : a);
   return Object.fromEntries(Object.keys(LIMIT_DEFAULTS).map((k) => [k, LIMIT_CHOICES[k].includes(+stored[k]) ? +stored[k] : snap(k, +stored[k] || LIMIT_DEFAULTS[k])]));
 })();
-function runSettings() {
-  const changed = Object.keys(LIMIT_DEFAULTS).some((k) => bench.limits[k] !== LIMIT_DEFAULTS[k]);
-  const choice = (k, caption, info) => el("label", { class: "run-settings-row" }, el("span", {}, el("b", {}, caption), el("small", {}, info)),
-    el("select", { onchange: (ev) => { bench.limits[k] = +ev.target.value; try { localStorage.setItem("mv-limits", JSON.stringify(bench.limits)); } catch {} renderBenchmark(); } },
+/* sidebar tab "Erweitert": token limits, temperature, seed and system prompts of the next run – "Standard laden" restores everything */
+const OPTIONS_KEY = "mv-run-options";
+bench.options = (() => { try { const o = JSON.parse(localStorage.getItem(OPTIONS_KEY) || "{}"); return o && typeof o === "object" ? o : {}; } catch { return {}; } })();
+bench.optionDefaults = null;
+function loadOptionDefaults() {
+  if (bench.optionDefaults || bench.optionDefaultsLoading) return;
+  bench.optionDefaultsLoading = true;
+  api("api/benchmark/defaults").then((d) => { bench.optionDefaults = d; $("#bench-side")._html = null; if (state.tab === "tab-benchmark") renderBenchmark(); })
+    .catch(() => {}).finally(() => { bench.optionDefaultsLoading = false; });
+}
+const saveOptions = () => { try { localStorage.setItem(OPTIONS_KEY, JSON.stringify(bench.options)); } catch {} };
+// what differs from the defaults (limits + options) – the number on the tab, and what is sent with the start
+function changedSettings() {
+  const d = bench.optionDefaults, o = bench.options, out = [];
+  for (const k of Object.keys(LIMIT_DEFAULTS)) if (bench.limits[k] !== LIMIT_DEFAULTS[k]) out.push(k);
+  if (d) {
+    if (o.temperature != null && +o.temperature !== d.temperature) out.push("temperature");
+    if (o.seed != null && +o.seed !== d.seed) out.push("seed");
+    for (const k of Object.keys(d.prompts)) if (o.prompts?.[k] != null && o.prompts[k].trim() && o.prompts[k].trim() !== d.prompts[k]) out.push("prompt:" + k);
+  }
+  return out;
+}
+const optionsToSend = () => changedSettings().some((k) => !(k in LIMIT_DEFAULTS)) ? bench.options : undefined;   // limits go separately
+function resetSettings() {
+  bench.limits = { ...LIMIT_DEFAULTS }; bench.options = {};
+  try { localStorage.removeItem("mv-limits"); localStorage.removeItem(OPTIONS_KEY); } catch {}
+  $("#bench-side")._html = null; renderBenchmark();
+}
+const PROMPT_FIELDS = [["questions", "Fragen beantworten", "Modi Direkt, Mit Reasoning, Mit Werkzeugen bei Frage-Datensätzen"],
+  ["grading_blind", "Bewerten ohne Musterlösung", "Modus „Nur Aufgabe“ bei Bewertungs-Datensätzen"],
+  ["grading", "Bewerten mit Musterlösung", "Modus „Mit Musterlösung“ bei Bewertungs-Datensätzen"]];
+function advancedSettings() {
+  loadOptionDefaults();
+  const d = bench.optionDefaults, o = bench.options, changed = changedSettings(), locked = !!state.benchmark?.job?.running;
+  const limit = (k, caption, info) => el("label", { class: "run-settings-row" }, el("span", {}, el("b", {}, caption), el("small", {}, info)),
+    el("select", { disabled: locked, onchange: (ev) => { bench.limits[k] = +ev.target.value; try { localStorage.setItem("mv-limits", JSON.stringify(bench.limits)); } catch {} renderBenchmark(); } },
       LIMIT_CHOICES[k].map((n) => el("option", { value: n, selected: bench.limits[k] === n }, n.toLocaleString(locale()) + " Token" + (n === LIMIT_DEFAULTS[k] ? " (Standard)" : "")))));
-  return el("details", { class: "run-settings-toggle", open: !!bench.settingsOpen, ontoggle: (ev) => { bench.settingsOpen = ev.target.open; } },
-    el("summary", {}, "Einstellungen für diesen Lauf", changed ? el("span", { class: "run-settings-badge" }, "angepasst") : null),
-    choice("direct", "Token-Grenze Direkt", "pro Antwort ohne Reasoning – Modelle, die immer nachdenken, brauchen mehr"),
-    choice("reasoning", "Token-Grenze Reasoning", "Gedanken + Antwort im Modus „Mit Reasoning“"),
-    el("p", { class: "small" }, "Höher: Modelle werden seltener mitten im Gedanken abgeschnitten, der Lauf dauert länger und braucht mehr Grafikspeicher. " +
-      "Die Grenze fängt auch Endlosschleifen ab. Wird sie erhöht, rechnet der nächste Lauf nur die Antworten neu, die an der alten Grenze abgeschnitten wurden."),
-    changed ? el("button", { class: "cs-link", onclick: () => { bench.limits = { ...LIMIT_DEFAULTS }; try { localStorage.removeItem("mv-limits"); } catch {} renderBenchmark(); } }, "Auf Standard zurücksetzen") : null);
+  const mark = (key) => changed.includes(key) ? el("span", { class: "run-settings-badge" }, "angepasst") : null;
+  const number = (key, caption, info, attrs) => el("label", { class: "run-settings-row" }, el("span", {}, el("b", {}, caption, mark(key)), el("small", {}, info)),
+    el("input", { type: "number", class: "adv-number", disabled: locked || !d, ...attrs, value: d ? String(o[key] ?? d[key]) : "",
+      onchange: (ev) => { const v = ev.target.value === "" ? null : +ev.target.value; if (v == null || Number.isNaN(v)) delete o[key]; else o[key] = v; saveOptions(); renderBenchmark(); } }));
+  const prompt = ([key, caption, info]) => {
+    const value = o.prompts?.[key] ?? d?.prompts[key] ?? "";
+    return el("div", { class: "adv-prompt" }, el("div", { class: "adv-prompt-head" }, el("b", {}, caption), mark("prompt:" + key),
+        changed.includes("prompt:" + key) ? el("button", { class: "cs-link", onclick: () => { delete o.prompts[key]; saveOptions(); $("#bench-side")._html = null; renderBenchmark(); } }, "Standard") : null),
+      el("small", {}, info),
+      el("textarea", { rows: 5, disabled: locked || !d, maxlength: 4000, spellcheck: "false", "aria-label": "System-Prompt: " + caption,
+        onchange: (ev) => { (o.prompts ||= {})[key] = ev.target.value; saveOptions(); renderBenchmark(); } }, value));
+  };
+  return el("div", { class: "adv" },
+    el("div", { class: "pick-header" }, el("span", { class: "label", style: "margin:0" }, "Erweitert"),
+      el("span", { class: "pick-all" }, el("button", { disabled: locked || !changed.length, title: "Alle Einstellungen auf dieser Seite auf die Voreinstellung zurücksetzen", onclick: resetSettings }, "Standard laden"))),
+    el("p", { class: "small adv-note" }, "Gilt nur für den nächsten Lauf. Schon gerechnete Antworten werden nicht neu gerechnet – für einen fairen Vergleich mit geänderten Einstellungen im Reiter „Lauf“ „Komplett neu rechnen“ wählen."),
+    el("div", { class: "adv-sec" }, el("h4", {}, "Token-Grenzen"),
+      limit("direct", "Direkt", "pro Antwort ohne Reasoning – Modelle, die immer nachdenken, brauchen mehr"),
+      limit("reasoning", "Reasoning", "Gedanken + Antwort im Modus „Mit Reasoning“"),
+      el("p", { class: "small" }, "Höher: seltener abgeschnitten, länger und mehr Grafikspeicher. Wird die Grenze erhöht, rechnet der nächste Lauf nur die abgeschnittenen Antworten neu.")),
+    el("div", { class: "adv-sec" }, el("h4", {}, "Sampling"),
+      number("temperature", "Temperatur", "0 = immer dieselbe, wahrscheinlichste Antwort (Standard für Vergleiche)", { min: 0, max: 2, step: 0.1 }),
+      number("seed", "Seed", "Zufallszahl für Ollama – gleicher Seed, gleiche Antwort", { min: 0, step: 1 })),
+    el("div", { class: "adv-sec" }, el("h4", {}, "System-Prompts"), d ? PROMPT_FIELDS.map(prompt) : loadingHint("lädt …", false)),
+    locked ? el("p", { class: "small" }, "Während ein Benchmark läuft, ist das gesperrt.") : null);
 }
 
 /* free answers: with or without the grader AI? Visible before the start, with the real status (key, limit, remaining credit at OpenRouter) */
@@ -71,7 +121,7 @@ function graderChoice(withFreeAnswers) {
 }
 
 /* sidebar tab: models, datasets or run settings */
-bench.sideTab = (() => { try { const v = localStorage.getItem("mv-side-tab"); return ["models", "datasets", "run"].includes(v) ? v : "models"; } catch { return "models"; } })();
+bench.sideTab = (() => { try { const v = localStorage.getItem("mv-side-tab"); return ["models", "datasets", "run", "advanced"].includes(v) ? v : "models"; } catch { return "models"; } })();
 /* ranking: everything together ("overall") or each run on its own ("runs") */
 bench.rankingView = (() => { try { return localStorage.getItem("mv-ranking-view") === "runs" ? "runs" : "overall"; } catch { return "overall"; } })();
 bench.runs = null; bench.runsLoadedAt = 0; bench.openRuns = new Set(); bench.runDetails = {};
@@ -103,7 +153,9 @@ async function renderRuns() {
       ...(l.datasets || []).map((d) => (state.datasets.find((x) => x.id === d) || {}).name || d),
       ...(l.modes || []).map((k) => MODES[k]?.name || k),
       l.limits ? `Grenze ${formatTokens(l.limits.direct)} / ${formatTokens(l.limits.reasoning)}` : null,
-      l.use_grader === false ? "ohne Prüfer" : null, l.recompute ? "komplett neu" : null].filter(Boolean);
+      l.use_grader === false ? "ohne Prüfer" : null, l.recompute ? "komplett neu" : null,
+      l.options ? [l.options.temperature != null ? `Temperatur ${formatNumber(l.options.temperature)}` : null, l.options.seed != null ? `Seed ${l.options.seed}` : null,
+        l.options.prompts ? "eigener System-Prompt" : null] : null].flat().filter(Boolean);
     return el("div", { class: "run-card " + cls + (isOpen ? " open" : "") },
       el("button", { class: "run-header", "aria-expanded": String(isOpen), onclick: () => { isOpen ? bench.openRuns.delete(l.id) : bench.openRuns.add(l.id); $("#bench-ranking")._html = null; renderRuns(); } },
         el("span", { class: "run-arrow" }, "›"),
@@ -383,21 +435,25 @@ function renderBenchmark() {
           if (bench.recompute && !await ask(`Die vorhandenen Ergebnisse von ${n} Modell${n === 1 ? "" : "en"} in ${chosenDatasets.length} Datensatz${chosenDatasets.length === 1 ? "" : "en"} (gewählte Modi) werden gelöscht und komplett neu gerechnet. Fortfahren?`, { title: "Komplett neu rechnen?", okText: "Neu rechnen", danger: true, icon: "trophy" })) return;
           button.disabled = true; bench.message = null;
           const useGrader = chosenDatasets.some(needsGrader) ? graderOn() : undefined;
-          try { await api("api/benchmark/start", { datasets: chosenDatasets.map((d) => d.id), models: [...bench.selected], modes: [...bench.gradingModes, ...bench.questionModes], recompute: !!bench.recompute, limits: bench.limits, use_grader: useGrader }); bench.recompute = false; bench.overall.key = ""; } catch (e) { bench.message = e.message; }
+          try { await api("api/benchmark/start", { datasets: chosenDatasets.map((d) => d.id), models: [...bench.selected], modes: [...bench.gradingModes, ...bench.questionModes], recompute: !!bench.recompute, limits: bench.limits, use_grader: useGrader, options: optionsToSend() }); bench.recompute = false; bench.overall.key = ""; } catch (e) { bench.message = e.message; }
           await loadDatasets(); renderBenchmark(); } }));
     L.push(el("label", { class: "recompute" + (bench.recompute ? " on" : ""), title: "Sonst geht es bei schon gerechneten Modellen dort weiter, wo sie aufgehört haben" },
         el("input", { type: "checkbox", checked: !!bench.recompute, onchange: (ev) => { bench.recompute = ev.target.checked; renderBenchmark(); } }),
-        el("span", {}, "Komplett neu rechnen – vorhandene Ergebnisse der gewählten Modelle verwerfen")), runSettings());
+        el("span", {}, "Komplett neu rechnen – vorhandene Ergebnisse der gewählten Modelle verwerfen")));
+    if (changedSettings().length) L.push(el("button", { class: "adv-hint", onclick: () => { bench.sideTab = "advanced"; renderBenchmark(); } },
+      el("span", { class: "run-settings-badge" }, "angepasst"), el("span", {}, "Erweiterte Einstellungen weichen vom Standard ab ›")));
     if (bench.message) footer.push(el("div", { class: "box error", style: "margin-top:8px" }, bench.message));
     if (job.error) footer.push(el("div", { class: "box warn", style: "margin-top:8px" }, "Letzter Lauf abgebrochen: " + job.error));
   }
   const chosenModes = withQuestions && withGrading ? bench.questionModes.size + bench.gradingModes.size : withGrading ? bench.gradingModes.size : bench.questionModes.size;
+  const adjusted = changedSettings().length;
   const tabs = [["models", "Modelle", bench.selected.size, "Welche Modelle antreten"], ["datasets", "Datensätze", chosenDatasets.length, "Worauf sie antreten"],
-    ["run", "Lauf", chosenModes, "Modi, Prüfer, Token-Grenzen, neu rechnen"]];
+    ["run", "Lauf", chosenModes, "Modi, Prüfer, neu rechnen"], ["advanced", "Erweitert", adjusted || null, "Token-Grenzen, Temperatur, Seed, System-Prompts"]];
+  sections.advanced = [advancedSettings()];
   const tabBar = el("div", { class: "side-tabs", role: "tablist", "aria-label": "Benchmark einstellen" }, tabs.map(([k, t, n, tip]) =>
     el("button", { role: "tab", class: bench.sideTab === k ? "on" : "", "aria-selected": String(bench.sideTab === k), title: tip,
       onclick: () => { bench.sideTab = k; try { localStorage.setItem("mv-side-tab", k); } catch {} renderBenchmark(); } },
-      el("span", {}, t), el("b", { class: "side-tab-count" }, String(n)))));
+      el("span", {}, t), n == null ? null : el("b", { class: "side-tab-count" + (k === "advanced" ? " changed" : ""), title: k === "advanced" ? "angepasst" : null }, String(n)))));
   const scroll = document.querySelector("#bench-side .pick-list.models")?.scrollTop || 0;
   if (replaceIfChanged($("#bench-side"), tabBar, el("div", { class: "side-section" }, ...sections[bench.sideTab]), el("div", { class: "side-footer" }, ...footer))) { const list = document.querySelector("#bench-side .pick-list.models"); if (list && scroll) list.scrollTop = scroll; }
   if (bench.rankingView === "runs") renderRuns(); else if (multiple) renderRankingOverall(chosenDatasets); else renderRanking(ds);

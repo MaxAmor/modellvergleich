@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from arena import datasets, grading, load_check, model_view, ollama, questions, run_history, settings, token_total
+from arena import datasets, grading, load_check, model_view, ollama, questions, run_history, run_options, settings, token_total
 from arena.datasets import (dataset_folder, delete_dataset, delete_entries as _delete_entries, is_question_dataset, list_datasets,  # noqa: F401 (re-exported)
                             load_dataset, load_questions, restore_entries, save_question_list, save_upload, slug, task_list)
 from arena.tools import check_answer
@@ -407,6 +407,7 @@ def _run_all(plans: list[tuple[str, tuple]], models: list[str]) -> None:
         JOB["running"] = False
         _control.stop.clear()
         ollama.set_limits(None)          # limits apply to this run only (chat/pipeline use the defaults again)
+        run_options.reset()              # the same for temperature, seed and system prompts
         questions.USE_GRADER = True
         model_view.LIVE.active = False
 
@@ -435,9 +436,10 @@ def _discard(dataset_id: str, model: str, modes: tuple) -> None:
 
 
 def start_run(datasets_to_run, models: list[str], modes: list[str] | None = None, recompute: bool = False, limits: dict | None = None,
-              use_grader: bool | None = None, resume_run_id: str | None = None) -> dict:
+              use_grader: bool | None = None, resume_run_id: str | None = None, options: dict | None = None) -> dict:
     """datasets_to_run: one dataset id or a list (run one after the other). recompute: discard existing results first.
     limits: token limits per answer for this run ({"direct": n, "reasoning": m}), else the defaults.
+    options: temperature, seed and system prompts for this run (run_options), else the defaults.
     resume_run_id: a restart of the same job (e.g. after an update) continues that run entry instead of creating a new one."""
     dataset_ids = [datasets_to_run] if isinstance(datasets_to_run, str) else list(dict.fromkeys(datasets_to_run))
     if not dataset_ids:
@@ -460,10 +462,12 @@ def start_run(datasets_to_run, models: list[str], modes: list[str] | None = None
             raise RuntimeError(f"Es läuft schon ein Durchlauf ({JOB.get('model')}).")
         _control.stop.clear()
         applied_limits = ollama.set_limits(limits)
+        changed_options = run_options.apply(options)
         questions.USE_GRADER = use_grader is not False   # not given: as before, with grader if a key is set
         all_modes = sorted({mode for _, chosen in plans for mode in chosen})
         run_id = run_history.new_run({"datasets": dataset_ids, "models": list(models), "modes": all_modes, "limits": applied_limits,
-                                      "use_grader": questions.USE_GRADER, "recompute": bool(recompute), "total": total, "done_before": done},
+                                      "use_grader": questions.USE_GRADER, "recompute": bool(recompute), "total": total, "done_before": done,
+                                      **({"options": changed_options} if changed_options else {})},
                                      resume_run_id=resume_run_id)
         JOB.clear()
         JOB.update(running=True, run_id=run_id, limits=applied_limits, use_grader=questions.USE_GRADER, dataset=dataset_ids[0], datasets=dataset_ids,
