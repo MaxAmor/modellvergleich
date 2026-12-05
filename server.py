@@ -30,7 +30,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from arena import (benchmark, catalog, databases, datasets, downloads, grader, grading, hardware, huggingface, imports, load_check,
-                   migration, model_view, ollama, questions, settings, tools)
+                   migration, model_view, ollama, questions, settings, token_total, tools)
 
 ROOT = Path(__file__).resolve().parent
 ARENA = ROOT / "arena"
@@ -307,7 +307,7 @@ def get_gpu(request: Request) -> dict:
     status = hardware.gpu_status()
     if not status:
         raise HttpError(404, "keine Auslastung verfügbar (GPU-Modus oder GPU-Server, siehe Einrichtung)")
-    return status
+    return {**status, "tokens_total": token_total.total()}
 
 
 def get_settings(request: Request) -> dict:
@@ -640,8 +640,7 @@ def post_entries_restore(request: Request) -> dict:
 
 
 def post_results_delete(request: Request) -> dict:
-    benchmark.delete_result(request.text("dataset"), request.model)
-    return {"ok": True}
+    return {"ok": True, "deleted": benchmark.delete_result(request.text("dataset"), request.model)}
 
 
 def get_runs(request: Request) -> list:
@@ -881,6 +880,8 @@ def post_chat(request: Request) -> None:
             for line in response:
                 request.handler.wfile.write(line)
                 request.handler.wfile.flush()
+                if b'"done":true' in line:
+                    token_total.add_from_chunk(line)
         except (BrokenPipeError, ConnectionResetError):
             return   # the browser stopped → closing the Ollama connection makes the model stop
     after = {}

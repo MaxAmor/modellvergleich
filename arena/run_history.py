@@ -135,6 +135,42 @@ def reconstruct_legacy_runs(results_dir: Path) -> int:
     return sum(group["count"] for group in groups.values())
 
 
+def delete_result_file(results_dir: Path, path: Path, model: str) -> int:
+    """Delete one result file (a model on a dataset, e.g. from the overall ranking) and keep the run history in step:
+    the runs lose these answers and tokens, a run loses the model when it has no answers of it left anywhere,
+    and a run without models disappears. Returns the number of removed answers."""
+    try:
+        document = json.loads(path.read_text(encoding="utf8"))
+    except (OSError, ValueError):
+        document = {}
+    model = document.get("model") or model
+    counts: dict[str, int] = {}
+    tokens: dict[str, int] = {}
+    for answers in (document.get("modes") or {}).values():
+        for answer in (answers or {}).values():
+            if isinstance(answer, dict) and answer.get("run"):
+                counts[answer["run"]] = counts.get(answer["run"], 0) + 1
+                tokens[answer["run"]] = tokens.get(answer["run"], 0) + (answer.get("tokens_out") or 0)
+    path.unlink(missing_ok=True)
+    if not counts:
+        return 0
+    still_there = {answer.get("run") for _, other in result_files(results_dir) if other.get("model") == model
+                   for answers in (other.get("modes") or {}).values() for answer in (answers or {}).values() if isinstance(answer, dict)}
+    with _lock:
+        runs = read_runs()
+        for run in runs:
+            run_id = run.get("id")
+            if run_id not in counts:
+                continue
+            run["done"] = max(run.get("done_before") or 0, (run.get("done") or 0) - counts[run_id])
+            if run.get("tokens"):
+                run["tokens"] = max(0, run["tokens"] - tokens[run_id])
+            if run_id not in still_there:
+                run["models"] = [tag for tag in run.get("models") or [] if tag != model]
+        _write_runs([run for run in runs if run.get("id") not in counts or run.get("models")])
+    return sum(counts.values())
+
+
 def delete_run(results_dir: Path, run_id: str, model: str | None = None) -> int:
     """Remove a run with all its answers – they then also disappear from the overall ranking.
     With model: only that model's answers from the run (the run stays). Returns the number of removed answers."""

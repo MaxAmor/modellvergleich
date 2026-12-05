@@ -13,6 +13,11 @@ async function loadGpu() {
     now.utilization ??= now.auslastung;
     $("#gpu").hidden = false;
     $("#gpu-text").innerHTML = `<b>${Math.round(now.utilization)} %</b> · ${formatNumber(now.vram_gb)}/${Math.round(now.vram_max_gb)} GB<span class="extra"> · ${Math.round(now.temp)} °C</span>`;
+    if (j.tokens_total != null) {   // all tokens ever generated through this app (benchmark + chat)
+      const tok = el("span", { class: "gpu-tokens", title: `Insgesamt ${j.tokens_total.toLocaleString(locale())} Token erzeugt – alle Benchmarks und Chats seit Beginn, auch gelöschte Ergebnisse` },
+        el("span", { class: "divider" }), el("b", {}, new Intl.NumberFormat(locale(), { notation: "compact", maximumFractionDigits: 1 }).format(j.tokens_total)), el("span", {}, "Token gesamt"));
+      $("#gpu-text").append(tok);
+    }
     if (hist.length > 1) {
       const t0 = hist[0][0], t1 = hist[hist.length - 1][0], x = (t) => ((t - t0) / Math.max(1, t1 - t0) * 120).toFixed(1), y = (v, max) => (25 - v / max * 23).toFixed(1);
       const line = hist.map((v, i) => (i ? "L" : "M") + x(v[0]) + " " + y(v[1], 100)).join("");

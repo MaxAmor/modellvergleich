@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from arena import datasets, grading, load_check, model_view, ollama, questions, run_history, settings
+from arena import datasets, grading, load_check, model_view, ollama, questions, run_history, settings, token_total
 from arena.datasets import (dataset_folder, delete_dataset, delete_entries as _delete_entries, is_question_dataset, list_datasets,  # noqa: F401 (re-exported)
                             load_dataset, load_questions, restore_entries, save_question_list, save_upload, slug, task_list)
 from arena.tools import check_answer
@@ -192,6 +192,7 @@ def _record_live(result: dict, ok: bool | None, title: str, extra: str = "") -> 
                     "tokens": tokens, "tok_s": round(tokens / gen_seconds, 1) if tokens and gen_seconds else None, "extra": extra}
     JOB["live"] = live
     JOB["run_tokens"] = JOB.get("run_tokens", 0) + tokens
+    token_total.add(tokens)
 
 
 # ---------------------------------------------------------------- one model on one dataset
@@ -605,10 +606,11 @@ def results(dataset_id: str) -> list[dict]:
             for document in documents]
 
 
-def delete_result(dataset_id: str, model: str) -> None:
+def delete_result(dataset_id: str, model: str) -> int:
+    """A model's results on a dataset – also removed from the runs that produced them."""
     if JOB.get("running") and model in (JOB.get("models") or []) and dataset_id in (JOB.get("datasets") or []):
         raise RuntimeError(f"{model} ist Teil des laufenden Benchmarks auf diesem Datensatz – erst anhalten, dann löschen.")
-    result_file(dataset_id, model).unlink(missing_ok=True)
+    return run_history.delete_result_file(RESULTS_DIR, result_file(dataset_id, model), model)
 
 
 def delete_entries(dataset_id: str, ids: list) -> dict:

@@ -228,6 +228,24 @@ class RunHistory(unittest.TestCase):
         self.assertEqual((answers["a"]["run"], answers["b"]["run"]), ("legacy-2026-11-20", "legacy-2026-11-22"))
 
 
+    def test_deleting_a_result_file_updates_the_runs(self):
+        results = Path(tempfile.mkdtemp(prefix="mv-results-"))
+        for dataset in ("ds1", "ds2"):
+            (results / dataset).mkdir()
+        write = lambda dataset, model, runs: (results / dataset / f"{model}.json").write_text(json.dumps({"model": model, "dataset": dataset, "modes": {"direct": {
+            f"q{i}": {"valid": True, "run": run, "tokens_out": 10} for i, run in enumerate(runs)}}}), encoding="utf8")
+        write("ds1", "m1", ["r1", "r1", "r2"])
+        write("ds2", "m1", ["r2"])
+        write("ds1", "m2", ["r1"])
+        run_history._write_runs([{"id": "r2", "models": ["m1"], "done": 2, "tokens": 20}, {"id": "r1", "models": ["m1", "m2"], "done": 3, "tokens": 30}])
+        self.assertEqual(run_history.delete_result_file(results, results / "ds1" / "m1.json", "m1"), 3)
+        runs = {run["id"]: run for run in run_history.read_runs()}
+        self.assertEqual((runs["r1"]["models"], runs["r1"]["done"], runs["r1"]["tokens"]), (["m2"], 1, 10))   # m1 has no r1 answers left
+        self.assertEqual((runs["r2"]["models"], runs["r2"]["done"]), (["m1"], 1))                            # m1 still has r2 answers in ds2
+        run_history.delete_result_file(results, results / "ds2" / "m1.json", "m1")
+        self.assertEqual([run["id"] for run in run_history.read_runs()], ["r1"])                               # r2 had only m1 → gone
+
+
 class Migration(unittest.TestCase):
     def test_converts_the_german_layout_once_with_backup(self):
         data = Path(tempfile.mkdtemp(prefix="mv-migrate-"))

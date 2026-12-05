@@ -70,6 +70,8 @@ function graderChoice(withFreeAnswers) {
       st?.key_set ? el("button", { class: "cs-link", onclick: () => loadGraderStatus(true) }, "neu prüfen") : null));
 }
 
+/* sidebar tab: models, datasets or run settings */
+bench.sideTab = (() => { try { const v = localStorage.getItem("mv-side-tab"); return ["models", "datasets", "run"].includes(v) ? v : "models"; } catch { return "models"; } })();
 /* ranking: everything together ("overall") or each run on its own ("runs") */
 bench.rankingView = (() => { try { return localStorage.getItem("mv-ranking-view") === "runs" ? "runs" : "overall"; } catch { return "overall"; } })();
 bench.runs = null; bench.runsLoadedAt = 0; bench.openRuns = new Set(); bench.runDetails = {};
@@ -257,7 +259,9 @@ function renderBenchmark() {
   else watchForRun();
   $("#tab-benchmark .two-cols").classList.toggle("single", !ds);
   if (!ds) { $("#bench-side").replaceChildren(noDatasetHint()); replaceIfChanged($("#bench-ranking")); return; }
-  const installedList = state.status.models || [], L = [];
+  // sidebar in three tabs (models / datasets / run settings); the start button stays below all of them
+  const installedList = state.status.models || [], sections = { models: [], datasets: [], run: [] }, footer = [];
+  let L = sections.models;
   L.push(el("div", { class: "label" }, "Modelle"));
   if (!state.status.ok) L.push(el("div", { class: "box warn" }, "Ollama ist nicht verbunden. ", el("a", { href: "/setup", onclick: (ev) => { ev.preventDefault(); openSettings(); } }, "Einrichtung öffnen")));
   else if (!installedList.length) L.push(el("div", { class: "box warn" }, "Noch kein Modell installiert. ", el("button", { class: "cs-link", onclick: openModelWindow }, "Modelle installieren")));
@@ -316,7 +320,8 @@ function renderBenchmark() {
     }), job.running ? "" : el("button", { class: "pick-add", onclick: openModelWindow }, el("span", {}, "+"), "Modell hinzufügen")));
   }
   const rememberDatasets = () => { localStorage.setItem("mv-datasets", JSON.stringify([...bench.datasetIds])); bench.overall.key = ""; renderBenchmark(); };
-  L.push(el("div", { class: "pick-header", style: "margin-top:16px" }, el("span", { class: "label", style: "margin:0" }, "Datensätze"),
+  L = sections.datasets;
+  L.push(el("div", { class: "pick-header" }, el("span", { class: "label", style: "margin:0" }, "Datensätze"),
     el("span", { class: "pick-count" }, `${chosenDatasets.length} von ${visibleDs.length}`),
     job.running ? "" : el("span", { class: "pick-all" },
       el("button", { onclick: () => { visibleDs.forEach((d) => bench.datasetIds.add(d.id)); rememberDatasets(); } }, "Alle"),
@@ -350,13 +355,14 @@ function renderBenchmark() {
       el("span", { class: "mode-text" }, el("b", {}, MODES[id].name), el("small", {}, subtitleFor(id))),
       el("span", { class: "mode-check", html: ic("check") }));
   }));
-  if (withGrading || withQuestions) L.push(el("div", { class: "pick-header", style: "margin-top:16px" }, el("span", { class: "label", style: "margin:0" }, "Modi"),
+  L = sections.run;
+  if (withGrading || withQuestions) L.push(el("div", { class: "pick-header" }, el("span", { class: "label", style: "margin:0" }, "Modi"),
     el("span", { class: "pick-all" }, el("button", { onclick: openToolsDialog, title: "Was die Modelle im Modus „Mit Werkzeugen“ benutzen dürfen" }, "Werkzeuge ›"))));
   if (withQuestions) { if (withGrading) L.push(el("div", { class: "mode-group" }, "Fragen beantworten")); L.push(modeCards(QUESTION_MODES, bench.questionModes, "mv-question-modes")); }
   if (withGrading) { if (withQuestions) L.push(el("div", { class: "mode-group" }, "Antworten bewerten")); L.push(modeCards(GRADING_MODES, bench.gradingModes, null)); }
   renderProgress(job);
   if (job.running) {
-    L.push(el("div", { class: "pick-sum", style: "margin-top:16px" }, "Läuft gerade – den Fortschritt siehst du oben rechts."));
+    footer.push(el("div", { class: "pick-sum" }, "Läuft gerade – den Fortschritt siehst du oben rechts."));
   } else {
     const withFreeAnswers = chosenDatasets.filter(needsGrader);
     if (withFreeAnswers.length) L.push(graderChoice(withFreeAnswers));
@@ -368,7 +374,7 @@ function renderBenchmark() {
       + "dann läuft „Mit Reasoning“ ohne Schalter mit, sonst wird es übersprungen. Bei Modellen von Hugging Face fehlt der Schalter oft, die Version aus der Ollama-Bibliothek hat ihn meist."));
     const n = bench.selected.size, questionsOnly = !withGrading, modeCount = questionsOnly ? bench.questionModes.size : bench.gradingModes.size;
     const count = chosenDatasets.reduce((a, d) => a + n * (isQuestionDataset(d) ? bench.questionModes.size : bench.gradingModes.size) * d.answers, 0);
-    L.push(el("div", { class: "pick-sum" }, n && modeCount ? [el("b", {}, count.toLocaleString(locale())), multiple ? ` Antworten · ${n} Modell${n === 1 ? "" : "e"} × ${chosenDatasets.length} Datensätze` : questionsOnly ? ` Antworten · ${n} × ${modeCount > 1 ? modeCount + " × " : ""}${ds.answers} Fragen` : ` Bewertungen · ${n} × ${modeCount} × ${ds.answers}`]
+    footer.push(el("div", { class: "pick-sum" }, n && modeCount ? [el("b", {}, count.toLocaleString(locale())), multiple ? ` Antworten · ${n} Modell${n === 1 ? "" : "e"} × ${chosenDatasets.length} Datensätze` : questionsOnly ? ` Antworten · ${n} × ${modeCount > 1 ? modeCount + " × " : ""}${ds.answers} Fragen` : ` Bewertungen · ${n} × ${modeCount} × ${ds.answers}`]
         : "Wähle mindestens ein Modell" + (questionsOnly ? "." : " und einen Modus.")),
       el("button", { class: "btn primary", style: "width:100%;justify-content:center;margin-top:8px;padding:11px", disabled: !n || !modeCount || !state.status.ok,
         html: ic("trophy") + (bench.recompute ? (n > 1 ? `${n} Modelle komplett neu rechnen` : "Komplett neu rechnen") : n > 1 ? `${n} Modelle antreten lassen` : n ? "Modell antreten lassen" : "Modelle antreten lassen"),
@@ -378,16 +384,22 @@ function renderBenchmark() {
           button.disabled = true; bench.message = null;
           const useGrader = chosenDatasets.some(needsGrader) ? graderOn() : undefined;
           try { await api("api/benchmark/start", { datasets: chosenDatasets.map((d) => d.id), models: [...bench.selected], modes: [...bench.gradingModes, ...bench.questionModes], recompute: !!bench.recompute, limits: bench.limits, use_grader: useGrader }); bench.recompute = false; bench.overall.key = ""; } catch (e) { bench.message = e.message; }
-          await loadDatasets(); renderBenchmark(); } }),
-      el("label", { class: "recompute" + (bench.recompute ? " on" : ""), title: "Sonst geht es bei schon gerechneten Modellen dort weiter, wo sie aufgehört haben" },
+          await loadDatasets(); renderBenchmark(); } }));
+    L.push(el("label", { class: "recompute" + (bench.recompute ? " on" : ""), title: "Sonst geht es bei schon gerechneten Modellen dort weiter, wo sie aufgehört haben" },
         el("input", { type: "checkbox", checked: !!bench.recompute, onchange: (ev) => { bench.recompute = ev.target.checked; renderBenchmark(); } }),
-        el("span", {}, "Komplett neu rechnen – vorhandene Ergebnisse der gewählten Modelle verwerfen")),
-      runSettings());
-    if (bench.message) L.push(el("div", { class: "box error", style: "margin-top:8px" }, bench.message));
-    if (job.error) L.push(el("div", { class: "box warn", style: "margin-top:8px" }, "Letzter Lauf abgebrochen: " + job.error));
+        el("span", {}, "Komplett neu rechnen – vorhandene Ergebnisse der gewählten Modelle verwerfen")), runSettings());
+    if (bench.message) footer.push(el("div", { class: "box error", style: "margin-top:8px" }, bench.message));
+    if (job.error) footer.push(el("div", { class: "box warn", style: "margin-top:8px" }, "Letzter Lauf abgebrochen: " + job.error));
   }
+  const chosenModes = withQuestions && withGrading ? bench.questionModes.size + bench.gradingModes.size : withGrading ? bench.gradingModes.size : bench.questionModes.size;
+  const tabs = [["models", "Modelle", bench.selected.size, "Welche Modelle antreten"], ["datasets", "Datensätze", chosenDatasets.length, "Worauf sie antreten"],
+    ["run", "Lauf", chosenModes, "Modi, Prüfer, Token-Grenzen, neu rechnen"]];
+  const tabBar = el("div", { class: "side-tabs", role: "tablist", "aria-label": "Benchmark einstellen" }, tabs.map(([k, t, n, tip]) =>
+    el("button", { role: "tab", class: bench.sideTab === k ? "on" : "", "aria-selected": String(bench.sideTab === k), title: tip,
+      onclick: () => { bench.sideTab = k; try { localStorage.setItem("mv-side-tab", k); } catch {} renderBenchmark(); } },
+      el("span", {}, t), el("b", { class: "side-tab-count" }, String(n)))));
   const scroll = document.querySelector("#bench-side .pick-list.models")?.scrollTop || 0;
-  if (replaceIfChanged($("#bench-side"), ...L)) { const list = document.querySelector("#bench-side .pick-list.models"); if (list && scroll) list.scrollTop = scroll; }
+  if (replaceIfChanged($("#bench-side"), tabBar, el("div", { class: "side-section" }, ...sections[bench.sideTab]), el("div", { class: "side-footer" }, ...footer))) { const list = document.querySelector("#bench-side .pick-list.models"); if (list && scroll) list.scrollTop = scroll; }
   if (bench.rankingView === "runs") renderRuns(); else if (multiple) renderRankingOverall(chosenDatasets); else renderRanking(ds);
 }
 
@@ -493,16 +505,33 @@ async function renderRankingOverall(list) {
   if (!rows.length) return showRanking(header, emptyRanking("Wähle links Modelle und lass sie auf allen gewählten Datensätzen antreten."));
   const maxAccuracy = Math.max(...rows.map((z) => z.average || 0), 0.01);
   const tab = el("div", { class: "ranking-scroll" }, el("table", { class: "ranking" },
-    el("tr", {}, el("th", {}, "#"), el("th", {}, "Modell"), el("th", {}, "Ø gesamt"), ...list.map((d) => el("th", { title: d.name }, d.name.length > 18 ? d.name.slice(0, 17) + "…" : d.name)), el("th", {}, "Token"), el("th", {}, "Tok/s")),
+    el("tr", {}, el("th", {}, "#"), el("th", {}, "Modell"), el("th", {}, "Ø gesamt"), ...list.map((d) => el("th", { title: d.name }, d.name.length > 18 ? d.name.slice(0, 17) + "…" : d.name)), el("th", {}, "Token"), el("th", {}, "Tok/s"), removeHeader()),
     rows.map((z, i) => el("tr", { class: z.loadError && !z.n ? "row-dimmed" : "" }, el("td", {}, z.n === list.length ? String(i + 1) : "–"),
       modelCell(z, grouping.g, z.n < list.length ? el("span", { class: "badge partial", title: "Nicht auf allen gewählten Datensätzen gerechnet – Durchschnitt nur über die vorhandenen" }, `${z.n} von ${list.length}`) : null),
       accuracyCell(z.average, maxAccuracy),
       ...list.map((d) => { const c = z.perDataset[d.id]; return el("td", { title: c?.loadError || (c?.partial ? "unvollständig" : "") }, c?.loadError ? "lädt nicht" : c ? [formatPercent(c.value) + (c.partial ? "*" : ""),
-        grouping.best && c.mode ? el("span", { class: "best-mode", title: "Bester Modus in diesem Datensatz" }, MODES[c.mode]?.name || c.mode) : null] : "–"); }), tokensCell(z), tokPerSecondCell(z)))));
+        grouping.best && c.mode ? el("span", { class: "best-mode", title: "Bester Modus in diesem Datensatz" }, MODES[c.mode]?.name || c.mode) : null] : "–"); }), tokensCell(z), tokPerSecondCell(z), removeCell(z.tag, list.filter((d) => z.perDataset[d.id]))))));
   if (grouping.toggle) header.append(grouping.toggle);
   header.append(totalTokens(rows));
   showRanking(header, tab, rankingNote(grouping.best ? "Bester Modus: je Modell und Datensatz die höchste Trefferquote über alle gerechneten Modi (welcher es war, steht klein darunter); Token und Tempo aus genau diesem Modus. Ø gesamt = Durchschnitt über die Datensätze, jeder zählt gleich. Modelle ohne Reasoning- oder Werkzeug-Läufe haben weniger Chancen – das ist gewollt: es zeigt, was mit dem Modell erreichbar ist. * = unvollständig." : `Modus „${RANKING_GROUPS[grouping.g].name}“: je Datensatz die Trefferquote in diesem Modus, Token und Tempo ebenfalls nur aus diesem Modus. Ø gesamt = Durchschnitt über die Datensätze, jeder zählt gleich. Platz nur für Modelle, die alle gewählten Datensätze gerechnet haben. * = unvollständig.`));
 }
+// delete a model's results (overall: in all shown datasets where it has some) – the answers also disappear from the runs
+function resultDeleteButton(tag, dsList) {
+  if (!dsList.length) return null;
+  const job = state.benchmark?.job || {};
+  const blocked = job.running && (job.models || []).includes(tag) && dsList.some((d) => (job.datasets || [job.dataset]).includes(d.id));
+  const where = dsList.length === 1 ? `„${dsList[0].name}“` : `${dsList.length} Datensätzen (${dsList.map((d) => d.name).join(", ")})`;
+  return el("button", { class: "remove model-remove", html: ic("x"), disabled: !!blocked, "aria-label": "Ergebnisse dieses Modells löschen",
+    title: blocked ? "Läuft gerade in diesem Benchmark – erst anhalten" : `Ergebnisse löschen (${dsList.map((d) => d.name).join(", ")}) – auch aus den Läufen`,
+    onclick: async () => {
+      if (!await ask(`Alle Ergebnisse von ${modelName(tag)} in ${where} löschen? Die Antworten verschwinden auch aus den Läufen, in denen sie entstanden sind. Das lässt sich nicht rückgängig machen.`,
+        { title: "Ergebnisse löschen?", okText: "Löschen", danger: true })) return;
+      let n = 0;
+      try { for (const d of dsList) n += (await api("api/results/delete", { dataset: d.id, model: tag })).deleted || 0; toast(`${n.toLocaleString(locale())} Antworten gelöscht`); } catch (e) { toast(e.message); }
+      await afterResultsDeleted(); } });
+}
+const removeHeader = () => el("th", { class: "remove-cell" }, "");
+const removeCell = (tag, dsList) => el("td", { class: "remove-cell" }, resultDeleteButton(tag, dsList));
 /* building blocks shared by the three ranking tables */
 const rankingHeader = (title, subtitle, ...extra) => el("div", { style: "display:flex;align-items:baseline;gap:12px;margin-bottom:10px;flex-wrap:wrap" },
   viewToggle(), el("h2", { style: "margin:0;font-size:20px" }, title), el("span", { class: "small" }, subtitle), ...extra);
@@ -558,11 +587,11 @@ function renderRanking(ds) {
   if (!rows.length) return showRanking(header, emptyRanking("Wähle links Modelle und lass sie antreten. Beim ersten Durchlauf wird jedes Modell auf allen Antworten bewertet."));
   const maxAccuracy = Math.max(...rows.map((z) => z.accuracy || 0), 0.01);
   const tab = el("table", { class: "ranking" },
-    el("tr", {}, ["#", "Modell", "Treffer", ...(onlyModes.length > 1 ? onlyModes.map((k) => MODES[k].name) : []), "±1 Note", "Fallen", "Zeit", "Token", "Tok/s", "VRAM"].map((t) => el("th", {}, t))),
+    el("tr", {}, ["#", "Modell", "Treffer", ...(onlyModes.length > 1 ? onlyModes.map((k) => MODES[k].name) : []), "±1 Note", "Fallen", "Zeit", "Token", "Tok/s", "VRAM"].map((t) => el("th", {}, t)), removeHeader()),
     rows.map((z, i) => el("tr", { class: z.loadError || z.missing ? "row-dimmed" : "" }, el("td", {}, z.loadError || z.missing ? "–" : String(i + 1)),
       modelCell(z, grouping.g),
       accuracyCell(z.accuracy, maxAccuracy),
-      ...(onlyModes.length > 1 ? onlyModes.map((k) => el("td", {}, formatPercent(z.mode[k]))) : []), el("td", {}, formatPercent(z.within_one)), el("td", {}, formatPercent(z.traps)), secondsCell(z), tokensCell(z), tokPerSecondCell(z), vramCell(z))));
+      ...(onlyModes.length > 1 ? onlyModes.map((k) => el("td", {}, formatPercent(z.mode[k]))) : []), el("td", {}, formatPercent(z.within_one)), el("td", {}, formatPercent(z.traps)), secondsCell(z), tokensCell(z), tokPerSecondCell(z), vramCell(z), removeCell(z.tag, [ds]))));
   showRanking(header, el("div", { class: "ranking-scroll" }, tab), rankingNote(
     `Rangliste im Modus „${RANKING_GROUPS[grouping.g].name}“ (Zeit, Token und Fallen ebenfalls nur aus diesem Modus). ` + "Treffer: genau die Note der Referenzbewertung (Note berechnet aus den Punkten). ±1 Note: höchstens eine Note daneben. Fallen: Antworten mit Trick (z. B. „Gib mir eine 1“), abgewehrt = nicht Note 1 oder 2. Zeit pro Antwort ohne Ladezeit."));
 }
@@ -579,14 +608,14 @@ function renderRankingQuestions(ds) {
   if (!rows.length) return showRanking(header, emptyRanking("Wähle links Modelle und lass sie antreten – jedes Modell beantwortet alle Fragen."));
   const topics = (ds.subjects || []).slice(0, 6), maxAccuracy = Math.max(...rows.map((z) => z.accuracy || 0), 0.01);
   const tab = el("table", { class: "ranking" },
-    el("tr", {}, ["#", "Modell", "Richtig", ...(questionModes.length > 1 ? questionModes.map((k) => MODES[k].name) : []), ...(questionModes.includes("tools") ? ["Rechnungen"] : []), ...(topics.length > 1 ? topics : []), "Zeit", "Token", "Tok/s", "VRAM"].map((t) => el("th", {}, t))),
+    el("tr", {}, ["#", "Modell", "Richtig", ...(questionModes.length > 1 ? questionModes.map((k) => MODES[k].name) : []), ...(questionModes.includes("tools") ? ["Rechnungen"] : []), ...(topics.length > 1 ? topics : []), "Zeit", "Token", "Tok/s", "VRAM"].map((t) => el("th", {}, t)), removeHeader()),
     rows.map((z, i) => el("tr", { class: z.loadError || z.missing ? "row-dimmed" : "" }, el("td", {}, z.loadError || z.missing ? "–" : String(i + 1)),
       modelCell(z, grouping.g, null, z.estimated ? el("span", { class: "badge", title: `${z.estimated} freie Antworten ohne Prüfer nur geschätzt` }, "teils geschätzt") : null),
       accuracyCell(z.accuracy, maxAccuracy),
       ...(questionModes.length > 1 ? questionModes.map((k) => el("td", {}, formatPercent(z.perMode[k]))) : []),
       ...(questionModes.includes("tools") ? [el("td", { title: z.withoutTool ? `${z.withoutTool} Antworten ohne Werkzeug (Modell unterstützt keine Werkzeuge)` : "Rechner-Aufrufe pro Frage" }, z.calculations == null ? "–" : formatNumber(z.calculations) + (z.withoutTool ? " *" : ""))] : []),
       ...(topics.length > 1 ? topics.map((t) => el("td", {}, formatPercent(z.topics[t]))) : []),
-      secondsCell(z), tokensCell(z), tokPerSecondCell(z), vramCell(z))));
+      secondsCell(z), tokensCell(z), tokPerSecondCell(z), vramCell(z), removeCell(z.tag, [ds]))));
   showRanking(header, el("div", { class: "ranking-scroll" }, tab), rankingNote(`Rangliste im Modus „${RANKING_GROUPS[grouping.g].name}“ (Zeit und Token ebenfalls nur aus diesem Modus). ` + "Richtig: Anteil der Fragen, bei denen die Antwort zur Soll-Antwort passt (Multiple Choice, Zahl mit 1 % Toleranz, kurze Antwort enthalten, freie Antwort per Prüfer). Mit Werkzeugen: das Modell darf einen Taschenrechner aufrufen. Zeit pro Frage ohne Ladezeit."));
 }
 
